@@ -6,17 +6,29 @@ use std::fmt;
 use std::path::Path;
 use std::process::Command;
 
-use dist::{Correction, Landing, NotesInput, ReleaseCommit, ReviewStanding};
-use wire::ReleaseNotes;
+use dist::{
+    BaselineObservation, Correction, Landing, NotesInput, ReleaseCommit, ReviewStanding, TagObject,
+};
+use wire::manifest::ProductVersion;
+use wire::{ReleaseNotes, ReleaseNotesBaseline};
 
 const RECENT_LANDING_LIMIT: usize = 5;
 
 /// Resolve and fold release notes from repository-local Git and journal authority.
 ///
+/// An explicit `baseline` tag replaces automatic prior-release selection and
+/// is admitted only as an annotated canonical release tag older than the
+/// release and on its first-parent history.
+///
 /// # Errors
 ///
-/// Refuses an unavailable repository state or any invalid release history.
-pub fn draft(root: &Path, revision: Option<&str>) -> Result<ReleaseNotes, Error> {
+/// Refuses an unavailable repository state, an unusable baseline, or any
+/// invalid release history.
+pub fn draft(
+    root: &Path,
+    revision: Option<&str>,
+    baseline: Option<&str>,
+) -> Result<ReleaseNotes, Error> {
     let repository = crate::repository::Repository::discover(root)
         .map_err(|error| Error::Journal(error.to_string()))?;
     let state = repository
@@ -24,7 +36,7 @@ pub fn draft(root: &Path, revision: Option<&str>) -> Result<ReleaseNotes, Error>
         .map_err(|error| Error::Journal(error.to_string()))?;
     let reader = journal::JournalReader::open(state.journal())
         .map_err(|error| Error::Journal(error.to_string()))?;
-    draft_with_reader(repository.worktree_root(), &reader, revision)
+    draft_with_reader(repository.worktree_root(), &reader, revision, baseline)
 }
 
 /// Resolve and fold release notes at one repository commit.
@@ -32,24 +44,22 @@ fn draft_with_reader(
     root: &Path,
     reader: &journal::JournalReader,
     revision: Option<&str>,
+    baseline: Option<&str>,
 ) -> Result<ReleaseNotes, Error> {
     let history_commit = resolve_commit(root, revision.unwrap_or("HEAD"))?;
     let release_commit = history_commit.clone();
-    let release_version = dist::revision_build_info(root, &history_commit, dist::Build::Staged)
+    let product = dist::revision_build_info(root, &history_commit, dist::Build::Staged)
         .map_err(Error::Encoding)?
-        .product
-        .to_string();
-    let current_tag = format!("v{release_version}");
-    let previous_tag = reachable_tags(root, &history_commit)?
-        .into_iter()
-        .find(|tag| tag != &current_tag);
-    let mut window = first_parent_window(root, previous_tag.as_deref(), &history_commit, true)?;
-    if previous_tag.is_none() {
-        exclude_parentless_root(root, &mut window)?;
-    }
-    let ancestry = first_parent_commits(root, None, &history_commit, false)?
+        .product;
+    let release_version = product.to_string();
+    let ancestry = first_parent_commits(root, &history_commit)?
         .into_iter()
         .collect::<BTreeSet<_>>();
+    let bounds = window_bounds(root, &history_commit, &product, baseline, &ancestry)?;
+    let mut window = first_parent_window(root, bounds.base.as_deref(), &history_commit)?;
+    if bounds.previous_tag.is_none() {
+        exclude_parentless_root(root, &mut window)?;
+    }
     let authority = reader
         .read(|read| read.release_note_authority())
         .map_err(|error| Error::Journal(error.to_string()))?;
@@ -86,12 +96,92 @@ fn draft_with_reader(
     dist::release_notes(NotesInput {
         release_version,
         release_commit,
-        previous_tag,
+        previous_tag: bounds.previous_tag,
+        baseline: bounds.baseline,
         window,
         landings,
         corrections,
     })
     .map_err(Error::Fold)
+}
+
+/// The prior release bounding one window and the revision its range excludes.
+struct WindowBounds {
+    previous_tag: Option<String>,
+    baseline: Option<ReleaseNotesBaseline>,
+    base: Option<String>,
+}
+
+/// Admit the requested baseline, or select the newest reachable prior tag.
+///
+/// An explicit window starts at the admitted commit itself, so the tag cannot
+/// move between admission and the history read.
+fn window_bounds(
+    root: &Path,
+    release_commit: &str,
+    release_version: &ProductVersion,
+    requested: Option<&str>,
+    ancestry: &BTreeSet<String>,
+) -> Result<WindowBounds, Error> {
+    if let Some(tag) = requested {
+        let object = tag_object(root, tag)?;
+        let on_first_parent = object
+            .as_ref()
+            .is_some_and(|object| ancestry.contains(&object.commit));
+        let observation = BaselineObservation {
+            tag: tag.to_owned(),
+            object,
+            on_first_parent,
+        };
+        let baseline = dist::admit_baseline(observation, release_version).map_err(Error::Fold)?;
+        return Ok(WindowBounds {
+            previous_tag: Some(baseline.tag.clone()),
+            base: Some(baseline.commit.clone()),
+            baseline: Some(baseline),
+        });
+    }
+    let current_tag = format!("v{release_version}");
+    let previous_tag = reachable_tags(root, release_commit)?
+        .into_iter()
+        .find(|tag| tag != &current_tag);
+    Ok(WindowBounds {
+        base: previous_tag.as_ref().map(|tag| format!("refs/tags/{tag}")),
+        previous_tag,
+        baseline: None,
+    })
+}
+
+/// Observe the exact tag reference `refs/tags/{tag}`, absent when missing.
+fn tag_object(root: &Path, tag: &str) -> Result<Option<TagObject>, Error> {
+    let reference = format!("refs/tags/{tag}");
+    let raw = read(
+        root,
+        &[
+            "for-each-ref".to_owned(),
+            "--format=%(refname)%00%(objecttype)%00%(tag)%00%(objectname)%00%(*objectname)"
+                .to_owned(),
+            reference.clone(),
+        ],
+        "read the release-note baseline tag",
+    )?;
+    let Some(fields) = raw
+        .lines()
+        .map(|line| line.split('\0').collect::<Vec<_>>())
+        .find(|fields| fields.first() == Some(&reference.as_str()))
+    else {
+        return Ok(None);
+    };
+    let [_, kind, declared, object, peeled] = fields.as_slice() else {
+        return Err(Error::Encoding(format!(
+            "Git tag row for {reference} has an unexpected shape"
+        )));
+    };
+    let annotated = *kind == "tag";
+    Ok(Some(TagObject {
+        annotated,
+        declared_name: (!declared.is_empty()).then(|| (*declared).to_owned()),
+        commit: if annotated { peeled } else { object }.to_string(),
+    }))
 }
 
 fn resolve_commit(root: &Path, revision: &str) -> Result<String, Error> {
@@ -122,47 +212,37 @@ fn reachable_tags(root: &Path, release_commit: &str) -> Result<Vec<String>, Erro
     Ok(nonempty_lines(&raw))
 }
 
-fn first_parent_commits(
-    root: &Path,
-    previous_tag: Option<&str>,
-    release_commit: &str,
-    bounded_without_tag: bool,
-) -> Result<Vec<String>, Error> {
-    let mut arguments = vec![
-        "log".to_owned(),
-        "--first-parent".to_owned(),
-        "--reverse".to_owned(),
-        "--format=%H".to_owned(),
-    ];
-    arguments.push(previous_tag.map_or_else(
-        || release_commit.to_owned(),
-        |tag| format!("refs/tags/{tag}..{release_commit}"),
-    ));
-    let raw = read(root, &arguments, "read first-parent release bounds")?;
-    let commits = nonempty_lines(&raw);
-    Ok(if bounded_without_tag && previous_tag.is_none() {
-        bound_recent(commits)
-    } else {
-        commits
-    })
+fn first_parent_commits(root: &Path, release_commit: &str) -> Result<Vec<String>, Error> {
+    let raw = read(
+        root,
+        &[
+            "log".to_owned(),
+            "--first-parent".to_owned(),
+            "--format=%H".to_owned(),
+            release_commit.to_owned(),
+        ],
+        "read first-parent release bounds",
+    )?;
+    Ok(nonempty_lines(&raw))
 }
 
+/// Read the first-parent commits after `base`, or the bounded recent window
+/// ending at `release_commit` when no prior release bounds it.
 fn first_parent_window(
     root: &Path,
-    previous_tag: Option<&str>,
+    base: Option<&str>,
     release_commit: &str,
-    bounded_without_tag: bool,
 ) -> Result<Vec<ReleaseCommit>, Error> {
-    let mut arguments = vec![
+    let arguments = vec![
         "log".to_owned(),
         "--first-parent".to_owned(),
         "--reverse".to_owned(),
         "--format=%H%x00%ct%x00%s".to_owned(),
+        base.map_or_else(
+            || release_commit.to_owned(),
+            |base| format!("{base}..{release_commit}"),
+        ),
     ];
-    arguments.push(previous_tag.map_or_else(
-        || release_commit.to_owned(),
-        |tag| format!("refs/tags/{tag}..{release_commit}"),
-    ));
     let raw = read(root, &arguments, "read first-parent release notes")?;
     let commits = raw
         .lines()
@@ -184,7 +264,7 @@ fn first_parent_window(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(if bounded_without_tag && previous_tag.is_none() {
+    Ok(if base.is_none() {
         bound_recent(commits)
     } else {
         commits

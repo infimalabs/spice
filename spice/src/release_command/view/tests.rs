@@ -18,6 +18,7 @@ fn notes(entries: Vec<ReleaseNotesEntry>) -> ReleaseNotes {
         release_commit: "a".repeat(40),
         previous_tag: Some("v0.39.0".to_owned()),
         bounded_recent_window: false,
+        baseline: None,
         entries,
         document,
     }

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use wire::output::{Admission, Bounded, Budget, ClippedText, Export, INTERACTIVE, Request};
-use wire::{Digest, Refusal, ReleaseNotes, SpiceCommand};
+use wire::{Digest, Refusal, ReleaseNotes, ReleaseNotesBaseline, SpiceCommand};
 
 /// The file a complete note export names by default.
 const NOTES_FILE: &str = "release-notes.md";
@@ -41,6 +41,8 @@ pub(crate) struct NotesPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) previous_tag: Option<String>,
     pub(crate) bounded_recent_window: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) baseline: Option<ReleaseNotesBaseline>,
     /// Byte length of the complete Markdown document.
     pub(crate) document_bytes: usize,
     /// Entries with the most landings first, then in first-landing order.
@@ -118,10 +120,13 @@ pub(super) fn notes_view(
 }
 
 /// The command that writes this note document to a file.
-fn notes_export(release_commit: Option<&str>) -> SpiceCommand {
+fn notes_export(release_commit: Option<&str>, baseline: Option<&str>) -> SpiceCommand {
     let mut arguments = vec!["notes".to_owned()];
     if let Some(commit) = release_commit {
         arguments.extend(["--release-commit".to_owned(), commit.to_owned()]);
+    }
+    if let Some(tag) = baseline {
+        arguments.extend(["--baseline".to_owned(), tag.to_owned()]);
     }
     arguments.extend(["--output".to_owned(), NOTES_FILE.to_owned()]);
     SpiceCommand::new("release", arguments).expect("release is a command token")
@@ -151,7 +156,11 @@ pub(super) fn notes_preview(
             })
             .expect("a note row of strings and counts always encodes");
     }
-    let entries = admission.finish(|_| notes_export(release_commit));
+    let baseline = notes
+        .baseline
+        .as_ref()
+        .map(|baseline| baseline.tag.as_str());
+    let entries = admission.finish(|_| notes_export(release_commit, baseline));
     let mut text = format!(
         "release notes {} at {}: {} entries, {} bytes, identity {}",
         notes.release_version,
@@ -160,12 +169,24 @@ pub(super) fn notes_preview(
         notes.document.len(),
         notes.identity
     );
-    match (&notes.previous_tag, notes.bounded_recent_window) {
-        (Some(tag), _) => {
+    match (
+        &notes.baseline,
+        &notes.previous_tag,
+        notes.bounded_recent_window,
+    ) {
+        (Some(baseline), _, _) => {
+            let _ = write!(
+                text,
+                "\nsince retained baseline {} at {}",
+                baseline.tag,
+                short(&baseline.commit)
+            );
+        }
+        (None, Some(tag), _) => {
             let _ = write!(text, "\nsince {tag}");
         }
-        (None, true) => text.push_str("\nno prior release tag; recent-history window"),
-        (None, false) => text.push_str("\nno prior release tag"),
+        (None, None, true) => text.push_str("\nno prior release tag; recent-history window"),
+        (None, None, false) => text.push_str("\nno prior release tag"),
     }
     for row in &entries.rows {
         let _ = write!(text, "\n{row}");
@@ -178,7 +199,7 @@ pub(super) fn notes_preview(
             let _ = write!(
                 text,
                 "\ncomplete document: {}",
-                notes_export(release_commit)
+                notes_export(release_commit, baseline)
             );
         }
     }
@@ -189,6 +210,7 @@ pub(super) fn notes_preview(
         release_commit: notes.release_commit.clone(),
         previous_tag: notes.previous_tag.clone(),
         bounded_recent_window: notes.bounded_recent_window,
+        baseline: notes.baseline.clone(),
         document_bytes: notes.document.len(),
         entries,
         text,

@@ -424,6 +424,7 @@ mod tests {
             release_commit: "1".repeat(40),
             previous_tag: Some("v1.2.2".to_owned()),
             bounded_recent_window: false,
+            baseline: None,
             entries: Vec::new(),
             document: document.to_owned(),
         }

@@ -19,8 +19,9 @@ pub use darwin_signing::{
     DarwinSigning, DarwinSigningError, DeveloperIdentity, NotaryProfile, ReleaseConfig,
 };
 pub use notes::{
-    Correction, Landing, NotesError, NotesInput, ReleaseCommit, ReviewStanding,
-    admit_curated_release_notes, curated_release_notes, release_notes,
+    BaselineObservation, Correction, Landing, NotesError, NotesInput, ReleaseCommit,
+    ReviewStanding, TagObject, admit_baseline, admit_curated_release_notes, curated_release_notes,
+    release_notes,
 };
 pub use pins::{PinError, PinName, RequiredPins};
 pub use source::{
