@@ -41,6 +41,10 @@ inputs:
     description: Private detached symbol output path
     required: false
     default: ""
+  diagnostic-output:
+    description: Optional bounded log path for a detached rebuild
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -116,16 +120,31 @@ runs:
         symbol_recipe='${{ inputs.symbol-recipe }}'
         released_binary='${{ inputs.released-binary }}'
         symbol_output='${{ inputs.symbol-output }}'
+        diagnostic_output='${{ inputs.diagnostic-output }}'
         symbol_inputs=0
         test -z "$symbol_recipe" || symbol_inputs=$((symbol_inputs + 1))
         test -z "$released_binary" || symbol_inputs=$((symbol_inputs + 1))
         test -z "$symbol_output" || symbol_inputs=$((symbol_inputs + 1))
         test "$symbol_inputs" = 0 -o "$symbol_inputs" = 3
         if test "$symbol_inputs" = 3; then
-          SPICE_SOURCE_ARCHIVE="$EXPECTED_ARCHIVE" \
-            SPICE_RELEASE_CANVAS="$RELEASE_CANVAS" SPICE_RELEASE_APP="$RELEASE_APP" \
-            "$xtask" rebuild-release-symbols \
+          rebuild=(
+            "$xtask" rebuild-release-symbols
             "$symbol_recipe" "$released_binary" "$symbol_output"
+          )
+          if test -n "$diagnostic_output"; then
+            mkdir -p "$(dirname "$diagnostic_output")"
+            set +e
+            SPICE_SOURCE_ARCHIVE="$EXPECTED_ARCHIVE" \
+              SPICE_RELEASE_CANVAS="$RELEASE_CANVAS" SPICE_RELEASE_APP="$RELEASE_APP" \
+              "${rebuild[@]}" 2>&1 | tee "$diagnostic_output"
+            status=${PIPESTATUS[0]}
+            set -e
+            test "$status" = 0 || exit "$status"
+          else
+            SPICE_SOURCE_ARCHIVE="$EXPECTED_ARCHIVE" \
+              SPICE_RELEASE_CANVAS="$RELEASE_CANVAS" SPICE_RELEASE_APP="$RELEASE_APP" \
+              "${rebuild[@]}"
+          fi
         else
           SPICE_SOURCE_ARCHIVE="$EXPECTED_ARCHIVE" \
             SPICE_RELEASE_CANVAS="$RELEASE_CANVAS" SPICE_RELEASE_APP="$RELEASE_APP" \
