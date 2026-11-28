@@ -23,10 +23,12 @@ provider payloads, proof receipts, release-input identity, and release manifest
 
 **Invariant —** Only the manually dispatched `Publish prepared release`
 workflow crosses the public boundary. It names one successful preparation run,
-downloads its exact retained authority, re-admits its source, notes, plan,
-assets, and three platform reproducibility canaries, then invokes `spice dev
-xtask -- publish-prepared-release`. That command loads retained bytes only; it
-cannot stage, rebuild, or regenerate history.
+downloads its exact retained authority, and re-admits its source, notes, plan
+and assets. After its three platform reproducibility canaries succeed, the
+`publish` job waits for required-reviewer approval in the protected
+`release-publication` GitHub Environment before it invokes `spice dev xtask --
+publish-prepared-release`. That command loads retained bytes only; it cannot
+stage, rebuild, or regenerate history.
 
 **Invariant —** Plan identity covers the source commit, product version,
 annotated tag, release title and notes, and every asset name, byte length, and
@@ -236,15 +238,17 @@ identity. The detached workflow can be dispatched or retried from the recorded
 release run without rebuilding or republishing any canonical payload. Default
 releases dispatch no symbol workflow and transport no symbol bytes.
 
-Before a prepared publication becomes eligible for manual approval, the same
-workflow runs the local rebuild against each unpublished plan asset with its
-exact retained input authority. Darwin, Linux and Windows must all reproduce
-the recipe's built executable and platform identity. These canaries publish no
-tag, release or canonical symbol payload. Each retains an attested, bounded
-report naming the prepared plan, proof image, toolchain and expected identities;
-a refusal also retains the final bounded build log. A Windows report includes
-prepared and rebuilt PE section digests plus the observed toolchain and build
-key, distinguishing link drift from input or toolchain drift.
+The publication workflow runs the local rebuild against each unpublished plan
+asset with its exact retained input authority before the protected environment
+can request approval. Darwin, Linux and Windows must all reproduce the recipe's
+built executable and platform identity. These canaries publish no tag, release
+or canonical symbol payload. Each retains an attested, bounded report naming
+the prepared plan, proof image, toolchain and expected identities; a refusal
+also retains the final bounded build log. A Windows report includes prepared
+and rebuilt PE section digests plus the observed toolchain and build key,
+distinguishing link drift from input or toolchain drift. Only after all three
+jobs succeed does GitHub expose the native `release-publication` approval gate;
+the public mutation job cannot start until a required reviewer approves it.
 
 Windows deliberately admits no embedded Authenticode certificate. The
 executable, payload, linked app archive, build pins, provider run, runner image,
