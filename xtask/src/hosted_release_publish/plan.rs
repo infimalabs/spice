@@ -53,6 +53,17 @@ struct PreparedReferences<'a> {
 }
 
 impl PublicationPlan {
+    /// Load and re-admit the exact persisted plan and every local asset before
+    /// any provider mutation.
+    pub(super) fn load(operation: &Path) -> Result<Self, PublishError> {
+        let path = operation.join(PLAN_FILE);
+        let bytes = read(&path)?;
+        let plan: Self = serde_json::from_slice(&bytes).map_err(PublishError::Decode)?;
+        plan.admit()?;
+        plan.admit_assets(operation)?;
+        Ok(plan)
+    }
+
     /// Refuse a resumed request whose persisted plan names different notes.
     pub(super) fn admit_existing_notes(
         operation: &Path,
@@ -169,6 +180,19 @@ impl PublicationPlan {
             return Err(PublishError::Refused(
                 "publication asset inventory is not canonical".into(),
             ));
+        }
+        Ok(())
+    }
+    fn admit_assets(&self, operation: &Path) -> Result<(), PublishError> {
+        for asset in &self.assets {
+            let path = self.asset_path(operation, asset);
+            let bytes = read(&path)?;
+            if bytes.len() as u64 != asset.bytes || sha256(&bytes) != asset.sha256 {
+                return Err(PublishError::Refused(format!(
+                    "prepared release asset {} moved from the publication plan",
+                    asset.name
+                )));
+            }
         }
         Ok(())
     }
@@ -500,6 +524,29 @@ mod tests {
             moved.persist(&scratch.0),
             Err(PublishError::Refused(_))
         ));
+    }
+
+    #[test]
+    fn retained_plan_re_admits_every_asset_before_publication() {
+        let scratch = Scratch::new();
+        let mut plan = plan();
+        fs::create_dir(scratch.0.join("assets")).expect("assets root");
+        for asset in &mut plan.assets {
+            let bytes = format!("prepared {}", asset.name).into_bytes();
+            asset.bytes = bytes.len() as u64;
+            asset.sha256 = sha256(&bytes);
+            fs::write(scratch.0.join("assets").join(&asset.name), bytes).expect("prepared asset");
+        }
+        plan.persist(&scratch.0).expect("persist plan");
+        PublicationPlan::load(&scratch.0).expect("exact retained plan");
+
+        fs::write(
+            scratch.0.join("assets").join(&plan.assets[0].name),
+            b"moved",
+        )
+        .expect("move asset");
+        let error = PublicationPlan::load(&scratch.0).expect_err("moved asset refuses");
+        assert!(error.to_string().contains(&plan.assets[0].name));
     }
 
     #[test]

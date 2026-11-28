@@ -1,0 +1,311 @@
+name: Publish prepared release
+run-name: Publish prepared release ${{ inputs.preparation_run }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      preparation_run:
+        description: Successful Prepare release run carrying the exact immutable authority
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-train-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  admit:
+    name: Admit the named preparation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      source_commit: ${{ steps.prepared.outputs.source_commit }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Admit the successful preparation run
+        id: run
+        shell: bash
+        env:
+          PREPARATION_RUN: ${{ inputs.preparation_run }}
+        run: |
+          set -euo pipefail
+          [[ "$PREPARATION_RUN" =~ ^[1-9][0-9]*$ ]]
+          test "$PREPARATION_RUN" != "$GITHUB_RUN_ID"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPARATION_RUN" > "$RUNNER_TEMP/preparation-run.json"
+          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml" --jq .id)"
+          test "$(jq -r .workflow_id "$RUNNER_TEMP/preparation-run.json")" = "$workflow_id"
+          test "$(jq -r .event "$RUNNER_TEMP/preparation-run.json")" = workflow_dispatch
+          test "$(jq -r .head_branch "$RUNNER_TEMP/preparation-run.json")" = main
+          test "$(jq -r .status "$RUNNER_TEMP/preparation-run.json")" = completed
+          test "$(jq -r .conclusion "$RUNNER_TEMP/preparation-run.json")" = success
+          source_commit="$(jq -r .head_sha "$RUNNER_TEMP/preparation-run.json")"
+          run_attempt="$(jq -r .run_attempt "$RUNNER_TEMP/preparation-run.json")"
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]]
+          printf 'source_commit=%s\nrun_attempt=%s\n' "$source_commit" "$run_attempt" >> "$GITHUB_OUTPUT"
+
+      - name: Download the exact prepared authority
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-release-${{ inputs.preparation_run }}
+          run-id: ${{ inputs.preparation_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prepared
+
+      - name: Re-admit the preparation manifest and retained authority
+        id: prepared
+        shell: bash
+        env:
+          PREPARATION_RUN: ${{ inputs.preparation_run }}
+          EXPECTED_ATTEMPT: ${{ steps.run.outputs.run_attempt }}
+          EXPECTED_SOURCE: ${{ steps.run.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/prepared"
+          manifest="$root/prepared-release.json"
+          notes="$root/release-notes.json"
+          archive="$root/release-state.tar.gz"
+          test "$(jq -c 'keys' "$manifest")" = '["authority_sha256","notes_identity","notes_sha256","plan_sha256","preparation_attempt","preparation_run","previous_tag","release_symbols","schema","source_commit","tag"]'
+          test "$(jq -r .schema "$manifest")" = 1
+          test "$(jq -r .preparation_run "$manifest")" = "$PREPARATION_RUN"
+          test "$(jq -r .preparation_attempt "$manifest")" = "$EXPECTED_ATTEMPT"
+          test "$(jq -r .source_commit "$manifest")" = "$EXPECTED_SOURCE"
+          test "$(jq -r '(.release_symbols | type)' "$manifest")" = boolean
+          [[ "$(jq -r .tag "$manifest")" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(sha256sum "$notes" | cut -d' ' -f1)" = "$(jq -r .notes_sha256 "$manifest")"
+          test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$(jq -r .authority_sha256 "$manifest")"
+          test "$(jq -r .release_commit "$notes")" = "$EXPECTED_SOURCE"
+          test "$(jq -r .identity "$notes")" = "$(jq -r .notes_identity "$manifest")"
+          test "$(jq -c .previous_tag "$notes")" = "$(jq -c .previous_tag "$manifest")"
+          destination="$RUNNER_TEMP/admitted-authority"
+          mkdir "$destination"
+          python3 - "$archive" "$destination" <<'PY'
+          import pathlib, sys, tarfile
+          archive, destination = sys.argv[1:]
+          with tarfile.open(archive, "r:gz") as source:
+              members = source.getmembers()
+              for member in members:
+                  path = pathlib.PurePosixPath(member.name)
+                  if path.is_absolute() or not path.parts or path.parts[0] != "releases":
+                      raise SystemExit(f"release state escaped its root: {member.name}")
+                  if any(part in ("", ".", "..") for part in path.parts):
+                      raise SystemExit(f"release state used a non-canonical path: {member.name}")
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit(f"release state carried a non-file entry: {member.name}")
+              source.extractall(destination, members=members)
+          PY
+          mapfile -t plans < <(find "$destination/releases/publication" -mindepth 2 -maxdepth 2 -name plan.json -type f -print)
+          test "${#plans[@]}" = 1
+          plan="${plans[0]}"
+          test "$(sha256sum "$plan" | cut -d' ' -f1)" = "$(jq -r .plan_sha256 "$manifest")"
+          test "$(jq -r .source_commit "$plan")" = "$EXPECTED_SOURCE"
+          test "$(jq -r .tag "$plan")" = "$(jq -r .tag "$manifest")"
+          test -f "$(dirname "$plan")/unpublished"
+          test "$(jq -r .source_commit "$destination/releases/publication/pending.json")" = "$EXPECTED_SOURCE"
+          mapfile -t sessions < <(find "$destination/releases/hosted" -maxdepth 1 -name '*.json' -type f -print)
+          test "${#sessions[@]}" = 1
+          session="${sessions[0]}"
+          test "$(jq -r .release_inputs.source_commit "$session")" = "$EXPECTED_SOURCE"
+          for field in run_id challenge source app canvas proof_build_key proof_manifest proof_identity; do
+            test "$(jq -r --arg field "$field" '.release_inputs[$field] // empty' "$session")" != ""
+          done
+          printf 'source_commit=%s\n' "$EXPECTED_SOURCE" >> "$GITHUB_OUTPUT"
+
+  canary:
+    name: Reproduce ${{ matrix.target }}
+    needs: admit
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-unknown-linux-musl
+          - x86_64-pc-windows-msvc
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/symbols.yml
+    with:
+      prepared_run: ${{ inputs.preparation_run }}
+      source_commit: ${{ needs.admit.outputs.source_commit }}
+      target: ${{ matrix.target }}
+    secrets: inherit
+
+  publish:
+    name: Publish the admitted bytes
+    needs:
+      - admit
+      - canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the exact prepared authority
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-release-${{ inputs.preparation_run }}
+          run-id: ${{ inputs.preparation_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prepared
+
+      - name: Admit the publication inputs
+        id: prepared
+        shell: bash
+        env:
+          PREPARATION_RUN: ${{ inputs.preparation_run }}
+          EXPECTED_SOURCE: ${{ needs.admit.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/prepared"
+          manifest="$root/prepared-release.json"
+          test "$(jq -r .preparation_run "$manifest")" = "$PREPARATION_RUN"
+          test "$(jq -r .source_commit "$manifest")" = "$EXPECTED_SOURCE"
+          test "$(sha256sum "$root/release-notes.json" | cut -d' ' -f1)" = "$(jq -r .notes_sha256 "$manifest")"
+          test "$(sha256sum "$root/release-state.tar.gz" | cut -d' ' -f1)" = "$(jq -r .authority_sha256 "$manifest")"
+          printf 'source_commit=%s\n' "$EXPECTED_SOURCE" >> "$GITHUB_OUTPUT"
+          printf 'release_symbols=%s\n' "$(jq -r .release_symbols "$manifest")" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the exact prepared source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.prepared.outputs.source_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore the exact prepared authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          authority="$(git rev-parse --git-common-dir)/.spice/authority"
+          test ! -e "$authority/releases"
+          mkdir -p "$authority"
+          python3 - "$RUNNER_TEMP/prepared/release-state.tar.gz" "$authority" <<'PY'
+          import pathlib, sys, tarfile
+          archive, destination = sys.argv[1:]
+          with tarfile.open(archive, "r:gz") as source:
+              members = source.getmembers()
+              for member in members:
+                  path = pathlib.PurePosixPath(member.name)
+                  if path.is_absolute() or not path.parts or path.parts[0] != "releases":
+                      raise SystemExit(f"release state escaped its root: {member.name}")
+                  if any(part in ("", ".", "..") for part in path.parts):
+                      raise SystemExit(f"release state used a non-canonical path: {member.name}")
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit(f"release state carried a non-file entry: {member.name}")
+              source.extractall(destination, members=members)
+          PY
+          source_commit="${{ steps.prepared.outputs.source_commit }}"
+          test "$(git rev-parse HEAD)" = "$source_commit"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main
+          publications="$authority/releases/publication"
+          mapfile -t plans < <(find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print)
+          test "${#plans[@]}" = 1
+          test "$(sha256sum "${plans[0]}" | cut -d' ' -f1)" = "$(jq -r .plan_sha256 "$RUNNER_TEMP/prepared/prepared-release.json")"
+
+      - name: Restore derivable coordinator environment
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: |
+            ${{ runner.temp }}/coordinator-cargo
+            ${{ runner.temp }}/coordinator-target
+          key: release-publisher-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Build the repository-owned publisher
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/coordinator-cargo
+          CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
+        run: |
+          set -euo pipefail
+          rustup toolchain install --no-self-update
+          cargo build --locked --package xtask
+
+      - name: Publish and freshly verify the prepared bytes
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+        run: |
+          set -euo pipefail
+          source_commit="${{ steps.prepared.outputs.source_commit }}"
+          notes="$RUNNER_TEMP/prepared/release-notes.json"
+          identity="$(jq -r .notes_identity "$RUNNER_TEMP/prepared/prepared-release.json")"
+          "$CARGO_TARGET_DIR/debug/xtask" admit-hosted-release-notes "$notes" "$source_commit" "$identity"
+          "$CARGO_TARGET_DIR/debug/xtask" publish-prepared-release "$source_commit" --admitted-notes "$notes"
+
+      - name: Record the completed public release
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/prepared/prepared-release.json"
+          source_commit="$(jq -r .source_commit "$manifest")"
+          tag="$(jq -r .tag "$manifest")"
+          plan_sha256="$(jq -r .plan_sha256 "$manifest")"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,url,isDraft,isPrerelease,publishedAt,targetCommitish \
+            > "$RUNNER_TEMP/release-readback.json"
+          test "$(jq -r .tagName "$RUNNER_TEMP/release-readback.json")" = "$tag"
+          test "$(jq -r .isDraft "$RUNNER_TEMP/release-readback.json")" = false
+          hosted="$(git rev-parse --git-common-dir)/.spice/authority/releases/hosted"
+          mapfile -t sessions < <(find "$hosted" -maxdepth 1 -name '*.json' -type f -print)
+          test "${#sessions[@]}" = 1
+          test "$(jq -r .release_inputs.source_commit "${sessions[0]}")" = "$source_commit"
+          jq -n --sort-keys --arg source_commit "$source_commit" --arg tag "$tag" \
+            --arg plan_sha256 "$plan_sha256" \
+            --argjson preparation_run "${{ inputs.preparation_run }}" \
+            --slurpfile release "$RUNNER_TEMP/release-readback.json" \
+            --slurpfile session "${sessions[0]}" \
+            '{schema:1,preparation_run:$preparation_run,source_commit:$source_commit,tag:$tag,
+              plan_sha256:$plan_sha256,release:$release[0],
+              release_inputs:$session[0].release_inputs}' \
+            > "$RUNNER_TEMP/final-release.json"
+          {
+            printf '### Published prepared release\n\n'
+            printf -- '- preparation run: `%s`\n' '${{ inputs.preparation_run }}'
+            printf -- '- source commit: `%s`\n' "$source_commit"
+            printf -- '- tag: `%s`\n' "$tag"
+            printf -- '- release: %s\n' "$(jq -r .url "$RUNNER_TEMP/release-readback.json")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain the completed release identity
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-result-${{ github.run_id }}
+          path: ${{ runner.temp }}/final-release.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Start requested detached symbol rebuilds
+        if: ${{ steps.prepared.outputs.release_symbols == 'true' }}
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          source_commit="${{ steps.prepared.outputs.source_commit }}"
+          for target in \
+            aarch64-apple-darwin \
+            x86_64-unknown-linux-musl \
+            x86_64-pc-windows-msvc
+          do
+            gh workflow run symbols.yml --repo "$GITHUB_REPOSITORY" --ref main \
+              -f release_run="$GITHUB_RUN_ID" \
+              -f source_commit="$source_commit" \
+              -f target="$target"
+          done

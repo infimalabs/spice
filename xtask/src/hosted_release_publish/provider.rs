@@ -63,6 +63,42 @@ pub(super) fn publish_and_verify(
     verify_fresh_download(root, operation, plan)
 }
 
+/// Admit whether the provider already exposes the complete exact plan.
+///
+/// An absent or partial provider record may resume. A complete release is a
+/// consumed preparation, while any moved provider bytes refuse.
+pub(super) fn publication_complete(
+    root: &Path,
+    operation: &Path,
+    plan: &PublicationPlan,
+) -> Result<bool, PublishError> {
+    let reference = format!("refs/tags/{}", plan.tag);
+    let peeled = format!("{reference}^{{}}");
+    let observed = git(root, &["ls-remote", "origin", &reference, &peeled])?;
+    let tag = remote_tag(&observed, &reference, &peeled)?;
+    let release = release_view(root, &plan.tag)?;
+    match (tag, release) {
+        (None, None) => Ok(false),
+        (None, Some(_)) => Err(PublishError::Refused(format!(
+            "GitHub Release {} exists without its admitted tag",
+            plan.tag
+        ))),
+        (Some(commit), _) if commit != plan.source_commit => Err(PublishError::Refused(format!(
+            "remote tag {} names {commit}, not {}",
+            plan.tag, plan.source_commit
+        ))),
+        (Some(_), None) => Ok(false),
+        (Some(_), Some(view)) => {
+            let admission = admit_release(view, plan)?;
+            if admission.is_draft || !admission.missing.is_empty() {
+                return Ok(false);
+            }
+            verify_fresh_download(root, operation, plan)?;
+            Ok(true)
+        }
+    }
+}
+
 fn converge_tag(root: &Path, plan: &PublicationPlan) -> Result<(), PublishError> {
     let reference = format!("refs/tags/{}", plan.tag);
     let peeled = format!("{reference}^{{}}");

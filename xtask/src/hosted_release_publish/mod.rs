@@ -23,9 +23,9 @@ use plan::PublicationPlan;
 use session::{PublicationSession, Publications};
 use timeline::{Phase, Timeline};
 
-/// What one `publish-hosted-release` invocation asks of the pinned request.
+/// What one `prepare-hosted-release` invocation asks of the pinned request.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PublishRequest {
+pub enum PrepareRequest {
     /// Pin landed `main` as a new request using locally curated Markdown.
     New { notes: PathBuf },
     /// Pin landed `main` using a complete notes record already admitted
@@ -41,7 +41,7 @@ pub enum PublishRequest {
     Abandon(String),
 }
 
-impl PublishRequest {
+impl PrepareRequest {
     fn notes(&self) -> Option<&Path> {
         match self {
             Self::New { notes }
@@ -57,41 +57,28 @@ impl PublishRequest {
     }
 }
 
-/// Where one creating or resuming invocation stops.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PublishEffect {
-    /// Stage every native target and persist the admitted plan with its
-    /// complete asset inventory, then stop before any tag or release
-    /// mutation. The request stays pinned for a later resume or abandon.
-    StageOnly,
-    /// Continue from the admitted plan through publication and fresh
-    /// verification.
-    Publish,
-}
-
-/// Create or resume all hosted native stages, publish their exact executables
-/// and shared sealed evidence, then read the public release back from fresh
-/// storage. [`PublishEffect::StageOnly`] stops at the persisted plan.
+/// Create or resume all hosted native stages, prove them, and persist their
+/// exact executables and shared sealed evidence without mutating a tag or
+/// GitHub Release.
 ///
 /// A new Markdown request reads `main` once; a source-bound admitted notes
 /// record pins the commit it already names. Exact-source admitted requests
 /// resume retained authority. A different admitted source replaces retained
-/// authority only while that earlier request cannot have crossed a publication
-/// effect. The local checkout never selects the release.
-pub fn publish_hosted_release(
-    request: &PublishRequest,
-    effect: PublishEffect,
+/// authority only while the earlier preparation remains unpublished. The
+/// local checkout never selects the release.
+pub fn prepare_hosted_release(
+    request: &PrepareRequest,
     host: &CrossHost,
     output: &mut impl Write,
     error_output: &mut impl Write,
 ) -> Result<(), PublishError> {
     let worktree = current_worktree()?;
     let publications = Publications::lock(&worktree)?;
-    if let PublishRequest::Abandon(commit) = request {
+    if let PrepareRequest::Abandon(commit) = request {
         publications.abandon(commit)?;
         return writeln!(
             output,
-            "abandoned the pending publication request for {commit}"
+            "abandoned the pending release preparation for {commit}"
         )
         .map_err(PublishError::Output);
     }
@@ -116,7 +103,11 @@ pub fn publish_hosted_release(
         None => landed_commit()?,
     };
     let session = publications.begin(&source_commit)?;
-    let unpublished = !session.publication_may_have_started()?;
+    if session.publication_may_have_started()? {
+        return Err(PublishError::Refused(format!(
+            "release {source_commit} already crossed its explicit publication boundary"
+        )));
+    }
     let input_commit = source_commit.clone();
     let (notes, inputs) = std::thread::scope(|scope| {
         let notes = scope.spawn(|| {
@@ -170,23 +161,51 @@ pub fn publish_hosted_release(
         Ok(plan)
     })?;
     timeline.persist(session.root(), output)?;
-    conclude(effect, &session, unpublished, || {
-        provider::publish_and_verify(&worktree, session.root(), &plan)
+    session.mark_unpublished()?;
+    report_prepared(output, &session, &plan)
+}
+
+/// Publish one fully prepared release restored from a named preparation
+/// artifact. This boundary only re-admits retained notes, plan, and assets; it
+/// never invokes a builder or regenerates release history.
+pub fn publish_prepared_release(
+    source_commit: &str,
+    admitted_notes: &Path,
+    output: &mut impl Write,
+) -> Result<(), PublishError> {
+    let candidate = fs::read_to_string(admitted_notes).map_err(|source| PublishError::Io {
+        path: admitted_notes.to_path_buf(),
+        source,
     })?;
-    match effect {
-        PublishEffect::StageOnly => report_staged(output, &session, &plan, unpublished),
-        PublishEffect::Publish => {
-            publications.finish()?;
-            writeln!(
-                output,
-                "published and freshly verified {} at {} from {}",
-                plan.tag,
-                plan.source_commit,
-                inputs.manifest().run_id
-            )
-            .map_err(PublishError::Output)
-        }
+    let notes = decode_admitted_notes(&candidate, None)?;
+    admit_notes_source(&notes, source_commit)?;
+    let worktree = current_worktree()?;
+    let publications = Publications::lock(&worktree)?;
+    let session = publications.prepared(source_commit)?;
+    let plan = PublicationPlan::load(session.root())?;
+    if plan.source_commit != source_commit
+        || plan.notes != notes.document
+        || plan.version.to_string() != notes.release_version
+    {
+        return Err(PublishError::Refused(
+            "prepared publication moved from its admitted source or notes".into(),
+        ));
     }
+    if provider::publication_complete(&worktree, session.root(), &plan)? {
+        return Err(PublishError::Refused(format!(
+            "prepared release {} was already consumed",
+            plan.tag
+        )));
+    }
+    session.withdraw_unpublished()?;
+    provider::publish_and_verify(&worktree, session.root(), &plan)?;
+    publications.finish()?;
+    writeln!(
+        output,
+        "published and freshly verified prepared {} at {}",
+        plan.tag, plan.source_commit
+    )
+    .map_err(PublishError::Output)
 }
 
 struct Timed<T> {
@@ -297,35 +316,14 @@ fn admit_inputs(
     Ok(inputs)
 }
 
-/// The boundary between the persisted plan and every publication effect. A
-/// stage-only request that began before any publication marks its session
-/// unpublished, so it may still be abandoned; publishing withdraws that mark
-/// before its first effect.
-fn conclude(
-    effect: PublishEffect,
-    session: &PublicationSession,
-    unpublished: bool,
-    publish: impl FnOnce() -> Result<(), PublishError>,
-) -> Result<(), PublishError> {
-    match effect {
-        PublishEffect::StageOnly if unpublished => session.mark_unpublished(),
-        PublishEffect::StageOnly => Ok(()),
-        PublishEffect::Publish => {
-            session.withdraw_unpublished()?;
-            publish()
-        }
-    }
-}
-
-fn report_staged(
+fn report_prepared(
     output: &mut impl Write,
     session: &PublicationSession,
     plan: &PublicationPlan,
-    unpublished: bool,
 ) -> Result<(), PublishError> {
     let commit = &plan.source_commit;
     let mut report = format!(
-        "staged {} at {commit} without publishing; assets in {}\n",
+        "prepared {} at {commit} without publishing; assets in {}\n",
         plan.tag,
         session.root().join("assets").display()
     );
@@ -335,14 +333,9 @@ fn report_staged(
             asset.sha256, asset.name, asset.bytes
         ));
     }
-    report.push_str(&format!(
-        "publish with `spice dev xtask -- publish-hosted-release {commit} --notes FILE`"
-    ));
-    if unpublished {
-        report.push_str(&format!(
-            " or drop it with `spice dev xtask -- publish-hosted-release --abandon {commit}`"
-        ));
-    }
+    report.push_str(
+        "publish only through the manual Publish prepared release workflow naming this preparation",
+    );
     writeln!(output, "{report}").map_err(PublishError::Output)
 }
 

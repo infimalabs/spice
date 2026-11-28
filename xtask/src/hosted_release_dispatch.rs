@@ -14,10 +14,9 @@ const WORKFLOW: &str = "release.yml";
 const BRANCH: &str = "main";
 
 /// Draft and admit curated notes against the local journal, then dispatch the
-/// exact admitted record to the hosted release coordinator.
+/// exact admitted record to the hosted release preparation.
 pub fn dispatch_hosted_release(
     notes_path: &Path,
-    stage_only: bool,
     release_symbols: bool,
     output: &mut impl Write,
 ) -> Result<u64, DispatchHostedReleaseError> {
@@ -44,7 +43,6 @@ pub fn dispatch_hosted_release(
         source_commit: &source_commit,
         notes: &notes_record,
         notes_identity: &notes_identity,
-        stage_only: if stage_only { "true" } else { "false" },
         release_symbols: if release_symbols { "true" } else { "false" },
     })?;
 
@@ -94,7 +92,7 @@ pub fn dispatch_hosted_release(
         })?;
     writeln!(
         output,
-        "dispatched complete release {run_id} for {source_commit} with notes {notes_identity}"
+        "dispatched release preparation {run_id} for {source_commit} with notes {notes_identity}"
     )
     .map_err(DispatchHostedReleaseError::Output)?;
     Ok(run_id)
@@ -105,7 +103,6 @@ struct WorkflowInputs<'a> {
     source_commit: &'a str,
     notes: &'a str,
     notes_identity: &'a str,
-    stage_only: &'static str,
     release_symbols: &'static str,
 }
 
@@ -186,7 +183,6 @@ mod tests {
             source_commit: &source_commit,
             notes: "{}",
             notes_identity: &notes_identity,
-            stage_only: "true",
             release_symbols: "false",
         })
         .expect("inputs encode");

@@ -15,18 +15,15 @@ pub(super) fn run_dispatch_hosted_release(
         .map(|argument| argument.to_str())
         .collect::<Option<Vec<_>>>()
         .ok_or_else(usage_error)?;
-    let (notes, stage_only, release_symbols) = match arguments.as_slice() {
-        ["--notes", notes] => (notes, false, false),
-        ["--notes", notes, "--stage-only"] => (notes, true, false),
-        ["--notes", notes, "--symbols"] => (notes, false, true),
-        ["--notes", notes, "--stage-only", "--symbols"]
-        | ["--notes", notes, "--symbols", "--stage-only"] => (notes, true, true),
+    let (notes, release_symbols) = match arguments.as_slice() {
+        ["--notes", notes] => (notes, false),
+        ["--notes", notes, "--symbols"] => (notes, true),
         _ => {
             eprintln!("{}", help());
             return Err(usage_error().into());
         }
     };
-    xtask::dispatch_hosted_release(Path::new(notes), stage_only, release_symbols, output)
+    xtask::dispatch_hosted_release(Path::new(notes), release_symbols, output)
         .map(|_| ())
         .map_err(Into::into)
 }
