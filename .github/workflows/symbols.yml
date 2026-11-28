@@ -1,15 +1,37 @@
 name: Detached release symbols
-run-name: Symbols ${{ inputs.target }} from release ${{ inputs.release_run }}
+run-name: >-
+  Symbols ${{ inputs.target }} from
+  ${{ inputs.prepared_run != '' && format('preparation {0}', inputs.prepared_run) || format('release {0}', inputs.release_run) }}
 
 on:
+  workflow_call:
+    inputs:
+      prepared_run:
+        description: Successful preparation run carrying the unpublished candidate
+        required: true
+        type: string
+      source_commit:
+        description: Exact landed source commit prepared by that run
+        required: true
+        type: string
+      target:
+        description: Platform whose prepared candidate is reproduced
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       release_run:
         description: Completed release coordinator run carrying the public tag
-        required: true
+        required: false
+        default: ""
+        type: string
+      prepared_run:
+        description: Successful preparation run carrying an unpublished candidate
+        required: false
+        default: ""
         type: string
       source_commit:
-        description: Exact landed source commit published by that release
+        description: Exact landed source commit published or prepared by that run
         required: true
         type: string
       target:
@@ -43,6 +65,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the completed release identity
+        if: ${{ inputs.release_run != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: release-result-${{ inputs.release_run }}
@@ -50,46 +73,138 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/release
 
-      - name: Admit the release, its canonical inputs, and public executable
+      - name: Download the prepared release candidate
+        if: ${{ inputs.prepared_run != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-release-${{ inputs.prepared_run }}
+          run-id: ${{ inputs.prepared_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prepared
+
+      - name: Admit the candidate, its canonical inputs, and executable
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_RUN: ${{ inputs.release_run }}
+          PREPARED_RUN: ${{ inputs.prepared_run }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_RUN" =~ ^[1-9][0-9]*$ ]]
+          selected=0
+          test -z "$RELEASE_RUN" || selected=$((selected + 1))
+          test -z "$PREPARED_RUN" || selected=$((selected + 1))
+          test "$selected" = 1
           [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          completed="$RUNNER_TEMP/release/final-release.json"
-          test "$(jq -r .source_commit "$completed")" = "$SOURCE_COMMIT"
-          tag="$(jq -r .tag "$completed")"
-          inputs_run="$(jq -r .release_inputs.run_id "$completed")"
-          challenge="$(jq -r .release_inputs.challenge "$completed")"
-          [[ "$inputs_run" =~ ^[1-9][0-9]*$ ]]
-          [[ "$challenge" =~ ^[0-9a-f]{64}$ ]]
           root="$RUNNER_TEMP/symbol-input"
           mkdir -p "$root/input" "$root/public"
+          if test -n "$RELEASE_RUN"; then
+            [[ "$RELEASE_RUN" =~ ^[1-9][0-9]*$ ]]
+            completed="$RUNNER_TEMP/release/final-release.json"
+            test "$(jq -r .source_commit "$completed")" = "$SOURCE_COMMIT"
+            tag="$(jq -r .tag "$completed")"
+            inputs_record="$completed"
+            prepared_attempt=""
+            plan_sha256="$(jq -r .plan_sha256 "$completed")"
+          else
+            [[ "$PREPARED_RUN" =~ ^[1-9][0-9]*$ ]]
+            prepared="$RUNNER_TEMP/prepared/prepared-release.json"
+            notes="$RUNNER_TEMP/prepared/release-notes.json"
+            authority="$RUNNER_TEMP/prepared/release-state.tar.gz"
+            test "$(jq -r .schema "$prepared")" = 1
+            test "$(jq -c 'keys | sort' "$prepared")" = \
+              '["authority_sha256","notes_identity","notes_sha256","plan_sha256","preparation_attempt","preparation_run","previous_tag","release_symbols","schema","source_commit","tag"]'
+            test "$(jq -r .preparation_run "$prepared")" = "$PREPARED_RUN"
+            prepared_attempt="$(jq -r .preparation_attempt "$prepared")"
+            [[ "$prepared_attempt" =~ ^[1-9][0-9]*$ ]]
+            test "$(jq -r .source_commit "$prepared")" = "$SOURCE_COMMIT"
+            tag="$(jq -r .tag "$prepared")"
+            [[ "$tag" == v* ]]
+            previous_tag="$(jq -r .previous_tag "$prepared")"
+            [[ "$previous_tag" == v* ]]
+            [[ "$(jq -r .notes_identity "$prepared")" =~ ^[0-9a-f]{64}$ ]]
+            test "$(jq -r .notes_sha256 "$prepared")" = \
+              "$(sha256sum "$notes" | cut -d' ' -f1)"
+            test "$(jq -r .authority_sha256 "$prepared")" = \
+              "$(sha256sum "$authority" | cut -d' ' -f1)"
+            jq -e '.release_symbols | type == "boolean"' "$prepared" >/dev/null
+            state="$RUNNER_TEMP/prepared-state"
+            mkdir -p "$state"
+            python3 - "$authority" "$state" <<'PY'
+          import pathlib, sys, tarfile
+          archive, destination = sys.argv[1:]
+          with tarfile.open(archive, "r:gz") as source:
+              members = source.getmembers()
+              for member in members:
+                  path = pathlib.PurePosixPath(member.name)
+                  if path.is_absolute() or not path.parts or path.parts[0] != "releases":
+                      raise SystemExit(f"release state escaped its root: {member.name}")
+                  if any(part in ("", ".", "..") for part in path.parts):
+                      raise SystemExit(f"release state used a non-canonical path: {member.name}")
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit(f"release state carried a non-file entry: {member.name}")
+              source.extractall(destination, members=members)
+          PY
+            shopt -s nullglob
+            plans=("$state/releases/publication"/*/plan.json)
+            sessions=("$state/releases/hosted"/*.json)
+            test "${#plans[@]}" = 1
+            test "${#sessions[@]}" = 1
+            plan="${plans[0]}"
+            inputs_record="${sessions[0]}"
+            plan_sha256="$(jq -r .plan_sha256 "$prepared")"
+            test "$plan_sha256" = "$(sha256sum "$plan" | cut -d' ' -f1)"
+            test "$(jq -r .source_commit "$plan")" = "$SOURCE_COMMIT"
+            test "$(jq -r .tag "$plan")" = "$tag"
+            assets="$(dirname "$plan")/assets"
+            python3 - "$plan" "$assets" <<'PY'
+          import hashlib, json, os, sys
+          plan_path, assets = sys.argv[1:]
+          with open(plan_path, "rb") as source:
+              plan = json.load(source)
+          for admitted in plan["assets"]:
+              path = os.path.join(assets, admitted["name"])
+              if not os.path.isfile(path):
+                  raise SystemExit(f"prepared asset is missing: {admitted['name']}")
+              digest = hashlib.sha256()
+              with open(path, "rb") as source:
+                  for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              if os.path.getsize(path) != admitted["bytes"] or digest.hexdigest() != admitted["sha256"]:
+                  raise SystemExit(f"prepared asset moved: {admitted['name']}")
+          PY
+            suffix=""
+            test "$TARGET" != x86_64-pc-windows-msvc || suffix=.exe
+            cp "$assets/spice-$TARGET$suffix" "$root/public/"
+            cp "$assets/spice-release-evidence.zip" "$root/public/"
+          fi
+          inputs_run="$(jq -r .release_inputs.run_id "$inputs_record")"
+          challenge="$(jq -r .release_inputs.challenge "$inputs_record")"
+          [[ "$inputs_run" =~ ^[1-9][0-9]*$ ]]
+          [[ "$challenge" =~ ^[0-9a-f]{64}$ ]]
           gh run download "$inputs_run" --repo "$GITHUB_REPOSITORY" \
             --name "input-$challenge" --dir "$root/input"
           result="$root/input/result.json"
           test "$(jq -r .run_id "$result")" = "$inputs_run"
           test "$(jq -r .challenge "$result")" = "$challenge"
           test "$(jq -r .source_commit "$result")" = "$SOURCE_COMMIT"
-          test "$(jq -r .source "$result")" = "$(jq -r .release_inputs.source "$completed")"
-          test "$(jq -r .app "$result")" = "$(jq -r .release_inputs.app "$completed")"
-          test "$(jq -r .canvas "$result")" = "$(jq -r .release_inputs.canvas "$completed")"
-          test "$(jq -r .proof_build_key "$result")" = "$(jq -r .release_inputs.proof_build_key "$completed")"
-          test "$(jq -r .proof_manifest "$result")" = "$(jq -r .release_inputs.proof_manifest "$completed")"
-          test "$(jq -r .proof_identity "$result")" = "$(jq -r .release_inputs.proof_identity "$completed")"
+          test "$(jq -r .source "$result")" = "$(jq -r .release_inputs.source "$inputs_record")"
+          test "$(jq -r .app "$result")" = "$(jq -r .release_inputs.app "$inputs_record")"
+          test "$(jq -r .canvas "$result")" = "$(jq -r .release_inputs.canvas "$inputs_record")"
+          test "$(jq -r .proof_build_key "$result")" = "$(jq -r .release_inputs.proof_build_key "$inputs_record")"
+          test "$(jq -r .proof_manifest "$result")" = "$(jq -r .release_inputs.proof_manifest "$inputs_record")"
+          test "$(jq -r .proof_identity "$result")" = "$(jq -r .release_inputs.proof_identity "$inputs_record")"
           archive_sha256="$(sha256sum "$root/input/source.tar" | cut -d' ' -f1)"
           test "$archive_sha256" = "$(jq -r .archive_sha256 "$result")"
           suffix=""
           test "$TARGET" != x86_64-pc-windows-msvc || suffix=.exe
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$root/public" \
-            --pattern "spice-$TARGET$suffix" \
-            --pattern spice-release-evidence.zip
+          if test -n "$RELEASE_RUN"; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$root/public" \
+              --pattern "spice-$TARGET$suffix" \
+              --pattern spice-release-evidence.zip
+          fi
           unzip -p "$root/public/spice-release-evidence.zip" \
             "targets/$TARGET/symbols/recipe.json" > "$root/recipe.json"
           recipe="$root/recipe.json"
@@ -106,6 +221,8 @@ jobs:
             printf 'RELEASE_PROOF_BUILD_KEY=%s\n' "$(jq -r .proof_build_key "$result")"
             printf 'RELEASE_PROOF_MANIFEST=%s\n' "$(jq -r .proof_manifest "$result")"
             printf 'RELEASE_PROOF_IDENTITY=%s\n' "$(jq -r .proof_identity "$result")"
+            printf 'PREPARED_ATTEMPT=%s\n' "$prepared_attempt"
+            printf 'PLAN_SHA256=%s\n' "$plan_sha256"
           } >> "$GITHUB_ENV"
 
       - name: Install exact ORAS
@@ -133,7 +250,9 @@ jobs:
           token: ${{ github.token }}
 
       - name: Rebuild with the declared native candidate environment
+        id: rebuild_macos
         if: ${{ inputs.target == 'aarch64-apple-darwin' }}
+        continue-on-error: ${{ inputs.prepared_run != '' }}
         uses: ./.github/actions/macos-unsigned-stage
         with:
           cargo-home: ${{ runner.temp }}/release-cargo
@@ -146,6 +265,7 @@ jobs:
           symbol-recipe: ${{ runner.temp }}/symbol-input/recipe.json
           released-binary: ${{ runner.temp }}/symbol-input/public/spice-${{ inputs.target }}
           symbol-output: ${{ runner.temp }}/spice-${{ inputs.target }}.symbols
+          diagnostic-output: ${{ runner.temp }}/reproducibility.log
 
       - name: Install exact Rust
         if: ${{ inputs.target != 'aarch64-apple-darwin' }}
@@ -232,7 +352,9 @@ jobs:
             '"statement = \($statement | tojson)"' > dist/windows/msvc.local.toml
 
       - name: Rebuild in the canonical sealed builder
+        id: rebuild_sealed
         if: ${{ inputs.target != 'aarch64-apple-darwin' }}
+        continue-on-error: ${{ inputs.prepared_run != '' }}
         shell: bash
         env:
           CARGO_HOME: ${{ runner.temp }}/symbol-cargo
@@ -247,12 +369,163 @@ jobs:
           mkdir -p "$SPICE_SEALED_TARGET"
           suffix=""
           test "$TARGET" != x86_64-pc-windows-msvc || suffix=.exe
+          set +e
           "$CARGO_TARGET_DIR/debug/xtask" rebuild-release-symbols \
             "$RUNNER_TEMP/symbol-input/recipe.json" \
             "$RUNNER_TEMP/symbol-input/public/spice-$TARGET$suffix" \
-            "$RUNNER_TEMP/spice-$TARGET.symbols"
+            "$RUNNER_TEMP/spice-$TARGET.symbols" \
+            2>&1 | tee "$RUNNER_TEMP/reproducibility.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          exit "$status"
+
+      - name: Record prepared candidate reproducibility
+        if: ${{ always() && inputs.prepared_run != '' }}
+        shell: bash
+        env:
+          MAC_OUTCOME: ${{ steps.rebuild_macos.outcome }}
+          SEALED_OUTCOME: ${{ steps.rebuild_sealed.outcome }}
+          PREPARED_RUN: ${{ inputs.prepared_run }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            aarch64-apple-darwin)
+              outcome="$MAC_OUTCOME"
+              suffix=""
+              ;;
+            x86_64-unknown-linux-musl)
+              outcome="$SEALED_OUTCOME"
+              suffix=""
+              ;;
+            x86_64-pc-windows-msvc)
+              outcome="$SEALED_OUTCOME"
+              suffix=.exe
+              ;;
+            *)
+              echo "unsupported reproducibility target: $TARGET" >&2
+              exit 65
+              ;;
+          esac
+          test "$outcome" = success -o "$outcome" = failure
+          log="$RUNNER_TEMP/reproducibility.log"
+          test -f "$log"
+          python3 - "$log" <<'PY'
+          import os, sys
+          path = sys.argv[1]
+          limit = 4 * 1024 * 1024
+          size = os.path.getsize(path)
+          if size > limit:
+              with open(path, "rb") as source:
+                  source.seek(-limit, os.SEEK_END)
+                  retained = source.read()
+              with open(path, "wb") as destination:
+                  destination.write(
+                      f"[spice: retained final {limit} of {size} diagnostic bytes]\n".encode()
+                  )
+                  destination.write(retained)
+          PY
+          candidate="$RUNNER_TEMP/symbol-input/public/spice-$TARGET$suffix"
+          recipe="$RUNNER_TEMP/symbol-input/recipe.json"
+          sections="$RUNNER_TEMP/reproducibility-sections.json"
+          if test "$TARGET" = x86_64-pc-windows-msvc; then
+            python3 - "$candidate" "$sections" <<'PY'
+          import hashlib, json, struct, sys
+          source, destination = sys.argv[1:]
+          image = open(source, "rb").read()
+          pe = struct.unpack_from("<I", image, 0x3C)[0]
+          if image[pe:pe + 4] != b"PE\0\0":
+              raise SystemExit("prepared Windows candidate has no PE signature")
+          count = struct.unpack_from("<H", image, pe + 6)[0]
+          optional = struct.unpack_from("<H", image, pe + 20)[0]
+          table = pe + 24 + optional
+          sections = []
+          for index in range(count):
+              header = table + index * 40
+              name = image[header:header + 8].rstrip(b"\0").decode("ascii")
+              size, offset = struct.unpack_from("<II", image, header + 16)
+              body = image[offset:offset + size]
+              if len(body) != size:
+                  raise SystemExit(f"PE section {name} escapes the prepared candidate")
+              sections.append({
+                  "name": name,
+                  "bytes": size,
+                  "sha256": hashlib.sha256(body).hexdigest(),
+              })
+          with open(destination, "w") as output:
+              json.dump(sections, output, sort_keys=True, separators=(",", ":"))
+          PY
+          else
+            printf '[]' > "$sections"
+          fi
+          log_sha256="$(sha256sum "$log" | cut -d' ' -f1)"
+          candidate_sha256="$(sha256sum "$candidate" | cut -d' ' -f1)"
+          jq -n --sort-keys \
+            --arg target "$TARGET" \
+            --arg source_commit "$SOURCE_COMMIT" \
+            --argjson preparation_run "$PREPARED_RUN" \
+            --argjson preparation_attempt "$PREPARED_ATTEMPT" \
+            --arg plan_sha256 "$PLAN_SHA256" \
+            --arg proof_build_key "$RELEASE_PROOF_BUILD_KEY" \
+            --arg proof_manifest "$RELEASE_PROOF_MANIFEST" \
+            --arg proof_identity "$RELEASE_PROOF_IDENTITY" \
+            --arg released_binary "$(jq -r .released_binary "$recipe")" \
+            --arg built_binary "$(jq -r .built_binary "$recipe")" \
+            --arg build_id "$(jq -r .build_id "$recipe")" \
+            --arg toolchain "$(jq -r .toolchain "$recipe")" \
+            --arg candidate_sha256 "$candidate_sha256" \
+            --arg log_sha256 "$log_sha256" \
+            --arg outcome "$outcome" \
+            --slurpfile sections "$sections" \
+            '{schema:1,target:$target,source_commit:$source_commit,
+              preparation_run:$preparation_run,preparation_attempt:$preparation_attempt,
+              plan_sha256:$plan_sha256,proof_build_key:$proof_build_key,
+              proof_manifest:$proof_manifest,proof_identity:$proof_identity,
+              released_binary:$released_binary,built_binary:$built_binary,
+              build_id:$build_id,toolchain:$toolchain,
+              prepared_candidate_sha256:$candidate_sha256,
+              prepared_candidate_sections:$sections[0],
+              diagnostic_sha256:$log_sha256,outcome:$outcome}' \
+            > "$RUNNER_TEMP/reproducibility.json"
+
+      - name: Attest the reproducibility evidence
+        if: ${{ always() && inputs.prepared_run != '' }}
+        uses: actions/attest-build-provenance@62fc1d596301d0ab9914e1fec14dc5c8d93f65cd
+        with:
+          subject-path: |
+            ${{ runner.temp }}/reproducibility.json
+            ${{ runner.temp }}/reproducibility.log
+
+      - name: Retain bounded reproducibility evidence
+        if: ${{ always() && inputs.prepared_run != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reproducibility-${{ inputs.target }}-${{ inputs.source_commit }}
+          path: |
+            ${{ runner.temp }}/reproducibility.json
+            ${{ runner.temp }}/reproducibility.log
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Admit prepared candidate reproducibility
+        if: ${{ always() && inputs.prepared_run != '' }}
+        shell: bash
+        env:
+          MAC_OUTCOME: ${{ steps.rebuild_macos.outcome }}
+          SEALED_OUTCOME: ${{ steps.rebuild_sealed.outcome }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if test "$TARGET" = aarch64-apple-darwin; then
+            test "$MAC_OUTCOME" = success
+          else
+            test "$SEALED_OUTCOME" = success
+          fi
 
       - name: Package detached symbols and binding
+        if: ${{ inputs.release_run != '' }}
         shell: bash
         env:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
@@ -305,6 +578,7 @@ jobs:
           test "$bytes" -le 268435456
 
       - name: Attest the detached symbol archive and binding
+        if: ${{ inputs.release_run != '' }}
         uses: actions/attest-build-provenance@62fc1d596301d0ab9914e1fec14dc5c8d93f65cd
         with:
           subject-path: |
@@ -312,6 +586,7 @@ jobs:
             ${{ runner.temp }}/spice-${{ inputs.target }}-symbols.json
 
       - name: Retain the bounded detached symbols
+        if: ${{ inputs.release_run != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: symbols-${{ inputs.target }}-${{ inputs.source_commit }}

@@ -163,7 +163,10 @@ fn retain_windows_symbols(
         &read_regular(&root.join(prebuilt::CANDIDATE))?,
     );
     if built != recipe.built_binary {
-        return Err("rebuilt executable digest differs from the released build".to_owned());
+        return Err(format!(
+            "rebuilt executable digest {built} differs from released build {}",
+            recipe.built_binary
+        ));
     }
     if built.to_string() != recipe.build_id {
         return Err(format!(
@@ -206,7 +209,10 @@ fn publish_debug_artifact(
 
 fn admit_rebuilt_recipe(expected: &SymbolRecipe, generated: &SymbolRecipe) -> Result<(), String> {
     if generated.built_binary != expected.built_binary {
-        return Err("rebuilt executable digest differs from the released build".to_owned());
+        return Err(format!(
+            "rebuilt executable digest {} differs from released build {}",
+            generated.built_binary, expected.built_binary
+        ));
     }
     if generated.build_id != expected.build_id {
         return Err(format!(
@@ -214,7 +220,7 @@ fn admit_rebuilt_recipe(expected: &SymbolRecipe, generated: &SymbolRecipe) -> Re
             generated.build_id, expected.build_id
         ));
     }
-    if generated.target != expected.target
+    let authorities_moved = generated.target != expected.target
         || generated.source_commit != expected.source_commit
         || generated.source != expected.source
         || generated.source_archive != expected.source_archive
@@ -222,9 +228,36 @@ fn admit_rebuilt_recipe(expected: &SymbolRecipe, generated: &SymbolRecipe) -> Re
         || generated.vendor_authority != expected.vendor_authority
         || generated.proof_container != expected.proof_container
         || generated.toolchain != expected.toolchain
-        || generated.flags != expected.flags
-    {
-        return Err("rebuilt symbol authorities differ from the release recipe".to_owned());
+        || generated.flags != expected.flags;
+    if authorities_moved {
+        let moved = [
+            ("target", generated.target != expected.target),
+            (
+                "source_commit",
+                generated.source_commit != expected.source_commit,
+            ),
+            ("source", generated.source != expected.source),
+            (
+                "source_archive",
+                generated.source_archive != expected.source_archive,
+            ),
+            ("cargo_lock", generated.cargo_lock != expected.cargo_lock),
+            (
+                "vendor_authority",
+                generated.vendor_authority != expected.vendor_authority,
+            ),
+            (
+                "proof_container",
+                generated.proof_container != expected.proof_container,
+            ),
+            ("toolchain", generated.toolchain != expected.toolchain),
+            ("flags", generated.flags != expected.flags),
+        ]
+        .into_iter()
+        .filter_map(|(name, changed)| changed.then_some(name))
+        .collect::<Vec<_>>()
+        .join(", ");
+        return Err(format!("rebuilt symbol authorities differ: {moved}"));
     }
     Ok(())
 }
