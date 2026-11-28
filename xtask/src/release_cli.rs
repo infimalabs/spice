@@ -107,6 +107,7 @@ mod tests {
                 "--baseline",
                 "v0.7.2",
             ],
+            &["--notes", "n.md", "--symbols", "--symbols"],
             &["--notes", "n.md", "--stage-only"],
             &["--notes", "n.md", "extra"],
         ] {
