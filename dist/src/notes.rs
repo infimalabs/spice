@@ -410,9 +410,6 @@ fn render(input: &NotesInput, entries: &[ReleaseNotesEntry]) -> String {
     if let Some(baseline) = &input.baseline {
         lines.push(baseline::baseline_line(baseline));
     }
-    lines.push(
-        "- Commit source: first-parent Git bounds with durable task landing authority".to_owned(),
-    );
     lines.push(String::new());
     lines.join("\n")
 }
