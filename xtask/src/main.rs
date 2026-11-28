@@ -28,7 +28,7 @@ const USAGE: &str = concat!(
     "sign-staged-darwin INPUT OUTPUT --identity IDENTITY --notary-profile PROFILE|",
     "finalize-staged-darwin INPUT SIGNED_NATIVE OUTPUT|verify-staged-darwin STAGE|",
     "rebuild-release-symbols RECIPE RELEASED_BINARY OUTPUT|",
-    "stage-hosted-release INPUTS_RUN|admit-hosted-release-notes RECORD COMMIT IDENTITY|dispatch-hosted-release --notes FILE [--baseline TAG] [--stage-only] [--symbols]|publish-hosted-release <--notes FILE|--admitted-notes FILE|COMMIT --notes FILE|COMMIT --admitted-notes FILE> [--stage-only]|publish-hosted-release --abandon COMMIT|stage-target TARGET [--unsigned] [--proof-container IMAGE] [--proof-runner RUNNER] [--staged-app|--app-only] [--symbols]|stage-target x86_64-unknown-linux-musl --unsigned --hosted --release-inputs RUN [--attach [RUN_ID]]|stage-target aarch64-apple-darwin --proof-container IMAGE --hosted --release-inputs RUN [--attach [RUN_ID]]|stage-target x86_64-pc-windows-msvc --unsigned --proof-container IMAGE --hosted --release-inputs RUN [--attach [RUN_ID]]|stage-target x86_64-pc-windows-msvc --unsigned --proof-container IMAGE --prebuilt MANIFEST ROOT|windows-appliance --unsigned|windows-cross|windows-cross-build OUT --cross-image IMAGE --msvc-generation GENERATION [--staged-app|--symbols]|windows-msvc|windows-hosted -- PROGRAM [ARG...]|",
+    "stage-hosted-release INPUTS_RUN|admit-hosted-release-notes RECORD COMMIT IDENTITY|dispatch-hosted-release --notes FILE [--baseline TAG] [--symbols]|prepare-hosted-release <--notes FILE|--admitted-notes FILE|COMMIT --notes FILE|COMMIT --admitted-notes FILE>|prepare-hosted-release --abandon COMMIT|publish-prepared-release COMMIT --admitted-notes FILE|stage-target TARGET [--unsigned] [--proof-container IMAGE] [--proof-runner RUNNER] [--staged-app|--app-only] [--symbols]|stage-target x86_64-unknown-linux-musl --unsigned --hosted --release-inputs RUN [--attach [RUN_ID]]|stage-target aarch64-apple-darwin --proof-container IMAGE --hosted --release-inputs RUN [--attach [RUN_ID]]|stage-target x86_64-pc-windows-msvc --unsigned --proof-container IMAGE --hosted --release-inputs RUN [--attach [RUN_ID]]|stage-target x86_64-pc-windows-msvc --unsigned --proof-container IMAGE --prebuilt MANIFEST ROOT|windows-appliance --unsigned|windows-cross|windows-cross-build OUT --cross-image IMAGE --msvc-generation GENERATION [--staged-app|--symbols]|windows-msvc|windows-hosted -- PROGRAM [ARG...]|",
     "windows-guest <provision [--replace]|start|stop|status|reset|",
     "sync [--artifact PATH]... [--source PATH]...|",
     "run [--timeout SECONDS] [--output-bytes BYTES] -- PROGRAM [ARG...]>>"
@@ -529,7 +529,8 @@ fn is_hosted_release_command(command: &OsStr) -> bool {
     command == OsStr::new("stage-hosted-release")
         || command == OsStr::new("admit-hosted-release-notes")
         || command == OsStr::new("dispatch-hosted-release")
-        || command == OsStr::new("publish-hosted-release")
+        || command == OsStr::new("prepare-hosted-release")
+        || command == OsStr::new("publish-prepared-release")
 }
 
 fn run_hosted_release_command(
@@ -543,7 +544,8 @@ fn run_hosted_release_command(
         "stage-hosted-release" => run_hosted_release(arguments, ambient, output, error_output),
         "admit-hosted-release-notes" => run_admit_hosted_release_notes(arguments, output),
         "dispatch-hosted-release" => release_cli::run_dispatch_hosted_release(arguments, output),
-        "publish-hosted-release" => run_publish_hosted_release(arguments, ambient, output),
+        "prepare-hosted-release" => run_prepare_hosted_release(arguments, ambient, output),
+        "publish-prepared-release" => run_publish_prepared_release(arguments, output),
         _ => unreachable!("predicate admits only hosted release commands"),
     }
 }
@@ -592,7 +594,7 @@ fn run_admit_hosted_release_notes(
     .map_err(Into::into)
 }
 
-fn run_publish_hosted_release(
+fn run_prepare_hosted_release(
     arguments: Vec<OsString>,
     ambient: &Ambient,
     output: &mut impl io::Write,
@@ -602,45 +604,52 @@ fn run_publish_hosted_release(
         .map(|argument| argument.to_str())
         .collect::<Option<Vec<_>>>()
         .ok_or_else(usage_error)?;
-    let (arguments, effect) = match arguments.as_slice() {
-        [request @ .., "--stage-only"] => (request, xtask::PublishEffect::StageOnly),
-        request => (request, xtask::PublishEffect::Publish),
-    };
-    let request = match (arguments, effect) {
-        (["--notes", notes], _) => xtask::PublishRequest::New {
+    let request = match arguments.as_slice() {
+        ["--notes", notes] => xtask::PrepareRequest::New {
             notes: PathBuf::from(notes),
         },
-        (["--admitted-notes", notes], _) => xtask::PublishRequest::NewAdmitted {
+        ["--admitted-notes", notes] => xtask::PrepareRequest::NewAdmitted {
             notes: PathBuf::from(notes),
         },
-        ([commit, "--notes", notes], _) if !commit.starts_with('-') => {
-            xtask::PublishRequest::Resume {
+        [commit, "--notes", notes] if !commit.starts_with('-') => xtask::PrepareRequest::Resume {
+            commit: (*commit).to_owned(),
+            notes: PathBuf::from(notes),
+        },
+        [commit, "--admitted-notes", notes] if !commit.starts_with('-') => {
+            xtask::PrepareRequest::ResumeAdmitted {
                 commit: (*commit).to_owned(),
                 notes: PathBuf::from(notes),
             }
         }
-        ([commit, "--admitted-notes", notes], _) if !commit.starts_with('-') => {
-            xtask::PublishRequest::ResumeAdmitted {
-                commit: (*commit).to_owned(),
-                notes: PathBuf::from(notes),
-            }
-        }
-        (["--abandon", commit], xtask::PublishEffect::Publish) => {
-            xtask::PublishRequest::Abandon((*commit).to_owned())
-        }
+        ["--abandon", commit] => xtask::PrepareRequest::Abandon((*commit).to_owned()),
         _ => {
             eprintln!("{}", help());
             return Err(usage_error().into());
         }
     };
-    xtask::publish_hosted_release(
+    xtask::prepare_hosted_release(
         &request,
-        effect,
         &cross_host(ambient)?,
         output,
         &mut io::stderr().lock(),
     )
     .map_err(Into::into)
+}
+
+fn run_publish_prepared_release(
+    arguments: Vec<OsString>,
+    output: &mut impl io::Write,
+) -> CommandResult {
+    let [commit, flag, notes] = arguments.as_slice() else {
+        eprintln!("{}", help());
+        return Err(usage_error().into());
+    };
+    if flag != OsStr::new("--admitted-notes") {
+        eprintln!("{}", help());
+        return Err(usage_error().into());
+    }
+    let commit = commit.to_str().ok_or_else(usage_error)?;
+    xtask::publish_prepared_release(commit, Path::new(notes), output).map_err(Into::into)
 }
 
 fn run_windows_msvc(ambient: &Ambient, output: &mut impl io::Write) -> CommandResult {

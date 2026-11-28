@@ -22,7 +22,6 @@ pub(super) fn run_dispatch_hosted_release(
     xtask::dispatch_hosted_release(
         Path::new(request.notes),
         request.baseline,
-        request.stage_only,
         request.release_symbols,
         output,
     )
@@ -31,12 +30,11 @@ pub(super) fn run_dispatch_hosted_release(
 }
 
 /// One `dispatch-hosted-release` request: `--notes FILE` and optional
-/// `--baseline TAG`, `--stage-only`, and `--symbols`, each at most once.
+/// `--baseline TAG` and `--symbols`, each at most once.
 #[derive(Debug, Default, Eq, PartialEq)]
 struct DispatchArguments<'a> {
     notes: &'a str,
     baseline: Option<&'a str>,
-    stage_only: bool,
     release_symbols: bool,
 }
 
@@ -49,7 +47,6 @@ impl<'a> DispatchArguments<'a> {
             let fresh = match *argument {
                 "--notes" => notes.replace(*remaining.next()?).is_none(),
                 "--baseline" => request.baseline.replace(*remaining.next()?).is_none(),
-                "--stage-only" => !std::mem::replace(&mut request.stage_only, true),
                 "--symbols" => !std::mem::replace(&mut request.release_symbols, true),
                 _ => false,
             };
@@ -96,7 +93,6 @@ mod tests {
             Some(DispatchArguments {
                 notes: "n.md",
                 baseline: Some("v0.7.1"),
-                stage_only: false,
                 release_symbols: true,
             })
         );
@@ -111,7 +107,8 @@ mod tests {
                 "--baseline",
                 "v0.7.2",
             ],
-            &["--notes", "n.md", "--stage-only", "--stage-only"],
+            &["--notes", "n.md", "--symbols", "--symbols"],
+            &["--notes", "n.md", "--stage-only"],
             &["--notes", "n.md", "extra"],
         ] {
             assert_eq!(DispatchArguments::parse(refused), None, "{refused:?}");

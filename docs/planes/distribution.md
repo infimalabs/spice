@@ -11,34 +11,36 @@ repository installation must preserve state the operator already owns. Exact
 plans, durable receipts, convergence, and identity-aware reversal answer those
 boundaries.
 
-### External publication is one convergent command
+### Preparation and publication are separate authorities
 
-**Invariant —** `spice dev xtask -- publish-hosted-release` is the only command
-with externally visible release effects. It derives one immutable publication
-plan from the current landed source and the three admitted native stages before
-the first tag or provider mutation. The plan and its resumable generated stage
-— provider payloads, proof receipts, and release manifest — remain together
-under the pinned Git-common release-operation directory; the publisher never
-materializes them in the operator worktree.
+**Invariant —** `spice dev xtask -- prepare-hosted-release` is
+consequence-free for public release authority. It derives one immutable
+publication plan from the landed source and the three admitted native stages,
+runs every smoke and proof, and persists the plan and exact assets before any
+tag or GitHub Release mutation. The plan and its resumable generated stage —
+provider payloads, proof receipts, release-input identity, and release manifest
+— remain together under the pinned Git-common release-operation directory.
+
+**Invariant —** Only the manually dispatched `Publish prepared release`
+workflow crosses the public boundary. It names one successful preparation run,
+downloads its exact retained authority, re-admits its source, notes, plan,
+assets, and three platform reproducibility canaries, then invokes `spice dev
+xtask -- publish-prepared-release`. That command loads retained bytes only; it
+cannot stage, rebuild, or regenerate history.
 
 **Invariant —** Plan identity covers the source commit, product version,
 annotated tag, release title and notes, and every asset name, byte length, and
-SHA-256. Re-running against the same source must derive the same plan. Changed
-local bytes or an existing external object with another identity refuse rather
-than move.
+SHA-256. Re-running preparation against the same source must derive the same
+plan. Changed local bytes or an existing external object with another identity
+refuse rather than move.
 
-**Invariant —** Inspection and native staging are consequence-free for external
-release authority. They may create or resume provider build runs and local
-records, but cannot tag or publish a GitHub Release. The publication command
-crosses those boundaries only after all three native version smokes succeed and
-their exact staged bytes are admitted.
-
-**Invariant —** Resumption observes the annotated tag and every GitHub Release,
-including drafts, directly. A matching published object is already converged;
-an absent object starts as a draft; a matching partial draft receives only
-missing planned assets and is then published. No resumption retags, duplicates
-a release, reuploads a matching asset, changes release metadata, or tolerates
-an extra asset. A mismatched or duplicate draft refuses.
+**Invariant —** Publication observes the annotated tag and every GitHub
+Release, including drafts, directly. An absent object starts as a draft; a
+matching partial draft receives only missing planned assets and is then
+published. A complete matching release means the preparation was already
+consumed and refuses another publication. No resumption retags, duplicates a
+release, reuploads a matching asset, changes release metadata, or tolerates an
+extra asset.
 
 **Invariant —** Release documents remain inspectable local files. `spice
 release notes --release-commit REV --output FILE` derives the exact historical
@@ -526,71 +528,65 @@ the complete dry-run plan with each rule, then refetches package and release
 authority before any scheduled or explicitly requested deletion. Missing,
 malformed, stale, or changing authority refuses mutation.
 
-**Invariant —** `spice dev xtask -- publish-hosted-release` is the sole
-publication engine. Local calls use `--notes FILE`; hosted coordination uses
+**Invariant —** `spice dev xtask -- prepare-hosted-release` is the sole
+preparation engine. Local calls use `--notes FILE`; hosted coordination uses
 only the complete `--admitted-notes FILE` record emitted by
 `dispatch-hosted-release --notes FILE`. Both routes admit the same document
 identity, curated Highlights, generated inventory boundary, and source commit.
 Untouched drafts, placeholders, empty overview scaffolds, stale identities,
 and history that cannot derive at the pinned commit refuse before native stage
-dispatch. A new local Markdown request reads `main` exactly once. A hosted
-request instead pins the source commit already authenticated by its admitted
-notes record, so movement of `main` during coordinator setup cannot replace
-the dispatched source. The local checkout never selects the release.
-Before that preflight, and before any aggregate or single macOS or Windows
-hosted stage, the coordinator spends its `gh`
-identity's GHCR pull token on one read of the repository `prepared` package;
-a registry denial refuses with GHCR's answer and the package authority to
-grant, before any provider run exists. The registry decides, not the token's
-advertised scopes. It creates or resumes that commit's `input.yml`
-preflight, then creates or resumes Linux, macOS, and Windows concurrently
-against the pinned input run. Its Git-common records bind the pinned request,
-the source and input identities, all four workflow blobs read from the
-admitted source archive, every native challenge and run, and each last
-admitted outcome. While a request is pending, a new invocation or one naming
-another commit refuses before any provider call and names the pinned commit
-and its recorded input run. `publish-hosted-release COMMIT --notes FILE`
-naming the pinned commit resumes it without consulting `main` until it
-publishes; it refuses if the composed notes differ from an admitted plan. It
-attaches to recorded healthy or successful runs and dispatches only a missing
-target, a target whose provider run ended in failure, or a target whose
-attested result does not decode under the current client's schema. It reports
-all three outcomes before failing, so one failed platform never hides or
-redispatches successful siblings. Either form accepts a trailing
-`--stage-only`: it runs the same pin, preflight, and native staging.
+dispatch. The hosted request pins the source commit already authenticated by
+its notes record, so movement of `main` during coordinator setup cannot replace
+the selected source.
 
-`.github/workflows/release.yml` is the one provider-side coordinator for that
-engine. Its supported entry point is the local journal-backed
-`dispatch-hosted-release` command. The workflow runs only by manual dispatch
-from the exact landed `main` revision named by the admitted notes; ordinary
-pushes start neither the complete release nor proof-image preparation. One
-repository-wide concurrency group serializes public release effects. The
-checkout persists no credential; only the publication step's Git receives the
-job token, through a credential helper set in that step's environment, so it
-can push the annotated release tag.
-Immediately after admitting the exact landed request, the coordinator
-dispatches proof-image preparation for that selected commit and continues its
-own setup. After building the coordinator, it requires the structured note
-record's source commit and domain-separated document identity, then re-admits
-its schema, curated Highlights, inventory boundary, and exact bytes without
-opening or reconstructing the local journal. The publisher repeats the same
-admission before any native stage. Proof preparation overlaps coordinator
-setup and input production; input resolution waits under a declared bound
-only for the immutable build key it derived. The coordinator compiles under
-its private Cargo home but records the runner's native rustup proxy home as
-bootstrap authority, so Windows cross staging resolves the tracked Rust
-channel without consulting the private dependency cache for toolchain
-executables. After every attempt, the workflow stores the validated Git-common
-publication authority in a cache keyed by the exact source, run and attempt,
-and also uploads the same run- and attempt-scoped archive for bounded audit.
-GitHub replaces a job's prior-attempt artifacts when that job is rerun, while
-the exact-run cache remains available to the next attempt. A rerun restores
-only the newest matching cache, validates regular files beneath `releases/`,
-and resumes the pinned commit. A completed attempt records the notes-record
-and publication-plan digests; later attempts re-admit those bytes and freshly
-read the public release instead of publishing again. The final readback is the
-workflow's one result artifact. Notes admission and input production overlap,
-then Linux, Darwin, and Windows stage concurrently; each platform's tool and
+Before preflight or a native stage, the coordinator spends its `gh` identity's
+GHCR pull token on one read of the repository `prepared` package. A registry
+denial refuses before any provider run exists. It creates or resumes that
+commit's input preflight, then creates or resumes Linux, macOS, and Windows
+against the pinned input run. Git-common records bind the pinned request, input
+identities, workflow blobs read from the admitted source archive, every native
+challenge and run, and each admitted result. While a preparation is pending,
+another source refuses before a provider call and names the pin and input run.
+An exact pin resumes without consulting `main` and refuses moved notes.
+
+`.github/workflows/release.yml` is the provider-side preparation coordinator.
+Its supported entry point is the journal-backed `dispatch-hosted-release`
+command. It runs only by manual dispatch from the exact landed `main` revision
+named by admitted notes; ordinary pushes start neither release preparation nor
+proof-image preparation. One repository-wide concurrency group serializes
+preparation and publication. A successful preparation reserves the selected
+previous public tag, so another preparation from that same public base refuses
+instead of waiting behind it.
+
+The preparation checkout persists no credential and has only read access to
+repository contents. After admitting the landed request, it dispatches
+proof-image preparation, builds the coordinator, and re-admits the structured
+notes without opening or reconstructing the local journal. Notes admission and
+input production overlap; Linux, Darwin, and Windows then stage concurrently.
+After every attempt, the workflow stores validated Git-common release
+authority in a cache keyed by source, run, and attempt and uploads the same
+attempt-scoped archive for bounded audit. Reruns restore only an earlier
+attempt of that exact run and source.
+
+A successful preparation exposes one 30-day
+`prepared-release-PREPARATION_RUN` artifact containing:
+- `prepared-release.json`, schema 1, binding the run and attempt, source,
+  proposed tag and previous tag, notes identity and digest, plan digest,
+  authority-archive digest, and detached-symbol request;
+- the exact admitted `release-notes.json`;
+- `release-state.tar.gz`, containing exactly one publication plan and hosted
+  release-input session plus all planned assets.
+
+`.github/workflows/publish-release.yml` is the distinct manual publication
+boundary. It accepts only a preparation run, proves that run was a successful
+`release.yml` attempt, re-admits the manifest and archive, and runs all three
+prepared-candidate reproducibility canaries. Only after they pass does it
+restore the exact authority and call `publish-prepared-release`. That command
+checks every local asset's size and digest before the first provider mutation.
+The completed workflow retains the public release identity and starts
+requested detached-symbol packaging only after publication; those optional
+jobs never gate the public release.
+During preparation, Linux, Darwin, and Windows stage concurrently; each platform's tool and
 dependency preparation waits only for the immutable input record it consumes,
 never for a sibling. The Windows phase begins with Linux-hosted cross
 preparation, continues through sealed bundle publication and native Windows
@@ -602,7 +598,7 @@ environment and returns its detached receipt with the staged bytes. When a
 battery refuses, its displayed error names every non-clean member, its
 standing, and a bounded tail of each captured output stream, so the provider
 log carries the member-level cause without embedding complete build logs. The
-publisher admits those receipts and composes the manifest pointer and
+preparation coordinator admits those receipts and composes the manifest pointer and
 immutable objects before package and plan capture; plan capture never depends
 on a mutable manifest left by an earlier local rehearsal. It persists the plan
 with its complete asset inventory under the session's `assets` directory,
@@ -623,15 +619,14 @@ The summary names the critical path, the
 chain of latest-finishing dependencies, and its duration, so an avoidable
 serialization or idle handoff is directly inspectable. Native stages wait only
 on the admitted inputs, never on a sibling; only receipt composition and plan
-capture join them. An exact-source request resumes retained authority and
-re-admits the receipts before re-capturing the plan, refusing if any byte
-moved, then publishes exactly the staged assets. A complete admitted request
-for another source removes that retained authority only while no publishing
-invocation can have reached a tag or release mutation: no plan exists, or only
-`--stage-only` persisted it. Once a publishing invocation withdraws that
-stage-only mark before its first effect, the request converges only by
-resumption. `publish-hosted-release --abandon COMMIT` provides the same safe
-cutover explicitly for a pin naming exactly that commit.
+capture join them. An exact-source preparation resumes retained authority and
+re-admits receipts before re-capturing the same plan, refusing if any byte
+moved. It then stops with an explicit unpublished marker. A complete admitted
+request for another source may remove retained authority only before
+publication crosses that marker. `prepare-hosted-release --abandon COMMIT`
+provides that local safe cutover. The manual publisher withdraws the marker
+immediately before its first provider effect; an interrupted partial provider
+state can converge only from the same retained plan.
 A changed bound identity refuses before a provider dispatch: only a new dispatch requires
 `main` to carry the source's workflow blob, while an attached run is admitted
 against the blob its own workflow commit carries, so a later landing never

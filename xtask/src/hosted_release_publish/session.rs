@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 use spice::repository::Repository;
 use windows_execution::hosted::release_inputs::ResultManifest;
 
-use super::{PublishError, PublishRequest, plan::PLAN_FILE};
+use super::{PrepareRequest, PublishError, plan::PLAN_FILE};
 
 const SCHEMA: u16 = 1;
 const PENDING: &str = "pending.json";
-/// Present only while a session's persisted plan has reached no publication
-/// effect: a stage-only request writes it, publishing withdraws it first.
+/// Present only while a persisted plan has reached no publication effect:
+/// preparation writes it, publication withdraws it first.
 const UNPUBLISHED: &str = "unpublished";
 const COMMIT_HEX_LENGTH: usize = 40;
 
@@ -76,7 +76,7 @@ impl Publications {
             sill::Acquisition::Acquired(possession) => possession,
             sill::Acquisition::Contended => {
                 return Err(PublishError::Refused(
-                    "another publisher owns the release request".into(),
+                    "another coordinator owns release preparation or publication".into(),
                 ));
             }
         };
@@ -103,23 +103,23 @@ impl Publications {
     /// Admit a local request against the pending pin: the exact pinned commit
     /// a resumption names, or `None` when nothing is pending and a new request
     /// may pin `main`. Any other pairing refuses before a provider call.
-    pub(super) fn admit(&self, request: &PublishRequest) -> Result<Option<String>, PublishError> {
+    pub(super) fn admit(&self, request: &PrepareRequest) -> Result<Option<String>, PublishError> {
         match (self.pending()?, request) {
-            (None, PublishRequest::New { .. } | PublishRequest::NewAdmitted { .. }) => Ok(None),
+            (None, PrepareRequest::New { .. } | PrepareRequest::NewAdmitted { .. }) => Ok(None),
             (
                 Some(pinned),
-                PublishRequest::Resume { commit, .. }
-                | PublishRequest::ResumeAdmitted { commit, .. },
+                PrepareRequest::Resume { commit, .. }
+                | PrepareRequest::ResumeAdmitted { commit, .. },
             ) if pinned == *commit => Ok(Some(pinned)),
             (Some(pinned), _) => Err(self.pinned_elsewhere(&pinned)?),
             (
                 None,
-                PublishRequest::Resume { commit, .. }
-                | PublishRequest::ResumeAdmitted { commit, .. }
-                | PublishRequest::Abandon(commit),
+                PrepareRequest::Resume { commit, .. }
+                | PrepareRequest::ResumeAdmitted { commit, .. }
+                | PrepareRequest::Abandon(commit),
             ) => Err(PublishError::Refused(format!(
-                "no publication request is pending, so {commit} cannot be resumed or \
-                 abandoned; run publish-hosted-release with --notes FILE to pin main"
+                "no release preparation is pending, so {commit} cannot be resumed or \
+                 abandoned; run prepare-hosted-release with --notes FILE to pin main"
             ))),
         }
     }
@@ -131,20 +131,20 @@ impl Publications {
     /// started, [`Self::abandon`] refuses and preserves the original pin.
     pub(super) fn admit_admitted(
         &self,
-        request: &PublishRequest,
+        request: &PrepareRequest,
         source_commit: &str,
     ) -> Result<Option<String>, PublishError> {
         match (self.pending()?, request) {
-            (None, PublishRequest::NewAdmitted { .. }) => Ok(None),
-            (Some(pinned), PublishRequest::NewAdmitted { .. }) => {
+            (None, PrepareRequest::NewAdmitted { .. }) => Ok(None),
+            (Some(pinned), PrepareRequest::NewAdmitted { .. }) => {
                 self.select_admitted(pinned, source_commit)
             }
-            (Some(pinned), PublishRequest::ResumeAdmitted { commit, .. }) if pinned == *commit => {
+            (Some(pinned), PrepareRequest::ResumeAdmitted { commit, .. }) if pinned == *commit => {
                 self.select_admitted(pinned, source_commit)
             }
             (Some(pinned), _) => Err(self.pinned_elsewhere(&pinned)?),
-            (None, PublishRequest::ResumeAdmitted { commit, .. }) => Err(PublishError::Refused(
-                format!("no publication request is pending, so {commit} cannot be resumed"),
+            (None, PrepareRequest::ResumeAdmitted { commit, .. }) => Err(PublishError::Refused(
+                format!("no release preparation is pending, so {commit} cannot be resumed"),
             )),
             (None, _) => Err(PublishError::Refused(
                 "an admitted source requires an admitted release-notes request".into(),
@@ -164,9 +164,9 @@ impl Publications {
         Ok(None)
     }
 
-    /// Drop the pending request pinned to exactly `commit`, with its recorded
-    /// preflight, while it cannot have reached a tag or release mutation: it
-    /// has no publication plan, or only a stage-only request persisted one.
+    /// Drop the pending preparation pinned to exactly `commit`, with its
+    /// recorded preflight, while it cannot have reached a tag or release
+    /// mutation: it has no plan, or its prepared plan remains unpublished.
     /// Otherwise publication converges only by resumption.
     pub(super) fn abandon(&self, commit: &str) -> Result<(), PublishError> {
         match self.pending()? {
@@ -174,16 +174,16 @@ impl Publications {
             Some(pinned) => return Err(self.pinned_elsewhere(&pinned)?),
             None => {
                 return Err(PublishError::Refused(format!(
-                    "no publication request is pending, so {commit} cannot be abandoned"
+                    "no release preparation is pending, so {commit} cannot be abandoned"
                 )));
             }
         }
         let session = self.session(commit);
         if session.publication_may_have_started()? {
             return Err(PublishError::Refused(format!(
-                "the request for {commit} already admitted its publication plan and may have \
-                 mutated the release; resume it with `spice dev xtask -- publish-hosted-release \
-                 {commit} --notes FILE`"
+                "the request for {commit} already crossed its explicit publication boundary; \
+                 resume it with `spice dev xtask -- publish-prepared-release {commit} \
+                 --admitted-notes FILE`"
             )));
         }
         match fs::remove_dir_all(&session.root) {
@@ -205,9 +205,10 @@ impl Publications {
             None => "no inputs run yet".to_owned(),
         };
         Ok(PublishError::Refused(format!(
-            "a publication request is pending for {pinned} ({inputs}); resume it with \
-             `spice dev xtask -- publish-hosted-release {pinned} --notes FILE`, or drop it before \
-             any release mutation with `spice dev xtask -- publish-hosted-release --abandon {pinned}`"
+            "a release preparation is pending for {pinned} ({inputs}); resume it with \
+             `spice dev xtask -- prepare-hosted-release {pinned} --admitted-notes FILE`, or drop \
+             it before publication with `spice dev xtask -- prepare-hosted-release --abandon \
+             {pinned}`"
         )))
     }
 
@@ -241,6 +242,33 @@ impl Publications {
             &self.root.join(PENDING),
             &serde_json::to_vec(&pending).map_err(PublishError::Encode)?,
         )?;
+        Ok(session)
+    }
+
+    /// Select a fully prepared session restored from one admitted preparation
+    /// artifact. The source pin, release inputs, and immutable plan must all be
+    /// present before the publication boundary can be crossed.
+    pub(super) fn prepared(&self, source_commit: &str) -> Result<PublicationSession, PublishError> {
+        if !canonical_commit(source_commit) {
+            return Err(PublishError::Refused(format!(
+                "{source_commit} is not one canonical source commit"
+            )));
+        }
+        match self.pending()? {
+            Some(pinned) if pinned == source_commit => {}
+            Some(pinned) => return Err(self.pinned_elsewhere(&pinned)?),
+            None => {
+                return Err(PublishError::Refused(format!(
+                    "no prepared release is pending for {source_commit}"
+                )));
+            }
+        }
+        let session = self.session(source_commit);
+        if !exists(&session.root.join(PLAN_FILE))? || session.inputs_run()?.is_none() {
+            return Err(PublishError::Refused(format!(
+                "release {source_commit} has no complete prepared authority"
+            )));
+        }
         Ok(session)
     }
 
@@ -402,27 +430,27 @@ mod tests {
         }
     }
 
-    fn new_request() -> PublishRequest {
-        PublishRequest::New {
+    fn new_request() -> PrepareRequest {
+        PrepareRequest::New {
             notes: PathBuf::from("notes.md"),
         }
     }
 
-    fn resume(commit: String) -> PublishRequest {
-        PublishRequest::Resume {
+    fn resume(commit: String) -> PrepareRequest {
+        PrepareRequest::Resume {
             commit,
             notes: PathBuf::from("notes.md"),
         }
     }
 
-    fn admitted_request() -> PublishRequest {
-        PublishRequest::NewAdmitted {
+    fn admitted_request() -> PrepareRequest {
+        PrepareRequest::NewAdmitted {
             notes: PathBuf::from("notes.json"),
         }
     }
 
-    fn admitted_resume(commit: String) -> PublishRequest {
-        PublishRequest::ResumeAdmitted {
+    fn admitted_resume(commit: String) -> PrepareRequest {
+        PrepareRequest::ResumeAdmitted {
             commit,
             notes: PathBuf::from("notes.json"),
         }
@@ -452,7 +480,7 @@ mod tests {
         assert_eq!(publications.admit(&new_request()).expect("released"), None);
         refused(
             publications.admit(&resume(pinned)),
-            "no publication request",
+            "no release preparation",
         );
     }
 
@@ -465,7 +493,9 @@ mod tests {
         let publications = scratch.publications().expect("publication authority");
         let first_session = publications.begin(&first).expect("first pin");
         fs::write(first_session.root.join(PLAN_FILE), b"admitted plan").expect("persist plan");
-        first_session.mark_unpublished().expect("stage-only marker");
+        first_session
+            .mark_unpublished()
+            .expect("preparation marker");
 
         assert_eq!(
             publications
@@ -539,47 +569,50 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_only_plan_abandons_until_a_publishing_request_crosses_it() {
-        use crate::hosted_release_publish::{PublishEffect, conclude};
-
+    fn a_prepared_plan_abandons_until_publication_withdraws_its_marker() {
         let scratch = Scratch::new();
         let pinned = "a".repeat(COMMIT_HEX_LENGTH);
         let publications = scratch.publications().expect("request");
-        let stage_only = |session: &PublicationSession| {
-            let unpublished = !session.publication_may_have_started().expect("observe");
+        let prepare = |session: &PublicationSession| {
             fs::write(session.root.join(PLAN_FILE), b"admitted plan").expect("persist plan");
-            conclude(PublishEffect::StageOnly, session, unpublished, || {
-                panic!("stage-only reached a publication effect")
-            })
-            .expect("stage only");
+            fs::write(
+                &session.record_path,
+                serde_json::to_vec(&Record {
+                    schema: SCHEMA,
+                    source_commit: pinned.clone(),
+                    inputs_run: 7,
+                })
+                .expect("encode inputs"),
+            )
+            .expect("record inputs");
+            session.mark_unpublished().expect("mark prepared");
         };
 
         let session = publications.begin(&pinned).expect("pin");
-        stage_only(&session);
+        prepare(&session);
+        publications
+            .prepared(&pinned)
+            .expect("complete preparation is admitted");
         publications
             .abandon(&pinned)
-            .expect("a stage-only plan abandons");
-        assert!(!session.root.exists(), "the abandoned stage survived");
+            .expect("an unpublished preparation abandons");
+        assert!(!session.root.exists(), "the abandoned preparation survived");
 
         let session = publications.begin(&pinned).expect("pin again");
-        stage_only(&session);
-        let unpublished = !session.publication_may_have_started().expect("observe");
-        let mut published = false;
-        conclude(PublishEffect::Publish, &session, unpublished, || {
-            published = true;
-            refused(publications.abandon(&pinned), "resume it");
-            Err(PublishError::Refused("provider interrupted".into()))
-        })
-        .expect_err("the interrupted publication surfaces");
-        assert!(published, "publishing never reached its effect");
-
-        stage_only(&session);
-        refused(publications.abandon(&pinned), "resume it");
+        prepare(&session);
+        session
+            .withdraw_unpublished()
+            .expect("cross publication boundary");
+        refused(
+            publications.abandon(&pinned),
+            "explicit publication boundary",
+        );
         assert_eq!(
             publications
-                .admit(&resume(pinned.clone()))
-                .expect("a crossed plan still resumes"),
-            Some(pinned)
+                .prepared(&pinned)
+                .expect("crossed preparation still resumes")
+                .source_commit(),
+            pinned
         );
     }
 
