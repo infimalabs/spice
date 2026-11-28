@@ -223,7 +223,7 @@ fn admit_notes(
         admit_notes_source(&notes, source_commit)?;
         notes
     } else {
-        let canonical = spice::release_history::draft(worktree, Some(source_commit))
+        let canonical = spice::release_history::draft(worktree, Some(source_commit), None)
             .map_err(|error| PublishError::Refused(error.to_string()))?;
         dist::curated_release_notes(candidate, &canonical)
             .map_err(|error| PublishError::Refused(error.to_string()))?
@@ -460,6 +460,7 @@ mod tests {
             release_commit: "a".repeat(40),
             previous_tag: None,
             bounded_recent_window: true,
+            baseline: None,
             entries: Vec::new(),
             document: document.to_owned(),
         };

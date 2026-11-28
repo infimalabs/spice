@@ -149,8 +149,8 @@ pub use reply::{
     AppClosed, AppOpen, AppResident, DemoAnswer, FactRow, Fault, FaultClass, JournalBackup,
     JournalReindex, JournalReport, JournalRestore, JournalVerification, KeeperRemoved, LanePurge,
     LanePurgeReport, Outcome, ProofEvidence, Refusal, RefusalDiagnostic, ReleaseNotes,
-    ReleaseNotesEntry, Reply, ReplyPosition, Response, RestoreVerification, RtkGainReport,
-    SealedManifest, SeqRange, SeqRangeError, SpiceCommand, ThreadReport, Version,
+    ReleaseNotesBaseline, ReleaseNotesEntry, Reply, ReplyPosition, Response, RestoreVerification,
+    RtkGainReport, SealedManifest, SeqRange, SeqRangeError, SpiceCommand, ThreadReport, Version,
 };
 pub use state_root::STATE_DIRECTORY;
 #[cfg(not(target_arch = "wasm32"))]

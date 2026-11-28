@@ -3,7 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use wire::manifest::RELEASE_NOTES_VERSION;
-use wire::{Digest, Domain, ReleaseNotes, ReleaseNotesEntry};
+use wire::{Digest, Domain, ReleaseNotes, ReleaseNotesBaseline, ReleaseNotesEntry};
+
+mod baseline;
+
+pub use baseline::{BaselineObservation, TagObject, admit_baseline};
 
 /// Marker separating curator-owned prose from the regenerated inventory.
 const INVENTORY_OPEN: &str = "<details>";
@@ -68,8 +72,12 @@ pub struct NotesInput {
     pub release_version: String,
     /// Fully resolved release commit.
     pub release_commit: String,
-    /// Highest-versioned reachable prior release tag.
+    /// Prior release tag bounding the window: the explicit baseline's tag
+    /// when one was selected, otherwise the highest-versioned reachable tag.
     pub previous_tag: Option<String>,
+    /// Explicitly selected and admitted baseline, absent under automatic
+    /// selection.
+    pub baseline: Option<ReleaseNotesBaseline>,
     /// Ordered first-parent commits in the exact selected release window.
     pub window: Vec<ReleaseCommit>,
     /// Typed landings reachable in the selected first-parent ancestry.
@@ -93,6 +101,7 @@ pub fn release_notes(input: NotesInput) -> Result<ReleaseNotes, NotesError> {
         release_commit: input.release_commit,
         previous_tag: input.previous_tag.clone(),
         bounded_recent_window: input.previous_tag.is_none(),
+        baseline: input.baseline.clone(),
         entries,
         document,
     })
@@ -103,8 +112,8 @@ pub fn release_notes(input: NotesInput) -> Result<ReleaseNotes, NotesError> {
 /// # Errors
 ///
 /// Refuses the untouched generated draft, any surviving placeholder, a
-/// curator region containing only generated banner/headings, or a canonical
-/// document with no inventory boundary.
+/// curator region containing only generated banner/headings, a draft generated
+/// for another baseline, or a canonical document with no inventory boundary.
 pub fn curated_release_notes(
     candidate: &str,
     canonical: &ReleaseNotes,
@@ -123,6 +132,10 @@ pub fn curated_release_notes(
         .document
         .find(INVENTORY_OPEN)
         .ok_or(NotesError::InventoryMissing)?;
+    let draft_inventory = candidate
+        .split_once(INVENTORY_OPEN)
+        .map_or("", |(_, inventory)| inventory);
+    baseline::admit_draft_baseline(draft_inventory, &canonical.document[inventory..])?;
     let document = format!(
         "{}\n\n{}",
         curated.trim_end(),
@@ -144,8 +157,8 @@ pub fn curated_release_notes(
 /// # Errors
 ///
 /// Refuses another schema, a stale document identity, any surviving
-/// placeholder, a curator region without highlights, or a missing inventory
-/// boundary.
+/// placeholder, a curator region without highlights, a missing inventory
+/// boundary, or baseline fields that disagree with the document.
 pub fn admit_curated_release_notes(notes: &ReleaseNotes) -> Result<(), NotesError> {
     if notes.version != RELEASE_NOTES_VERSION {
         return Err(NotesError::Schema {
@@ -167,9 +180,8 @@ pub fn admit_curated_release_notes(notes: &ReleaseNotes) -> Result<(), NotesErro
     if !inventory.contains("</details>") || !inventory.contains("## Package Notes") {
         return Err(NotesError::InventoryMissing);
     }
-    Ok(())
+    baseline::admit_record_baseline(notes, inventory)
 }
-
 
 fn fold_entries(input: &NotesInput) -> Result<Vec<ReleaseNotesEntry>, NotesError> {
     let parents = correction_parents(&input.corrections)?;
@@ -395,6 +407,9 @@ fn render(input: &NotesInput, entries: &[ReleaseNotesEntry]) -> String {
             "- Commit range: bounded latest first-parent commits ending at `{release_short}`"
         ));
     }
+    if let Some(baseline) = &input.baseline {
+        lines.push(baseline::baseline_line(baseline));
+    }
     lines.push(
         "- Commit source: first-parent Git bounds with durable task landing authority".to_owned(),
     );
@@ -518,6 +533,36 @@ pub enum NotesError {
     /// The canonical renderer failed to provide its generated-tail boundary.
     #[error("the canonical release-note document has no task inventory boundary")]
     InventoryMissing,
+    /// The requested baseline is not a `v`-prefixed canonical release version.
+    #[error("release-note baseline {tag} is not a canonical release tag")]
+    BaselineNotCanonical { tag: String },
+    /// The requested baseline names the release being described.
+    #[error("release-note baseline {tag} is the release being described")]
+    BaselineIsTarget { tag: String },
+    /// The requested baseline does not precede the release version.
+    #[error("release-note baseline {tag} is not older than release {release}")]
+    BaselineNotOlder { tag: String, release: String },
+    /// No tag reference with the requested name exists.
+    #[error("release-note baseline {tag} does not exist")]
+    BaselineMissing { tag: String },
+    /// The requested tag names a commit directly instead of a tag object.
+    #[error("release-note baseline {tag} is a lightweight tag, not an annotated release tag")]
+    BaselineLightweight { tag: String },
+    /// The tag object records another name than the reference carrying it.
+    #[error("release-note baseline {tag} names an annotated tag declared as {declared:?}")]
+    BaselineInconsistent { tag: String, declared: String },
+    /// The tagged commit is not on the release commit's first-parent chain.
+    #[error("release-note baseline {tag} is not on the release commit's first-parent history")]
+    BaselineOffFirstParent { tag: String },
+    /// The curated draft was generated for another baseline than admission.
+    #[error(
+        "the curated draft was generated from {draft}, but admission derives {canonical}; \
+         regenerate the draft with the same baseline"
+    )]
+    BaselineDiverged { draft: String, canonical: String },
+    /// The record's baseline fields disagree with its document.
+    #[error("release-note baseline fields do not match the document's retained baseline")]
+    BaselineRecord,
 }
 
 #[cfg(test)]
@@ -765,8 +810,8 @@ mod tests {
 
     #[test]
     fn admitted_curated_records_bind_the_exact_document_bytes() {
-        let canonical = release_notes(fixture(Vec::new(), Vec::new(), Vec::new()))
-            .expect("history folds");
+        let canonical =
+            release_notes(fixture(Vec::new(), Vec::new(), Vec::new())).expect("history folds");
         let curated = curated_release_notes(
             "## Highlights\n\n- Hosted publication admits the local inventory.",
             &canonical,
@@ -791,6 +836,50 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_draft_and_its_record_stay_bound_to_one_retained_baseline() {
+        let retained = |commit: &str| {
+            release_notes(NotesInput {
+                previous_tag: Some("v1.2.0".to_owned()),
+                baseline: Some(ReleaseNotesBaseline {
+                    tag: "v1.2.0".to_owned(),
+                    commit: commit.to_owned(),
+                }),
+                ..fixture(vec!["1111111111"], Vec::new(), Vec::new())
+            })
+            .expect("retained history folds")
+        };
+        let canonical = retained("0000000000");
+        let draft = canonical
+            .document
+            .replace(HIGHLIGHTS_PLACEHOLDER, "- One complete slice since v1.2.0.");
+        let curated = curated_release_notes(&draft, &canonical).expect("same baseline curates");
+        admit_curated_release_notes(&curated).expect("bound record admits");
+
+        let automatic = release_notes(NotesInput {
+            previous_tag: Some("v1.2.3".to_owned()),
+            ..fixture(vec!["1111111111"], Vec::new(), Vec::new())
+        })
+        .expect("automatic history folds");
+        for derived in [automatic, retained("9999999999")] {
+            assert!(matches!(
+                curated_release_notes(&draft, &derived),
+                Err(NotesError::BaselineDiverged { .. })
+            ));
+        }
+
+        let mut unbound = curated.clone();
+        unbound.baseline = None;
+        let mut retagged = curated;
+        retagged.previous_tag = Some("v1.1.0".to_owned());
+        for record in [unbound, retagged] {
+            assert_eq!(
+                admit_curated_release_notes(&record),
+                Err(NotesError::BaselineRecord)
+            );
+        }
+    }
+
     fn fixture(
         window: Vec<&str>,
         landings: Vec<Landing>,
@@ -800,6 +889,7 @@ mod tests {
             release_version: "1.2.4".to_owned(),
             release_commit: "abcdef0123456789".to_owned(),
             previous_tag: None,
+            baseline: None,
             window: window
                 .into_iter()
                 .enumerate()

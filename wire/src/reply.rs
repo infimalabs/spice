@@ -552,6 +552,16 @@ pub struct ReleaseNotesEntry {
     pub references: Vec<String>,
 }
 
+/// Prior release tag explicitly selected as the release-note window baseline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseNotesBaseline {
+    /// Annotated canonical release tag the operator selected.
+    pub tag: String,
+    /// Fully resolved first-parent commit that tag named when admitted.
+    pub commit: String,
+}
+
 /// Deterministic release-note draft or publication document derived from history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -564,7 +574,8 @@ pub struct ReleaseNotes {
     pub release_version: String,
     /// Fully resolved commit whose first-parent ledger was folded.
     pub release_commit: String,
-    /// Highest-versioned reachable prior release tag, when one exists.
+    /// Prior release tag bounding the window: the explicit baseline when one
+    /// was selected, otherwise the highest-versioned reachable release tag.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -573,6 +584,13 @@ pub struct ReleaseNotes {
     pub previous_tag: Option<String>,
     /// True when absence of a prior tag forced the explicit recent-history window.
     pub bounded_recent_window: bool,
+    /// Explicitly selected baseline, absent under automatic selection.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub baseline: Option<ReleaseNotesBaseline>,
     /// Release entries in first-parent order.
     pub entries: Vec<ReleaseNotesEntry>,
     /// Exact Markdown bytes rendered for review or publication.

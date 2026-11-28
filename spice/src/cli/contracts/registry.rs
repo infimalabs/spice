@@ -297,7 +297,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["release", "notes"],
-        "release notes [--release-commit REV] [--output FILE]",
+        "release notes [--release-commit REV] [--baseline TAG] [--output FILE]",
         Local,
         None,
         [],

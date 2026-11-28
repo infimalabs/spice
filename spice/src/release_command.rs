@@ -92,10 +92,12 @@ pub(crate) fn notes(matches: &clap::ArgMatches) -> Outcome<NotesView> {
     let release_commit = matches
         .get_one::<String>("release-commit")
         .map(String::as_str);
-    let notes = match spice::release_history::draft(repository.worktree_root(), release_commit) {
-        Ok(notes) => notes,
-        Err(error) => return notes_refusal("release::history-refused", &error),
-    };
+    let baseline = matches.get_one::<String>("baseline").map(String::as_str);
+    let notes =
+        match spice::release_history::draft(repository.worktree_root(), release_commit, baseline) {
+            Ok(notes) => notes,
+            Err(error) => return notes_refusal("release::history-refused", &error),
+        };
     let output = matches.get_one::<String>("output").map(String::as_str);
     match view::notes_view(&notes, output, release_commit) {
         Ok(body) => Outcome::Reply(Reply {

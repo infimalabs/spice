@@ -329,6 +329,7 @@ fn cover_release_note_frames() {
                 release_commit: "1111111111111111111111111111111111111111".to_owned(),
                 previous_tag: None,
                 bounded_recent_window: true,
+                baseline: None,
                 entries: vec![entries[0].clone()],
                 document: "## Highlights\n".to_owned(),
             },
@@ -339,6 +340,10 @@ fn cover_release_note_frames() {
                 release_commit: "3333333333333333333333333333333333333333".to_owned(),
                 previous_tag: Some("v1.2.2".to_owned()),
                 bounded_recent_window: false,
+                baseline: Some(ReleaseNotesBaseline {
+                    tag: "v1.2.2".to_owned(),
+                    commit: "2222222222222222222222222222222222222222".to_owned(),
+                }),
                 entries: entries.to_vec(),
                 document: "## Highlights\n\n- History-derived notes.\n".to_owned(),
             },

@@ -14,9 +14,12 @@ const WORKFLOW: &str = "release.yml";
 const BRANCH: &str = "main";
 
 /// Draft and admit curated notes against the local journal, then dispatch the
-/// exact admitted record to the hosted release coordinator.
+/// exact admitted record to the hosted release coordinator. An explicit
+/// `baseline` tag bounds the inventory instead of the newest reachable tag;
+/// the curated draft must carry that same admitted baseline.
 pub fn dispatch_hosted_release(
     notes_path: &Path,
+    baseline: Option<&str>,
     stage_only: bool,
     release_symbols: bool,
     output: &mut impl Write,
@@ -34,7 +37,7 @@ pub fn dispatch_hosted_release(
             path: notes_path.to_path_buf(),
             source,
         })?;
-    let canonical = spice::release_history::draft(root, Some(&source_commit))
+    let canonical = spice::release_history::draft(root, Some(&source_commit), baseline)
         .map_err(|error| DispatchHostedReleaseError::Refused(error.to_string()))?;
     let notes = dist::curated_release_notes(&candidate, &canonical)?;
     let notes_record = serde_json::to_string(&notes)?;

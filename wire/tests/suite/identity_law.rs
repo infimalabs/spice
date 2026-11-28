@@ -55,11 +55,11 @@ use wire::{
     FaultClass, FoldName, Hello, Instant, JournalReport, JournalRestore, LaneResidency,
     LaneSession, LeaseHead, MessageAcknowledgement, MessageHistoryCursor, MessageLocus, Name,
     Origin, Outcome, Overflow, Packed, Phase, Producer, ProofEvidence, Provenance, Refusal,
-    ReleaseNotes, ReleaseNotesEntry, Reply, ReplyPosition, ResidencyHead, ResidentState, Response,
-    RestoreVerification, Seq, SeqRange, SpiceVariable, SteeringHead, StreamCursor, StreamFact,
-    StreamFrame, StreamRequest, TapeLocus, TaskHandle, TaskHead, TaskStamp, TeamSubscription,
-    TrustHead, TrustState, TrustView, ViewSubject, WireVersion, Witness, WitnessKind, WorkflowHead,
-    body,
+    ReleaseNotes, ReleaseNotesBaseline, ReleaseNotesEntry, Reply, ReplyPosition, ResidencyHead,
+    ResidentState, Response, RestoreVerification, Seq, SeqRange, SpiceVariable, SteeringHead,
+    StreamCursor, StreamFact, StreamFrame, StreamRequest, TapeLocus, TaskHandle, TaskHead,
+    TaskStamp, TeamSubscription, TrustHead, TrustState, TrustView, ViewSubject, WireVersion,
+    Witness, WitnessKind, WorkflowHead, body,
 };
 
 mod laws;

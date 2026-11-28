@@ -56,6 +56,19 @@ structured notes record and its content identity to the hosted coordinator.
 The runner verifies those bytes and uses their carried inventory; it never
 regenerates release history without the journal.
 
+**Invariant —** The inventory window normally starts after the
+highest-versioned release tag reachable from the release commit. `spice release
+notes --baseline TAG` and `dispatch-hosted-release --baseline TAG` instead
+bound it at one explicitly retained prior release, so a full slice across
+intermediate tags needs no tag deletion. The baseline must be an annotated
+`v`-prefixed canonical release tag whose tag object declares that same name,
+whose version precedes the release, and whose commit lies on the release
+commit's first-parent history. The window starts at that resolved commit, and
+the generated inventory names both tag and commit, so the notes identity binds
+the baseline. Dispatch refuses a draft generated for a different baseline,
+including automatic selection or a tag that has since moved, and hosted
+admission refuses a record whose baseline fields disagree with its document.
+
 The publication assets are the three standalone native executables, one
 deterministic `spice-release-evidence.zip`, and `SHA256SUMS`. Publication
 admits the complete all-target `proof::PackageTree`, then projects only the
