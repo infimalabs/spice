@@ -1,5 +1,5 @@
-name: Complete release
-run-name: Complete release from ${{ github.sha }}
+name: Prepare release
+run-name: Prepare release from ${{ github.sha }}
 
 on:
   workflow_dispatch:
@@ -16,11 +16,6 @@ on:
         description: Domain-separated identity of the exact release-note document
         required: true
         type: string
-      stage_only:
-        description: Stage and prove every target, then stop before any tag or release
-        required: false
-        default: false
-        type: boolean
       release_symbols:
         description: Start detached authenticated symbol rebuilds after canonical publication
         required: false
@@ -30,18 +25,18 @@ on:
 permissions: {}
 
 concurrency:
-  group: complete-release-${{ github.repository }}
+  group: release-train-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
   release:
-    name: Prepare, prove, sign, and publish
+    name: Prepare and prove immutable release bytes
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
       actions: write
       attestations: read
-      contents: write
+      contents: read
       packages: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -68,6 +63,38 @@ jobs:
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
 
+
+      - name: Select the sole preparation for this public base
+        id: preparation_slot
+        shell: bash
+        env:
+          RELEASE_NOTES_RECORD: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/dispatched-release-notes.json"
+          printf '%s' "$RELEASE_NOTES_RECORD" > "$notes"
+          test "$(jq -r .release_commit "$notes")" = "$GITHUB_SHA"
+          previous_tag="$(jq -r '.previous_tag // "initial-release"' "$notes")"
+          if test "$previous_tag" != initial-release; then
+            [[ "$previous_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          slot="$(printf '%s' "$previous_tag" | sha256sum | cut -d' ' -f1)"
+          printf 'key=release-preparation-base-%s\n' "$slot" >> "$GITHUB_OUTPUT"
+
+      - name: Find an existing preparation for this public base
+        id: open_preparation
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ${{ runner.temp }}/prepared-release.json
+          key: ${{ steps.preparation_slot.outputs.key }}
+          lookup-only: true
+
+      - name: Refuse a competing preparation
+        if: ${{ steps.open_preparation.outputs.cache-hit == 'true' }}
+        shell: bash
+        run: |
+          echo "a successful release preparation already owns this public base" >&2
+          exit 65
       - name: Start exact proof image preparation
         shell: bash
         env:
@@ -223,115 +250,43 @@ jobs:
           mkdir -p "$common/.spice"
           printf '[proof]\ncontainer = "%s"\n' "$(command -v docker)" > "$common/.spice/config.toml"
 
-      - name: Resume or run the complete release
+      - name: Resume or prepare the immutable release
         shell: bash
         env:
           CARGO_HOME: ${{ runner.temp }}/coordinator-cargo
           CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
-          STAGE_ONLY: ${{ inputs.stage_only }}
-          # The checkout keeps no credential; only this step's Git reaches
-          # github.com, through the job token, to push the release tag.
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
         run: |
           set -euo pipefail
           xtask="$CARGO_TARGET_DIR/debug/xtask"
           notes="$RUNNER_TEMP/release-notes.json"
           publications="$(git rev-parse --git-common-dir)/.spice/authority/releases/publication"
-          complete="$publications/coordinator-complete.json"
           pending="$publications/pending.json"
           mkdir -p "$publications"
-          if test "$STAGE_ONLY" = true; then
-            # A staged request stays pinned for this run's reruns; it never
-            # reaches a tag, a release, or the completion marker.
-            test ! -e "$complete"
-            if test -f "$pending"; then
-              source_commit=$(jq -r .source_commit "$pending")
-              [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-              "$xtask" publish-hosted-release "$source_commit" --admitted-notes "$notes" --stage-only
-            else
-              "$xtask" publish-hosted-release --admitted-notes "$notes" --stage-only
-            fi
-            printf '### Staged release\n\n- source commit: `%s`\n' \
-              "$(jq -r .source_commit "$pending")" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          plans=()
-          while IFS= read -r plan; do plans+=("$plan"); done \
-            < <(find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print)
-          if test -f "$complete"; then
-            test "$(jq -r .schema "$complete")" = 1
-            source_commit=$(jq -r .source_commit "$complete")
-            tag=$(jq -r .tag "$complete")
-            plan="$publications/$source_commit/plan.json"
+          if test -f "$pending"; then
+            source_commit="$(jq -r .source_commit "$pending")"
+            [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+            "$xtask" prepare-hosted-release "$source_commit" --admitted-notes "$notes"
           else
-            if test -f "$pending"; then
-              source_commit=$(jq -r .source_commit "$pending")
-              [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-              "$xtask" publish-hosted-release "$source_commit" --admitted-notes "$notes"
-            elif test "${#plans[@]}" = 0; then
-              "$xtask" publish-hosted-release --admitted-notes "$notes"
-            elif test "${#plans[@]}" = 1 \
-              && test ! -e "$(dirname "${plans[0]}")/unpublished"; then
-              # The publisher removes pending.json only after fresh public
-              # readback. Recover a run interrupted before this workflow wrote
-              # its own completion marker without publishing again.
-              :
-            else
-              echo "release authority has neither a resumable pin nor one completed plan" >&2
-              exit 65
-            fi
-            test ! -e "$pending"
-            plans=()
-            while IFS= read -r plan_path; do plans+=("$plan_path"); done \
-              < <(find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print)
-            test "${#plans[@]}" = 1
-            plan="${plans[0]}"
-            source_commit=$(jq -r .source_commit "$plan")
-            tag=$(jq -r .tag "$plan")
+            "$xtask" prepare-hosted-release --admitted-notes "$notes"
           fi
-          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-          test -n "$tag"
+          test -f "$pending"
+          source_commit="$(jq -r .source_commit "$pending")"
+          test "$source_commit" = "$GITHUB_SHA"
+          mapfile -t plans < <(
+            find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print
+          )
+          test "${#plans[@]}" = 1
+          plan="${plans[0]}"
+          test -f "$(dirname "$plan")/unpublished"
           test "$(jq -r .source_commit "$plan")" = "$source_commit"
-          test "$(jq -r .tag "$plan")" = "$tag"
-          notes_sha256=$(sha256sum "$notes" | cut -d' ' -f1)
-          plan_sha256=$(sha256sum "$plan" | cut -d' ' -f1)
-          if test -f "$complete"; then
-            test "$(jq -r .notes_sha256 "$complete")" = "$notes_sha256"
-            test "$(jq -r .plan_sha256 "$complete")" = "$plan_sha256"
-          fi
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
-            --json tagName,url,isDraft,isPrerelease,publishedAt,targetCommitish \
-            > "$RUNNER_TEMP/release-readback.json"
-          test "$(jq -r .tagName "$RUNNER_TEMP/release-readback.json")" = "$tag"
-          test "$(jq -r .isDraft "$RUNNER_TEMP/release-readback.json")" = false
-          if test ! -f "$complete"; then
-            jq -n --sort-keys --arg source_commit "$source_commit" --arg tag "$tag" \
-              --arg notes_sha256 "$notes_sha256" --arg plan_sha256 "$plan_sha256" \
-              --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
-              '{schema:1,source_commit:$source_commit,tag:$tag,notes_sha256:$notes_sha256,plan_sha256:$plan_sha256,run_id:$run_id,run_attempt:$run_attempt}' \
-              > "$complete.tmp"
-            mv "$complete.tmp" "$complete"
-          fi
-          hosted="$(git rev-parse --git-common-dir)/.spice/authority/releases/hosted"
-          sessions=("$hosted"/*.json)
-          test "${#sessions[@]}" = 1
-          session="${sessions[0]}"
-          test "$(jq -r .release_inputs.source_commit "$session")" = "$source_commit"
-          jq -n --sort-keys --arg source_commit "$source_commit" --arg tag "$tag" \
-            --arg plan_sha256 "$plan_sha256" \
-            --slurpfile release "$RUNNER_TEMP/release-readback.json" \
-            --slurpfile session "$session" \
-            '{schema:1,source_commit:$source_commit,tag:$tag,plan_sha256:$plan_sha256,
-              release:$release[0],release_inputs:$session[0].release_inputs}' \
-            > "$RUNNER_TEMP/final-release.json"
+          tag="$(jq -r .tag "$plan")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           {
-            printf '### Complete release\n\n'
+            printf '### Prepared release\n\n'
             printf -- '- source commit: `%s`\n' "$source_commit"
-            printf -- '- tag: `%s`\n' "$tag"
-            printf -- '- release: %s\n' "$(jq -r .url "$RUNNER_TEMP/release-readback.json")"
+            printf -- '- proposed tag: `%s`\n' "$tag"
             printf -- '- restored coordinator authority: `%s`\n' '${{ steps.state.outputs.restored }}'
+            printf -- '- publication: requires the separate manual publish workflow\n'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Pack attempt-scoped coordinator authority
@@ -342,6 +297,54 @@ jobs:
           authority="$(git rev-parse --git-common-dir)/.spice/authority"
           mkdir -p "$authority/releases"
           tar -czf "$RUNNER_TEMP/release-state.tar.gz" -C "$authority" releases
+
+      - name: Record the immutable preparation
+        if: ${{ success() }}
+        shell: bash
+        env:
+          NOTES_IDENTITY: ${{ inputs.notes_identity }}
+          RELEASE_SYMBOLS: ${{ inputs.release_symbols }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.json"
+          authority="$(git rev-parse --git-common-dir)/.spice/authority"
+          publications="$authority/releases/publication"
+          mapfile -t plans < <(
+            find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print
+          )
+          test "${#plans[@]}" = 1
+          plan="${plans[0]}"
+          source_commit="$(jq -r .source_commit "$plan")"
+          tag="$(jq -r .tag "$plan")"
+          test "$source_commit" = "$GITHUB_SHA"
+          test "$(jq -r .release_commit "$notes")" = "$source_commit"
+          test "$(jq -r .identity "$notes")" = "$NOTES_IDENTITY"
+          previous_tag="$(jq -c .previous_tag "$notes")"
+          notes_sha256="$(sha256sum "$notes" | cut -d' ' -f1)"
+          plan_sha256="$(sha256sum "$plan" | cut -d' ' -f1)"
+          authority_sha256="$(sha256sum "$RUNNER_TEMP/release-state.tar.gz" | cut -d' ' -f1)"
+          hosted="$authority/releases/hosted"
+          mapfile -t sessions < <(find "$hosted" -maxdepth 1 -name '*.json' -type f -print)
+          test "${#sessions[@]}" = 1
+          test "$(jq -r .release_inputs.source_commit "${sessions[0]}")" = "$source_commit"
+          jq -n --sort-keys \
+            --argjson schema 1 \
+            --argjson preparation_run "$GITHUB_RUN_ID" \
+            --argjson preparation_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg source_commit "$source_commit" \
+            --arg tag "$tag" \
+            --argjson previous_tag "$previous_tag" \
+            --arg notes_identity "$NOTES_IDENTITY" \
+            --arg notes_sha256 "$notes_sha256" \
+            --arg plan_sha256 "$plan_sha256" \
+            --arg authority_sha256 "$authority_sha256" \
+            --argjson release_symbols "$RELEASE_SYMBOLS" \
+            '{schema:$schema,preparation_run:$preparation_run,
+              preparation_attempt:$preparation_attempt,source_commit:$source_commit,tag:$tag,
+              previous_tag:$previous_tag,notes_identity:$notes_identity,
+              notes_sha256:$notes_sha256,plan_sha256:$plan_sha256,
+              authority_sha256:$authority_sha256,release_symbols:$release_symbols}' \
+            > "$RUNNER_TEMP/prepared-release.json"
 
       - name: Cache attempt-scoped coordinator authority
         if: ${{ always() }}
@@ -359,33 +362,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Publish the final release result
-        if: ${{ success() && !inputs.stage_only }}
+      - name: Publish the prepared release authority
+        if: ${{ success() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: release-result-${{ github.run_id }}
-          path: ${{ runner.temp }}/final-release.json
+          name: prepared-release-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/prepared-release.json
+            ${{ runner.temp }}/release-notes.json
+            ${{ runner.temp }}/release-state.tar.gz
           if-no-files-found: error
           overwrite: true
           retention-days: 30
 
-      - name: Start detached symbol rebuilds
-        if: ${{ success() && inputs.release_symbols && !inputs.stage_only }}
-        shell: bash
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          source_commit="$(jq -r .source_commit "$RUNNER_TEMP/final-release.json")"
-          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-          for target in \
-            aarch64-apple-darwin \
-            x86_64-unknown-linux-musl \
-            x86_64-pc-windows-msvc
-          do
-            gh workflow run symbols.yml --repo "$GITHUB_REPOSITORY" --ref main \
-              -f release_run="$GITHUB_RUN_ID" \
-              -f source_commit="$source_commit" \
-              -f target="$target"
-          done
+      - name: Reserve this public base for the preparation
+        if: ${{ success() }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ${{ runner.temp }}/prepared-release.json
+          key: ${{ steps.preparation_slot.outputs.key }}
