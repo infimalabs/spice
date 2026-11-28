@@ -429,14 +429,23 @@ jobs:
           candidate="$RUNNER_TEMP/symbol-input/public/spice-$TARGET$suffix"
           recipe="$RUNNER_TEMP/symbol-input/recipe.json"
           sections="$RUNNER_TEMP/reproducibility-sections.json"
+          rebuilt_sections="$RUNNER_TEMP/reproducibility-rebuilt-sections.json"
+          observed_toolchain="$RUNNER_TEMP/reproducibility-toolchain.json"
+          observed_build_key="$RUNNER_TEMP/reproducibility-build-key.json"
+          printf '[]' > "$sections"
+          printf '[]' > "$rebuilt_sections"
+          printf 'null' > "$observed_toolchain"
+          printf 'null' > "$observed_build_key"
+          rebuilt_candidate_sha256=""
           if test "$TARGET" = x86_64-pc-windows-msvc; then
-            python3 - "$candidate" "$sections" <<'PY'
+            pe_sections() {
+              python3 - "$1" "$2" <<'PY'
           import hashlib, json, struct, sys
           source, destination = sys.argv[1:]
           image = open(source, "rb").read()
           pe = struct.unpack_from("<I", image, 0x3C)[0]
           if image[pe:pe + 4] != b"PE\0\0":
-              raise SystemExit("prepared Windows candidate has no PE signature")
+              raise SystemExit(f"{source} has no PE signature")
           count = struct.unpack_from("<H", image, pe + 6)[0]
           optional = struct.unpack_from("<H", image, pe + 20)[0]
           table = pe + 24 + optional
@@ -447,7 +456,7 @@ jobs:
               size, offset = struct.unpack_from("<II", image, header + 16)
               body = image[offset:offset + size]
               if len(body) != size:
-                  raise SystemExit(f"PE section {name} escapes the prepared candidate")
+                  raise SystemExit(f"PE section {name} escapes {source}")
               sections.append({
                   "name": name,
                   "bytes": size,
@@ -456,8 +465,27 @@ jobs:
           with open(destination, "w") as output:
               json.dump(sections, output, sort_keys=True, separators=(",", ":"))
           PY
-          else
-            printf '[]' > "$sections"
+            }
+            json_identity() {
+              local source="$1"
+              local destination="$2"
+              if ! jq -e . "$source" > "$destination"; then
+                jq -n --arg sha256 "$(sha256sum "$source" | cut -d' ' -f1)" \
+                  '{malformed_sha256:$sha256}' > "$destination"
+              fi
+            }
+            pe_sections "$candidate" "$sections"
+            rebuilt="$RUNNER_TEMP/sealed-symbol-target/root/candidate/spice.exe"
+            if test -f "$rebuilt"; then
+              rebuilt_candidate_sha256="$(sha256sum "$rebuilt" | cut -d' ' -f1)"
+              pe_sections "$rebuilt" "$rebuilt_sections"
+            fi
+            rebuilt_toolchain="$RUNNER_TEMP/sealed-symbol-target/root/candidate/toolchain.json"
+            test ! -f "$rebuilt_toolchain" || \
+              json_identity "$rebuilt_toolchain" "$observed_toolchain"
+            rebuilt_build_key="$RUNNER_TEMP/sealed-symbol-target/root/build-key.json"
+            test ! -f "$rebuilt_build_key" || \
+              json_identity "$rebuilt_build_key" "$observed_build_key"
           fi
           log_sha256="$(sha256sum "$log" | cut -d' ' -f1)"
           candidate_sha256="$(sha256sum "$candidate" | cut -d' ' -f1)"
@@ -475,9 +503,13 @@ jobs:
             --arg build_id "$(jq -r .build_id "$recipe")" \
             --arg toolchain "$(jq -r .toolchain "$recipe")" \
             --arg candidate_sha256 "$candidate_sha256" \
+            --arg rebuilt_candidate_sha256 "$rebuilt_candidate_sha256" \
             --arg log_sha256 "$log_sha256" \
             --arg outcome "$outcome" \
             --slurpfile sections "$sections" \
+            --slurpfile rebuilt_sections "$rebuilt_sections" \
+            --slurpfile observed_toolchain "$observed_toolchain" \
+            --slurpfile observed_build_key "$observed_build_key" \
             '{schema:1,target:$target,source_commit:$source_commit,
               preparation_run:$preparation_run,preparation_attempt:$preparation_attempt,
               plan_sha256:$plan_sha256,proof_build_key:$proof_build_key,
@@ -486,6 +518,11 @@ jobs:
               build_id:$build_id,toolchain:$toolchain,
               prepared_candidate_sha256:$candidate_sha256,
               prepared_candidate_sections:$sections[0],
+              rebuilt_candidate_sha256:
+                (if $rebuilt_candidate_sha256 == "" then null else $rebuilt_candidate_sha256 end),
+              rebuilt_candidate_sections:$rebuilt_sections[0],
+              observed_toolchain:$observed_toolchain[0],
+              observed_build_key:$observed_build_key[0],
               diagnostic_sha256:$log_sha256,outcome:$outcome}' \
             > "$RUNNER_TEMP/reproducibility.json"
 
