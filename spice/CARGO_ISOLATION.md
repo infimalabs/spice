@@ -16,16 +16,19 @@ The bootstrap Cargo home is `SPICE_BOOTSTRAP_CARGO_HOME`, else `CARGO_HOME`,
 else `HOME/.cargo`, and descendants inherit it as `SPICE_BOOTSTRAP_CARGO_HOME`
 while their private home is `CARGO_HOME`. Cargo, rustc, and rustdoc are
 admitted as one native toolchain before `CARGO_HOME` changes: either a complete
-`SPICE_NATIVE_CARGO`, `SPICE_NATIVE_RUSTC`, `SPICE_NATIVE_RUSTDOC` trio, or the
-channel `rust-toolchain.toml` declares, resolved by the bootstrap home's
-`bin/rustup` under `RUSTUP_HOME`, else `HOME/.rustup`. A partial trio refuses
+`SPICE_NATIVE_CARGO`, `SPICE_NATIVE_RUSTC`, `SPICE_NATIVE_RUSTDOC` trio, the
+channel `rust-toolchain.toml` declares, or the repository's ordinary rustup
+selection when that declaration is absent. Rustup resolution uses the
+bootstrap home's `bin/rustup` under `RUSTUP_HOME`, else `HOME/.rustup`, and
+honors an ambient `RUSTUP_TOOLCHAIN` override. A partial trio refuses
 `cargo-isolation::native-toolchain-incomplete` and tools from different
 toolchain directories `cargo-isolation::native-toolchain-mixed`; a missing
 executable also refuses before Cargo starts, and `PATH` never selects the
-compiler. Every target `rust-toolchain.toml` lists must have a complete
-`rust-std` in the admitted compiler's own sysroot; a missing one is installed
-through the bootstrap rustup for that same toolchain, and a target rustup
-cannot supply there refuses with a `cargo-isolation::tracked-target-*` code.
+compiler. When present, every target `rust-toolchain.toml` lists must have a
+complete `rust-std` in the admitted compiler's own sysroot; a missing one is
+installed through the bootstrap rustup for that same toolchain, and a target
+rustup cannot supply there refuses with a `cargo-isolation::tracked-target-*`
+code.
 
 `spice dev xtask -- install` and the detached `spice up` launcher drop
 `CARGO_HOME`, `SPICE_BOOTSTRAP_CARGO_HOME`, and the three `SPICE_NATIVE_*`
