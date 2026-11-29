@@ -265,7 +265,7 @@ jobs:
           publications="$(git rev-parse --git-common-dir)/.spice/authority/releases/publication"
           pending="$publications/pending.json"
           mkdir -p "$publications"
-          "$xtask" prepare-hosted-release "$SOURCE_COMMIT" --admitted-notes "$notes"
+          "$xtask" prepare-hosted-release --admitted-notes "$notes"
           test -f "$pending"
           source_commit="$(jq -r .source_commit "$pending")"
           test "$source_commit" = "$SOURCE_COMMIT"
