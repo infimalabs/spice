@@ -24,11 +24,13 @@ provider payloads, proof receipts, release-input identity, and release manifest
 **Invariant —** Only the manually dispatched `Publish prepared release`
 workflow crosses the public boundary. It names one successful preparation run,
 downloads its exact retained authority, and re-admits its source, notes, plan
-and assets. After its three platform reproducibility canaries succeed, the
-`publish` job waits for required-reviewer approval in the protected
-`release-publication` GitHub Environment before it invokes `spice dev xtask --
-publish-prepared-release`. That command loads retained bytes only; it cannot
-stage, rebuild, or regenerate history.
+and assets. The publisher itself is built from the workflow dispatch's pinned
+current revision; an older selected release source supplies immutable plan
+inputs, never executable publication policy. After all three platform
+reproducibility canaries succeed, the `publish` job waits for required-reviewer
+approval in the protected `release-publication` GitHub Environment before it
+invokes `spice dev xtask -- publish-prepared-release`. That command loads
+retained bytes only; it cannot stage, rebuild, or regenerate history.
 
 **Invariant —** Plan identity covers the source commit, product version,
 annotated tag, release title and notes, and every asset name, byte length, and
