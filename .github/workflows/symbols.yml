@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       source_commit:
-        description: Exact landed source commit prepared by that run
+        description: Exact repository source commit prepared by that run
         required: true
         type: string
       target:
@@ -31,7 +31,7 @@ on:
         default: ""
         type: string
       source_commit:
-        description: Exact landed source commit published or prepared by that run
+        description: Exact repository source commit published or prepared by that run
         required: true
         type: string
       target:

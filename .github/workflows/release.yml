@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       source_commit:
-        description: Exact landed main commit admitted with the local journal
+        description: Exact repository commit admitted with the local journal
         required: true
         type: string
       notes:
@@ -48,7 +48,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Admit the explicit landed request
+      - name: Admit the explicit repository source
         shell: bash
         env:
           REQUESTED_SOURCE_COMMIT: ${{ inputs.source_commit }}
@@ -59,43 +59,12 @@ jobs:
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           [[ "$REQUESTED_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(
+            gh api "repos/$GITHUB_REPOSITORY/commits/$REQUESTED_SOURCE_COMMIT" --jq .sha
+          )" = "$REQUESTED_SOURCE_COMMIT"
+          git fetch --no-tags origin "$REQUESTED_SOURCE_COMMIT"
           test "$(git rev-parse --verify "$REQUESTED_SOURCE_COMMIT^{commit}")" = "$REQUESTED_SOURCE_COMMIT"
-          git merge-base --is-ancestor "$REQUESTED_SOURCE_COMMIT" refs/remotes/origin/main
 
-
-      - name: Select the sole preparation for this public base
-        id: preparation_slot
-        shell: bash
-        env:
-          RELEASE_NOTES_RECORD: ${{ inputs.notes }}
-          SOURCE_COMMIT: ${{ inputs.source_commit }}
-        run: |
-          set -euo pipefail
-          notes="$RUNNER_TEMP/dispatched-release-notes.json"
-          printf '%s' "$RELEASE_NOTES_RECORD" > "$notes"
-          test "$(jq -r .release_commit "$notes")" = "$SOURCE_COMMIT"
-          previous_tag="$(jq -r '.previous_tag // "initial-release"' "$notes")"
-          if test "$previous_tag" != initial-release; then
-            [[ "$previous_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          fi
-          slot="$(printf '%s' "$previous_tag" | sha256sum | cut -d' ' -f1)"
-          printf 'key=release-preparation-base-%s\n' "$slot" >> "$GITHUB_OUTPUT"
-
-      - name: Find an existing preparation for this public base
-        id: open_preparation
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        with:
-          path: ${{ runner.temp }}/prepared-release.json
-          key: ${{ steps.preparation_slot.outputs.key }}
-          lookup-only: true
-
-      - name: Refuse a competing preparation
-        if: ${{ steps.open_preparation.outputs.cache-hit == 'true' }}
-        shell: bash
-        run: |
-          echo "a successful release preparation already owns this public base" >&2
-          exit 65
       - name: Start exact proof image preparation
         shell: bash
         env:
@@ -283,7 +252,7 @@ jobs:
             printf -- '- source commit: `%s`\n' "$source_commit"
             printf -- '- proposed tag: `%s`\n' "$tag"
             printf -- '- restored coordinator authority: `%s`\n' '${{ steps.state.outputs.restored }}'
-            printf -- '- publication: requires the separate manual publish workflow\n'
+            printf -- '- publication: rehearsal continues automatically to the protected approval gate\n'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Pack attempt-scoped coordinator authority
@@ -373,9 +342,16 @@ jobs:
           overwrite: true
           retention-days: 30
 
-      - name: Reserve this public base for the preparation
+      - name: Continue through the full release rehearsal
         if: ${{ success() }}
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        with:
-          path: ${{ runner.temp }}/prepared-release.json
-          key: ${{ steps.preparation_slot.outputs.key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="$(
+            gh workflow run publish-release.yml \
+              --repo "$GITHUB_REPOSITORY" \
+              --ref main \
+              --raw-field "preparation_run=$GITHUB_RUN_ID"
+          )"
+          [[ "$url" == https://github.com/*/actions/runs/* ]]
+          printf '### Publication rehearsal\n\n- run: %s\n' "$url" >> "$GITHUB_STEP_SUMMARY"

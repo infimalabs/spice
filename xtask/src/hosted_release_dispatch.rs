@@ -7,15 +7,14 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 use windows_execution::hosted::client::{
-    WindowsHostedError, landed_commit, require_public_attestation_repository,
+    WindowsHostedError, require_public_attestation_repository,
 };
 
 const WORKFLOW: &str = "release.yml";
 const BRANCH: &str = "main";
-const MAIN_REFERENCE: &str = "refs/heads/main";
 
-/// Admit one explicitly selected mainline commit and curated notes against the
-/// local journal, then dispatch that exact record to hosted preparation. An
+/// Admit one explicitly selected repository commit and curated notes against
+/// the local journal, then dispatch that exact record to hosted preparation. An
 /// explicit `baseline` tag bounds the inventory instead of the newest
 /// reachable tag; the curated draft must carry that same admitted baseline.
 pub fn dispatch_hosted_release(
@@ -125,25 +124,25 @@ fn admit_source_commit(
             "source commit {requested} resolves to {resolved}, not that exact commit"
         )));
     }
-    let main = landed_commit()?;
-    let comparison = format!("repos/{repository}/compare/{resolved}...{main}");
-    let ancestry = Command::new("gh")
+    let endpoint = format!("repos/{repository}/commits/{resolved}");
+    let hosted = Command::new("gh")
         .current_dir(root)
-        .args(["api", &comparison, "--jq", ".status"])
+        .args(["api", &endpoint, "--jq", ".sha"])
         .output()
         .map_err(DispatchHostedReleaseError::Launch)?;
-    if !ancestry.status.success() {
-        let detail = String::from_utf8_lossy(&ancestry.stderr).trim().to_owned();
+    if !hosted.status.success() {
+        let detail = String::from_utf8_lossy(&hosted.stderr).trim().to_owned();
         return Err(DispatchHostedReleaseError::Refused(format!(
-            "cannot resolve source commit {resolved} against {MAIN_REFERENCE} at {main}: {detail}"
+            "source commit {resolved} is not available from {repository}: {detail}"
         )));
     }
-    let status = String::from_utf8(ancestry.stdout).map_err(|_| {
-        DispatchHostedReleaseError::Refused("GitHub returned non-UTF-8 source ancestry".to_owned())
+    let hosted = String::from_utf8(hosted.stdout).map_err(|_| {
+        DispatchHostedReleaseError::Refused("GitHub returned a non-UTF-8 source commit".to_owned())
     })?;
-    if !matches!(status.trim(), "ahead" | "identical") {
+    if hosted.trim() != resolved {
         return Err(DispatchHostedReleaseError::Refused(format!(
-            "source commit {resolved} is not reachable from {MAIN_REFERENCE} at {main}"
+            "source commit {resolved} resolves to {} in {repository}",
+            hosted.trim()
         )));
     }
     Ok(resolved)
