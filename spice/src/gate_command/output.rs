@@ -743,7 +743,7 @@ mod tests {
         let until = move |reached: &dyn Fn(&str) -> bool| {
             while !reached(&observed.text()) {
                 writes
-                    .recv_timeout(test_support::DEADLOCK_GUARD)
+                    .recv_timeout(testing::DEADLOCK_GUARD)
                     .expect("the heartbeat writes again");
             }
         };

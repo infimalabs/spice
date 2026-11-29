@@ -165,7 +165,7 @@ mod tests {
             (first, second, receiver.next())
         });
         sender
-            .send_by(2, Instant::now(), test_support::DEADLOCK_GUARD)
+            .send_by(2, Instant::now(), testing::DEADLOCK_GUARD)
             .expect("the second frame lands once the consumer takes the first");
         drop(sender);
         assert_eq!(
@@ -193,7 +193,7 @@ mod tests {
         let (sender, receiver) = bounded(1);
         drop(receiver);
         // The fixture guard catches a disconnected producer that waits.
-        match sender.send_by(1, Instant::now(), test_support::DEADLOCK_GUARD) {
+        match sender.send_by(1, Instant::now(), testing::DEADLOCK_GUARD) {
             Err(SendError::Disconnected(1)) => {}
             other => panic!("expected the disconnected refusal, got {other:?}"),
         }

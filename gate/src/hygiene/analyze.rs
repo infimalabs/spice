@@ -15,7 +15,7 @@ use super::*;
 #[cfg(not(test))]
 const DEADLINE_MS: u64 = 30_000;
 #[cfg(test)]
-const DEADLINE_MS: u64 = test_support::DEADLOCK_GUARD_MILLIS;
+const DEADLINE_MS: u64 = testing::DEADLOCK_GUARD_MILLIS;
 
 /// Admitted tracked inputs for one complete hygiene run.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -48,7 +48,7 @@ libc = "0.2.191"
 
 [dev-dependencies]
 gix = { version = "0.86.0", default-features = false, features = ["tree-editor"] }
-test-support = { path = "../test-support" }
+testing = { path = "../testing" }
 
 [lints]
 workspace = true

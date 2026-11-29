@@ -21,7 +21,7 @@ use identity::{TestApp, app_version, bind_test_server};
 type ClientSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn fixture_completion<T>(future: impl Future<Output = T>) -> T {
-    tokio::time::timeout(test_support::DEADLOCK_GUARD, future)
+    tokio::time::timeout(testing::DEADLOCK_GUARD, future)
         .await
         .expect("fixture completes before the shared deadlock guard")
 }

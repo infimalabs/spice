@@ -1,5 +1,5 @@
 [package]
-name = "test-support"
+name = "testing"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true

@@ -492,7 +492,7 @@ fn a_live_foreign_resident_refuses_the_lane_before_discovery_waits() {
             resident_lock: &resident_lock_path(&fixture.serve),
             foreign: Some(&foreign),
         },
-        test_support::DEADLOCK_GUARD,
+        testing::DEADLOCK_GUARD,
         |_| panic!("a proved foreign resident does not enter publication handoff"),
     ) {
         Err(outcome) => outcome,
@@ -550,7 +550,7 @@ fn a_local_lane_reacquires_its_surface_from_a_live_replacement() {
             resident_lock: &resident_lock_path(&fixture.serve),
             foreign: None,
         },
-        test_support::DEADLOCK_GUARD,
+        testing::DEADLOCK_GUARD,
         |fault| {
             transients.push(fault.reason.clone());
             discovery

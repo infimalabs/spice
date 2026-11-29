@@ -11,7 +11,7 @@ use super::job::Ending;
 use super::{Control, Jobs, Terminal, WaitHints, kept, unheard, wait, wait_until};
 
 /// Outer fixture guard; job endings, matches, or cancellation decide behavior.
-const UNREACHED: Duration = test_support::DEADLOCK_GUARD;
+const UNREACHED: Duration = testing::DEADLOCK_GUARD;
 
 fn scratch(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(

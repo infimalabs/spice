@@ -157,17 +157,17 @@ mod tests {
         send(&path, &[7; CAPACITY]).expect("a message at capacity sends");
 
         assert_eq!(
-            door.recv(Some(test_support::DEADLOCK_GUARD))
+            door.recv(Some(testing::DEADLOCK_GUARD))
                 .expect("first arrives"),
             b"first"
         );
         assert_eq!(
-            door.recv(Some(test_support::DEADLOCK_GUARD))
+            door.recv(Some(testing::DEADLOCK_GUARD))
                 .expect("empty arrives"),
             b""
         );
         assert_eq!(
-            door.recv(Some(test_support::DEADLOCK_GUARD))
+            door.recv(Some(testing::DEADLOCK_GUARD))
                 .expect("full arrives"),
             [7; CAPACITY]
         );
@@ -192,7 +192,7 @@ mod tests {
         }
         for index in 0..BURST {
             assert_eq!(
-                door.recv(Some(test_support::DEADLOCK_GUARD))
+                door.recv(Some(testing::DEADLOCK_GUARD))
                     .expect("queued message arrives"),
                 kick(index)
             );
@@ -217,7 +217,7 @@ mod tests {
         });
         for index in 0..BURST {
             assert_eq!(
-                door.recv(Some(test_support::DEADLOCK_GUARD))
+                door.recv(Some(testing::DEADLOCK_GUARD))
                     .expect("burst message arrives"),
                 kick(index)
             );
@@ -236,7 +236,7 @@ mod tests {
         send(&path, b"fits").expect("a fitting message sends");
 
         assert_eq!(
-            door.recv(Some(test_support::DEADLOCK_GUARD))
+            door.recv(Some(testing::DEADLOCK_GUARD))
                 .expect("fitting message arrives"),
             b"fits"
         );
@@ -273,7 +273,7 @@ mod tests {
         send(&path, b"to the successor").expect("message sends");
         assert_eq!(
             current
-                .recv(Some(test_support::DEADLOCK_GUARD))
+                .recv(Some(testing::DEADLOCK_GUARD))
                 .expect("successor receives"),
             b"to the successor"
         );
@@ -282,7 +282,7 @@ mod tests {
         send(&path, b"still here").expect("the successor's endpoint survives");
         assert_eq!(
             current
-                .recv(Some(test_support::DEADLOCK_GUARD))
+                .recv(Some(testing::DEADLOCK_GUARD))
                 .expect("successor receives"),
             b"still here"
         );

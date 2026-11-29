@@ -73,7 +73,7 @@ pub fn prepared_artifact(
                 .map_err(PreparedArtifactError::Output)
         }
         [command, lock] if command == "vendor-set" => {
-            let digest = vendor_set::VendorSet::read(Path::new(lock)).map_err(|error| {
+            let digest = supply::VendorSet::read(Path::new(lock)).map_err(|error| {
                 PreparedArtifactError::Invalid(format!("cannot derive vendor set: {error}"))
             })?;
             writeln!(output, "vendor set {digest}").map_err(PreparedArtifactError::Output)
