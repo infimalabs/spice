@@ -11,10 +11,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: release-train-${{ github.repository }}
-  cancel-in-progress: false
-
 jobs:
   admit:
     name: Admit the named preparation
@@ -37,7 +33,13 @@ jobs:
           set -euo pipefail
           [[ "$PREPARATION_RUN" =~ ^[1-9][0-9]*$ ]]
           test "$PREPARATION_RUN" != "$GITHUB_RUN_ID"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPARATION_RUN" > "$RUNNER_TEMP/preparation-run.json"
+          # The preparation dispatches this run from its own final step, so
+          # wait for that run to settle before admitting its conclusion.
+          for _ in $(seq 80); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPARATION_RUN" > "$RUNNER_TEMP/preparation-run.json"
+            test "$(jq -r .status "$RUNNER_TEMP/preparation-run.json")" = completed && break
+            sleep 5
+          done
           workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml" --jq .id)"
           test "$(jq -r .workflow_id "$RUNNER_TEMP/preparation-run.json")" = "$workflow_id"
           test "$(jq -r .event "$RUNNER_TEMP/preparation-run.json")" = workflow_dispatch
@@ -233,13 +235,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The approval wait holds no concurrency group, so an unanswered decision
+  # blocks neither later preparations nor other candidates' approvals.
+  approve:
+    name: Approve publication of the sealed bytes
+    needs:
+      - ready
+    environment:
+      name: release-publication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the publication decision
+        shell: bash
+        env:
+          PREPARATION_RUN: ${{ inputs.preparation_run }}
+        run: printf 'publication approved for preparation run %s\n' "$PREPARATION_RUN"
+
   publish:
     name: Publish the admitted bytes
     needs:
       - admit
-      - ready
-    environment:
-      name: release-publication
+      - approve
+    concurrency:
+      group: release-publication-${{ github.repository }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
