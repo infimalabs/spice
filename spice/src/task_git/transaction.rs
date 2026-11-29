@@ -157,8 +157,8 @@ pub(super) fn materialize_resolution(
 /// Advance the lane to an unpublished integration and retire its merge.
 ///
 /// Only the branch and the merge controls move. The index and worktree keep the
-/// sealed resolution, so whatever the integration held at the baseline stays
-/// staged against it.
+/// complete sealed resolution staged against the integration's admitted task
+/// tree.
 pub(super) fn materialize_integration(
     root: Worktree<'_>,
     target: &str,
