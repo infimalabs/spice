@@ -44,10 +44,20 @@ jobs:
           test "$(jq -r .head_branch "$RUNNER_TEMP/preparation-run.json")" = main
           test "$(jq -r .status "$RUNNER_TEMP/preparation-run.json")" = completed
           test "$(jq -r .conclusion "$RUNNER_TEMP/preparation-run.json")" = success
-          source_commit="$(jq -r .head_sha "$RUNNER_TEMP/preparation-run.json")"
+          run_head="$(jq -r .head_sha "$RUNNER_TEMP/preparation-run.json")"
+          run_title="$(jq -r .display_title "$RUNNER_TEMP/preparation-run.json")"
           run_attempt="$(jq -r .run_attempt "$RUNNER_TEMP/preparation-run.json")"
-          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$run_head" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$run_title" =~ ^Prepare\ release\ from\ ([0-9a-f]{40})$ ]]
+          source_commit="${BASH_REMATCH[1]}"
           [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]]
+          source_relation="$(
+            gh api "repos/$GITHUB_REPOSITORY/compare/$source_commit...$run_head" --jq .status
+          )"
+          case "$source_relation" in
+            identical|ahead) ;;
+            *) echo "prepared source $source_commit is not an ancestor of run head $run_head"; exit 1 ;;
+          esac
           printf 'source_commit=%s\nrun_attempt=%s\n' "$source_commit" "$run_attempt" >> "$GITHUB_OUTPUT"
 
       - name: Download the exact prepared authority
