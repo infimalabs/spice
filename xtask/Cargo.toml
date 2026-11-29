@@ -39,7 +39,7 @@ libc = "0.2.191"
 sha2 = { version = "0.10.9", features = ["asm"] }
 
 [dev-dependencies]
-testing = { path = "../test-support" }
+testing = { path = "../testing" }
 
 [lints]
 workspace = true
