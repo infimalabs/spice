@@ -135,9 +135,15 @@ jobs:
           - aarch64-apple-darwin
           - x86_64-unknown-linux-musl
           - x86_64-pc-windows-msvc
+    # GitHub validates every called job's permissions against this ceiling
+    # before evaluating `if`, so the release_run-only symbol attestation job
+    # needs these grants here even though prepared runs skip it. The rebuild
+    # job itself requests no OIDC or attestation-write authority.
     permissions:
       actions: read
+      attestations: write
       contents: read
+      id-token: write
       packages: read
     uses: ./.github/workflows/symbols.yml
     with:
