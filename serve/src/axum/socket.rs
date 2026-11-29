@@ -123,6 +123,7 @@ struct ActiveSession {
     broadcasts: Option<bus::BroadcastSubscriber>,
     messages: Option<tokio::sync::broadcast::Receiver<wire::TranscriptGeneration>>,
     quota: Option<tokio::sync::broadcast::Receiver<Arc<wire::QuotaGeneration>>>,
+    faults: Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
     commands: PendingCommands,
     histories: PendingHistories,
     lead: Lead,
@@ -144,6 +145,10 @@ impl ActiveSession {
             .stream
             .as_ref()
             .and_then(crate::stream::Source::subscribe_quota);
+        let faults = state
+            .stream
+            .as_ref()
+            .and_then(crate::stream::Source::subscribe_faults);
         Self {
             state,
             accepted,
@@ -153,6 +158,7 @@ impl ActiveSession {
             broadcasts,
             messages,
             quota,
+            faults,
             commands: PendingCommands::new(),
             histories: PendingHistories::new(),
             lead: Lead::Journal,
@@ -176,6 +182,7 @@ impl ActiveSession {
                 broadcasts: &mut self.broadcasts,
                 messages: &mut self.messages,
                 quota: &mut self.quota,
+                faults: &mut self.faults,
                 commands: &mut self.commands,
                 histories: &mut self.histories,
             },
@@ -249,6 +256,25 @@ impl ActiveSession {
                     self.capability,
                     self.subscription
                         .as_mut()
+                        .expect("live branch has a subscription"),
+                    notice,
+                )
+                .await
+            }
+            Event::Fault(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                // A notice feed that ended stops delivering; the session
+                // continues without it rather than polling a closed channel.
+                self.faults = None;
+                SessionFlow::Continue
+            }
+            Event::Fault(notice) => {
+                route_fault_broadcast(
+                    socket,
+                    &self.state,
+                    &self.accepted,
+                    self.capability,
+                    self.subscription
+                        .as_ref()
                         .expect("live branch has a subscription"),
                     notice,
                 )
@@ -362,6 +388,7 @@ pub(super) enum Lead {
     Journal,
     Message,
     Quota,
+    Fault,
     Inbound,
     Command,
     History,
@@ -379,7 +406,8 @@ impl Lead {
         *self = match leading {
             Self::Journal => Self::Message,
             Self::Message => Self::Quota,
-            Self::Quota => Self::Inbound,
+            Self::Quota => Self::Fault,
+            Self::Fault => Self::Inbound,
             Self::Inbound => Self::Command,
             Self::Command => Self::History,
             Self::History => Self::Continuation,
@@ -413,6 +441,7 @@ pub(super) enum Event {
     Journal(Result<bus::JournalCommit, tokio::sync::broadcast::error::RecvError>),
     Message(Result<Box<wire::TranscriptGeneration>, tokio::sync::broadcast::error::RecvError>),
     Quota(Result<Arc<wire::QuotaGeneration>, tokio::sync::broadcast::error::RecvError>),
+    Fault(Result<Arc<wire::ResidentFault>, tokio::sync::broadcast::error::RecvError>),
     Inbound(Option<Result<Message, ::axum::Error>>),
     Command(Option<CommandCompletion>),
     History(Option<HistoryCompletion>),
@@ -434,6 +463,8 @@ pub(super) struct WorkSources<'session> {
         &'session mut Option<tokio::sync::broadcast::Receiver<wire::TranscriptGeneration>>,
     pub(super) quota:
         &'session mut Option<tokio::sync::broadcast::Receiver<Arc<wire::QuotaGeneration>>>,
+    pub(super) faults:
+        &'session mut Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
     pub(super) commands: &'session mut PendingCommands,
     pub(super) histories: &'session mut PendingHistories,
 }
@@ -464,6 +495,19 @@ impl<'session> SessionSignals<'session> {
     }
 }
 
+/// One biased rotation step: the two lifecycle signals that end the session
+/// outrank every work source, which follow in the order given.
+macro_rules! rotation {
+    ($closed:ident, $retired:ident; $($work:tt)*) => {
+        tokio::select! {
+            biased;
+            changed = $closed.changed() => Event::Closed(changed),
+            () = $retired.cancelled() => Event::Retired,
+            $($work)*
+        }
+    };
+}
+
 /// Await the next event for one session, rotating which work source leads.
 ///
 /// `tokio::select!` under `biased` evaluates its arms in source order every
@@ -473,8 +517,8 @@ impl<'session> SessionSignals<'session> {
 /// updates without a bound, which per-connection isolation does not help: the
 /// flood and the starved requests share the connection.
 ///
-/// Rotating which of the seven work sources is evaluated first bounds the wait
-/// at six iterations rather than at one source falling quiet. No source is ever
+/// Rotating which of the eight work sources is evaluated first bounds the wait
+/// at seven iterations rather than at one source falling quiet. No source is ever
 /// disabled to make room, because a disabled broadcast receiver stops draining
 /// its channel and converts a scheduling question into a lag question.
 pub(super) async fn next_event(
@@ -489,45 +533,41 @@ pub(super) async fn next_event(
         broadcasts,
         messages,
         quota,
+        faults,
         commands,
         histories,
     } = sources;
     let journal = broadcasts.is_some() && live;
     let transcript = messages.is_some() && live;
     let quota_ready = quota.is_some() && live;
+    let fault_ready = faults.is_some() && live;
     let command = !commands.is_empty();
     let history = !histories.is_empty();
     let SessionSignals { closed, retired } = signals;
     match lead.take() {
-        Lead::Journal => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::Journal => rotation! { closed, retired;
             notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
             notice = recv_message(messages), if transcript => Event::Message(notice),
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
             message = socket.next_message() => Event::Inbound(message),
             completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
             _ = std::future::ready(()), if continuing => Event::Continuation,
         },
-        Lead::Message => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::Message => rotation! { closed, retired;
             notice = recv_message(messages), if transcript => Event::Message(notice),
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
             message = socket.next_message() => Event::Inbound(message),
             completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
             _ = std::future::ready(()), if continuing => Event::Continuation,
             notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
         },
-        Lead::Quota => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::Quota => rotation! { closed, retired;
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
             message = socket.next_message() => Event::Inbound(message),
             completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
@@ -535,10 +575,8 @@ pub(super) async fn next_event(
             notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
             notice = recv_message(messages), if transcript => Event::Message(notice),
         },
-        Lead::Inbound => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::Fault => rotation! { closed, retired;
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
             message = socket.next_message() => Event::Inbound(message),
             completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
@@ -547,38 +585,42 @@ pub(super) async fn next_event(
             notice = recv_message(messages), if transcript => Event::Message(notice),
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
         },
-        Lead::Command => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::Inbound => rotation! { closed, retired;
+            message = socket.next_message() => Event::Inbound(message),
             completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
             _ = std::future::ready(()), if continuing => Event::Continuation,
             notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
             notice = recv_message(messages), if transcript => Event::Message(notice),
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
-            message = socket.next_message() => Event::Inbound(message),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
         },
-        Lead::History => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::Command => rotation! { closed, retired;
+            completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
             _ = std::future::ready(()), if continuing => Event::Continuation,
             notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
             notice = recv_message(messages), if transcript => Event::Message(notice),
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
             message = socket.next_message() => Event::Inbound(message),
-            completed = commands.next(), if command => Event::Command(completed),
         },
-        Lead::Continuation => tokio::select! {
-            biased;
-            changed = closed.changed() => Event::Closed(changed),
-            () = retired.cancelled() => Event::Retired,
+        Lead::History => rotation! { closed, retired;
+            completed = histories.next(), if history => Event::History(completed),
             _ = std::future::ready(()), if continuing => Event::Continuation,
             notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
             notice = recv_message(messages), if transcript => Event::Message(notice),
             notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
+            message = socket.next_message() => Event::Inbound(message),
+            completed = commands.next(), if command => Event::Command(completed),
+        },
+        Lead::Continuation => rotation! { closed, retired;
+            _ = std::future::ready(()), if continuing => Event::Continuation,
+            notice = recv_journal(broadcasts), if journal => Event::Journal(notice),
+            notice = recv_message(messages), if transcript => Event::Message(notice),
+            notice = recv_quota(quota), if quota_ready => Event::Quota(notice),
+            notice = recv_fault(faults), if fault_ready => Event::Fault(notice),
             message = socket.next_message() => Event::Inbound(message),
             completed = commands.next(), if command => Event::Command(completed),
             completed = histories.next(), if history => Event::History(completed),
@@ -618,6 +660,40 @@ async fn recv_quota(
         .expect("enabled branch has a quota broadcast")
         .recv()
         .await
+}
+
+/// Read one resident fault from the enabled broadcast.
+async fn recv_fault(
+    faults: &mut Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
+) -> Result<Arc<wire::ResidentFault>, tokio::sync::broadcast::error::RecvError> {
+    faults
+        .as_mut()
+        .expect("enabled branch has a fault broadcast")
+        .recv()
+        .await
+}
+
+/// Forward one resident fault. Faults are notices rather than state, so a
+/// session that fell behind skips the ones it missed instead of closing.
+async fn route_fault_broadcast(
+    socket: &mut WebSocket,
+    state: &SurfaceState,
+    accepted: &wire::Accepted,
+    capability: wire::CanonicalUuid,
+    subscription: &crate::stream::Subscription,
+    notice: Result<Arc<wire::ResidentFault>, tokio::sync::broadcast::error::RecvError>,
+) -> SessionFlow {
+    if !state.capabilities.matches(capability, &accepted.actor) {
+        send_replaced(socket, state.epoch, Some(subscription.id())).await;
+        return SessionFlow::Close;
+    }
+    let Ok(fault) = notice else {
+        return SessionFlow::Continue;
+    };
+    match subscription.resident_fault(&fault) {
+        Some(frame) if !send_encoded(socket, &frame).await => SessionFlow::Close,
+        Some(_) | None => SessionFlow::Continue,
+    }
 }
 
 async fn route_message_broadcast(

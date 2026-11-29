@@ -1095,6 +1095,56 @@ async fn quota_subscription_hydrates_replaces_reconnects_and_exposes_lag() {
     bus.shutdown().expect("bus shuts down");
 }
 
+#[tokio::test]
+async fn resident_faults_reach_live_operator_subscriptions_only() {
+    let bus = fixture(5);
+    let feed = FaultFeed::default();
+    let source = Source::new(
+        bus.reader(),
+        epoch(),
+        10,
+        presenter(),
+        operator_book(),
+        config_revision(),
+    )
+    .with_faults(feed.clone());
+    let mut updates = source.subscribe_faults().expect("fault source subscribes");
+    let (operator, _) = source
+        .begin(
+            &accepted(Actor::TEST_PRINCIPAL),
+            &request(0xc4, vec![ViewSubject::Facts], None),
+        )
+        .expect("operator subscription begins");
+    let lane = uuid("018f82d4-6f59-7d06-92e3-bce9131163e5");
+    let (agent, _) = source
+        .begin(
+            &accepted(Actor::Lane(lane)),
+            &request(0xc5, vec![ViewSubject::Facts], Some(position(4))),
+        )
+        .expect("lane fact subscription begins");
+    assert!(operator.is_live() && agent.is_live());
+    let fault = wire::ResidentFault {
+        lane: Some(lane),
+        reason: "lane::supervisor-start-failed".to_owned(),
+        detail: Some("lane::cargo-isolation-unavailable".to_owned()),
+    };
+
+    feed.publish(fault.clone());
+    let published = updates.recv().await.expect("published fault arrives");
+    assert!(matches!(
+        operator.resident_fault(&published),
+        Some(StreamFrame::ResidentFault { id, fault: ref framed, .. })
+            if id == operator.id() && *framed == fault
+    ));
+    assert_eq!(
+        agent.resident_fault(&published),
+        None,
+        "a lane principal is not an operator audience"
+    );
+    drop(source);
+    bus.shutdown().expect("bus shuts down");
+}
+
 fn quota_generation(generation: u64) -> wire::QuotaGeneration {
     wire::QuotaGeneration {
         generation,

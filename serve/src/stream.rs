@@ -131,6 +131,44 @@ impl QuotaFeed {
     }
 }
 
+/// Process-local broadcast of resident failures to live operator subscriptions.
+///
+/// Faults are events, not state: a subscription sees the faults published
+/// while it is live, and nothing is retained for a later one.
+#[derive(Clone, Debug)]
+pub struct FaultFeed {
+    updates: tokio::sync::broadcast::Sender<Arc<wire::ResidentFault>>,
+}
+
+impl Default for FaultFeed {
+    fn default() -> Self {
+        let (updates, _) = tokio::sync::broadcast::channel(16);
+        Self { updates }
+    }
+}
+
+impl FaultFeed {
+    /// Announce one failure to every live subscription.
+    pub fn publish(&self, fault: wire::ResidentFault) {
+        let _no_subscribers = self.updates.send(Arc::new(fault));
+    }
+
+    /// Reader for the faults published from now on.
+    #[must_use]
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>> {
+        self.updates.subscribe()
+    }
+}
+
+/// The resident's process-local live feeds one app stream relays.
+#[derive(Clone, Debug)]
+pub struct ResidentFeeds {
+    /// Redacted provider quota generations.
+    pub quota: QuotaFeed,
+    /// Resident failures.
+    pub faults: FaultFeed,
+}
+
 /// Generation-owned source for every streamed app answer.
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -140,6 +178,7 @@ pub struct Source {
     roles: crate::RoleBook,
     messages: MessageFeed,
     quota: Option<QuotaFeed>,
+    faults: Option<FaultFeed>,
     config_revision: ConfigRevision,
     #[cfg(test)]
     reads: Arc<ReadCounts>,
@@ -171,6 +210,7 @@ impl Source {
             roles,
             messages: MessageFeed::new(presenter),
             quota: None,
+            faults: None,
             config_revision,
             #[cfg(test)]
             reads: Arc::new(ReadCounts::default()),
@@ -211,6 +251,21 @@ impl Source {
         &self,
     ) -> Option<tokio::sync::broadcast::Receiver<Arc<wire::QuotaGeneration>>> {
         self.quota.as_ref().map(QuotaFeed::subscribe)
+    }
+
+    /// Attach the process-local resident fault source.
+    #[must_use]
+    pub fn with_faults(mut self, faults: FaultFeed) -> Self {
+        self.faults = Some(faults);
+        self
+    }
+
+    /// Reader for live resident faults.
+    #[must_use]
+    pub fn subscribe_faults(
+        &self,
+    ) -> Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>> {
+        self.faults.as_ref().map(FaultFeed::subscribe)
     }
 
     /// Reader for the one bounded post-durability Bus cursor broadcast.
@@ -313,6 +368,7 @@ impl Source {
                 .map(|generation| generation.generation),
             catch_up: None,
             rows: self.rows,
+            operator,
         };
         let mut frames = Vec::new();
         for subject in subscription.subjects.iter().copied().collect::<Vec<_>>() {

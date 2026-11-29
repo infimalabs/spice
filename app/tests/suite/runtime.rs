@@ -733,6 +733,40 @@ fn quota_frame(stream: &str, generation: u64) -> Vec<u8> {
     .expect("quota frame serializes")
 }
 
+#[test]
+fn each_resident_fault_arrival_is_a_new_notice_even_when_it_repeats() {
+    let session = session(OPERATOR, EPOCH);
+    let accepted = acceptance(&session, OWNER_ACTOR, EPOCH);
+    let mut runtime = AppRuntime::new(&accepted);
+    let lane = "018f82d4-6f59-7d06-92e3-bce9131163c2";
+    let frame = serde_json::to_vec(&serde_json::json!({
+        "stream": "resident-fault",
+        "v": 1,
+        "id": REQUEST,
+        "epoch": EPOCH,
+        "fault": {
+            "lane": lane,
+            "reason": "lane::supervisor-start-failed",
+            "detail": "lane::cargo-isolation-unavailable",
+        },
+    }))
+    .expect("fault frame serializes");
+    let expected = wire::ResidentFault {
+        lane: Some(uuid(lane)),
+        reason: "lane::supervisor-start-failed".to_owned(),
+        detail: Some("lane::cargo-isolation-unavailable".to_owned()),
+    };
+
+    for arrival in 1..=2 {
+        assert!(
+            runtime
+                .apply_stream_frame(&admitted_stream(&session, &frame))
+                .changed()
+        );
+        assert_eq!(runtime.resident_fault(), Some((arrival, &expected)));
+    }
+}
+
 /// One lane filled to its message floor beside a lane that said one thing.
 fn lane_floor_snapshot() -> (Vec<serde_json::Value>, serde_json::Value, Vec<u8>) {
     let floor = u64::try_from(wire::MESSAGE_FLOOR).expect("the floor fits an offset");

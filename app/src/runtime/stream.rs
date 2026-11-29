@@ -133,6 +133,11 @@ impl AppRuntime {
             | StreamFrame::QuotaGeneration { generation, .. } => {
                 self.apply_quota_generation(generation)
             }
+            StreamFrame::ResidentFault { fault, .. } => {
+                let arrival = self.resident_fault.as_ref().map_or(1, |(last, _)| last + 1);
+                self.resident_fault = Some((arrival, Rc::new(fault.clone())));
+                StreamApplication::new(Vec::new(), true)
+            }
             StreamFrame::Pong {
                 config_revision, ..
             } => {

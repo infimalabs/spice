@@ -670,6 +670,9 @@ pub struct AppRuntime {
     message_history_revision: u64,
     rooms: rooms::RoomProjection,
     quota: Option<Rc<wire::QuotaGeneration>>,
+    /// The latest resident fault this session received, numbered in arrival
+    /// order so a repeat of the same fault is still a new notice.
+    resident_fault: Option<(u64, Rc<wire::ResidentFault>)>,
     config_revision: Option<CanonicalUuid>,
     resume: Option<StreamCursor>,
     terminal: Option<StreamTerminal>,
@@ -721,6 +724,7 @@ impl AppRuntime {
             message_history_revision: 0,
             rooms: rooms::RoomProjection::default(),
             quota: None,
+            resident_fault: None,
             config_revision: None,
             resume: None,
             terminal: None,
@@ -962,6 +966,14 @@ impl AppRuntime {
     #[must_use]
     pub fn quota(&self) -> Option<&wire::QuotaGeneration> {
         self.quota.as_deref()
+    }
+
+    /// The latest resident fault and its arrival number.
+    #[must_use]
+    pub fn resident_fault(&self) -> Option<(u64, &wire::ResidentFault)> {
+        self.resident_fault
+            .as_ref()
+            .map(|(arrival, fault)| (*arrival, fault.as_ref()))
     }
 
     /// Newest retained activity produced by any member of `team`.

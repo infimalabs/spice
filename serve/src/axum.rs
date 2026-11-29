@@ -472,7 +472,7 @@ impl Server {
         bus: bus::BusReader,
         rows: usize,
         presenter: crate::stream::QuotePresenter,
-        quota: crate::stream::QuotaFeed,
+        feeds: crate::stream::ResidentFeeds,
         config_revision: crate::stream::ConfigRevision,
     ) -> Result<(Self, Control), std::io::Error> {
         let epoch = generation.epoch;
@@ -482,7 +482,8 @@ impl Server {
             generation,
             Some(
                 crate::stream::Source::new(bus, epoch, rows, presenter, roles, config_revision)
-                    .with_quota(quota),
+                    .with_quota(feeds.quota)
+                    .with_faults(feeds.faults),
             ),
             64,
         )
@@ -503,7 +504,10 @@ impl Server {
             bus,
             rows,
             crate::stream::QuotePresenter::new(|_| Vec::new()),
-            crate::stream::QuotaFeed::new(wire::QuotaGeneration::default()),
+            crate::stream::ResidentFeeds {
+                quota: crate::stream::QuotaFeed::new(wire::QuotaGeneration::default()),
+                faults: crate::stream::FaultFeed::default(),
+            },
             crate::stream::ConfigRevision::new(move || Ok(revision)),
         )
         .await
