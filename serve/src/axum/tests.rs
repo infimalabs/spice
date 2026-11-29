@@ -523,6 +523,65 @@ async fn authenticated_socket_streams_bounded_bus_pages_updates_resume_and_typed
     bus.shutdown().expect("bus shuts down");
 }
 
+#[test]
+fn resident_fault_receiver_starts_only_when_the_subscription_is_live() {
+    let bus = bus::Bus::start(journal::Journal::in_memory().expect("authority opens"))
+        .expect("bus starts");
+    commit_stream(&bus, true);
+    let feed = crate::stream::FaultFeed::default();
+    let source = Source::new(
+        bus.reader(),
+        epoch(),
+        8,
+        QuotePresenter::new(|_| Vec::new()),
+        crate::roles::operator_book(),
+        crate::stream::ConfigRevision::new(|| Ok(epoch())),
+    )
+    .with_faults(feed.clone());
+    let accepted = wire::Accepted {
+        wire: wire::WireVersion::CURRENT,
+        actor: wire::Actor::TEST_PRINCIPAL,
+        epoch: epoch(),
+        release: "1.2.3".parse().expect("fixture release"),
+    };
+    let subscription_id = identity(0xd8);
+    let (subscription, _frames) = source
+        .begin(
+            &accepted,
+            &wire::StreamRequest::Subscribe {
+                v: wire::WireVersion::CURRENT,
+                id: subscription_id,
+                epoch: epoch(),
+                subjects: vec![wire::ViewSubject::Facts],
+                after: None,
+            },
+        )
+        .expect("subscription begins");
+    assert!(subscription.is_live());
+    let mut faults = None;
+    feed.publish(wire::ResidentFault {
+        lane: None,
+        reason: "resident::before-live".to_owned(),
+        detail: None,
+    });
+    super::socket::start_live_fault_subscription(&source, Some(&subscription), &mut faults);
+    let mut faults = faults.expect("the live subscription starts at the feed tail");
+    assert!(matches!(
+        faults.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+
+    let live = wire::ResidentFault {
+        lane: None,
+        reason: "resident::while-live".to_owned(),
+        detail: Some("visible".to_owned()),
+    };
+    feed.publish(live.clone());
+    assert_eq!(faults.try_recv().map(|fault| (*fault).clone()), Ok(live));
+    drop(source);
+    bus.shutdown().expect("bus shuts down");
+}
+
 /// A probe is answered on a socket that carries no subscription at all.
 ///
 /// The client sends this when nothing has arrived for a while, which on a quiet
