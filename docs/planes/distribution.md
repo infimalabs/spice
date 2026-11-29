@@ -601,8 +601,12 @@ A successful preparation exposes one 30-day
 
 `.github/workflows/publish-release.yml` is the distinct manual publication
 boundary. It accepts only a preparation run, proves that run was a successful
-`release.yml` attempt, re-admits the manifest and archive, and runs all three
-prepared-candidate reproducibility canaries. Only after they pass does it
+`release.yml` attempt, and takes the prepared source from the run title the
+dispatch recorded. That source must equal or precede the main revision the
+run executed, so a source pinned behind a moving main is admitted while an
+unrelated one refuses. It then re-admits the manifest and archive against that
+source and runs all three prepared-candidate reproducibility canaries. Only
+after they pass does it
 restore the exact authority and call `publish-prepared-release`. That command
 checks every local asset's size and digest before the first provider mutation.
 The completed workflow retains the public release identity and starts
