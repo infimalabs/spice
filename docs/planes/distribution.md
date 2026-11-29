@@ -257,10 +257,11 @@ releases dispatch no symbol workflow and transport no symbol bytes.
 The publication workflow runs the local rebuild against each unpublished plan
 asset with its exact retained input authority before the protected environment
 can request approval. Darwin, Linux and Windows must all reproduce the recipe's
-built executable and platform identity. These canaries publish no tag, release
-or canonical symbol payload. Each retains an attested, bounded report naming
-the prepared plan, proof image, toolchain and expected identities; a refusal
-also retains the final bounded build log. A Windows report includes prepared
+built executable and platform identity. These canaries publish no tag, release,
+canonical symbol payload, artifact attestation, or public transparency-log
+entry. Each retains a bounded workflow artifact naming the prepared plan,
+proof image, toolchain and expected identities; a refusal also retains the
+final bounded build log. A Windows report includes prepared
 and rebuilt PE section digests plus the observed toolchain and build key,
 distinguishing link drift from input or toolchain drift. Only after all three
 jobs succeed does GitHub expose the native `release-publication` approval gate;

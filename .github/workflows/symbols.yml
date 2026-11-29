@@ -525,14 +525,6 @@ jobs:
               diagnostic_sha256:$log_sha256,outcome:$outcome}' \
             > "$RUNNER_TEMP/reproducibility.json"
 
-      - name: Attest the reproducibility evidence
-        if: ${{ always() && inputs.prepared_run != '' }}
-        uses: actions/attest-build-provenance@62fc1d596301d0ab9914e1fec14dc5c8d93f65cd
-        with:
-          subject-path: |
-            ${{ runner.temp }}/reproducibility.json
-            ${{ runner.temp }}/reproducibility.log
-
       - name: Retain bounded reproducibility evidence
         if: ${{ always() && inputs.prepared_run != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
