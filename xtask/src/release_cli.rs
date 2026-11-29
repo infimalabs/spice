@@ -21,6 +21,7 @@ pub(super) fn run_dispatch_hosted_release(
     };
     xtask::dispatch_hosted_release(
         Path::new(request.notes),
+        request.source,
         request.baseline,
         request.release_symbols,
         output,
@@ -29,11 +30,13 @@ pub(super) fn run_dispatch_hosted_release(
     .map_err(Into::into)
 }
 
-/// One `dispatch-hosted-release` request: `--notes FILE` and optional
-/// `--baseline TAG` and `--symbols`, each at most once.
+/// One `dispatch-hosted-release` request: required `--source COMMIT` and
+/// `--notes FILE`, plus optional `--baseline TAG` and `--symbols`, each at most
+/// once.
 #[derive(Debug, Default, Eq, PartialEq)]
 struct DispatchArguments<'a> {
     notes: &'a str,
+    source: &'a str,
     baseline: Option<&'a str>,
     release_symbols: bool,
 }
@@ -41,11 +44,13 @@ struct DispatchArguments<'a> {
 impl<'a> DispatchArguments<'a> {
     fn parse(arguments: &[&'a str]) -> Option<Self> {
         let mut notes = None;
+        let mut source = None;
         let mut request = Self::default();
         let mut remaining = arguments.iter();
         while let Some(argument) = remaining.next() {
             let fresh = match *argument {
                 "--notes" => notes.replace(*remaining.next()?).is_none(),
+                "--source" => source.replace(*remaining.next()?).is_none(),
                 "--baseline" => request.baseline.replace(*remaining.next()?).is_none(),
                 "--symbols" => !std::mem::replace(&mut request.release_symbols, true),
                 _ => false,
@@ -55,6 +60,7 @@ impl<'a> DispatchArguments<'a> {
             }
         }
         request.notes = notes?;
+        request.source = source?;
         Some(request)
     }
 }
@@ -87,29 +93,69 @@ mod tests {
     use super::DispatchArguments;
 
     #[test]
-    fn dispatch_takes_each_option_once_in_any_order_and_requires_notes() {
+    fn dispatch_takes_each_option_once_in_any_order_and_requires_source_and_notes() {
         assert_eq!(
-            DispatchArguments::parse(&["--symbols", "--baseline", "v0.7.1", "--notes", "n.md"]),
+            DispatchArguments::parse(&[
+                "--symbols",
+                "--baseline",
+                "v0.7.1",
+                "--source",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "--notes",
+                "n.md",
+            ]),
             Some(DispatchArguments {
                 notes: "n.md",
+                source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 baseline: Some("v0.7.1"),
                 release_symbols: true,
             })
         );
         for refused in [
-            &["--baseline", "v0.7.1"][..],
-            &["--notes", "n.md", "--baseline"],
+            &["--source", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"][..],
+            &["--notes", "n.md"][..],
+            &["--source", "--notes", "n.md"][..],
+            &["--notes", "n.md", "--baseline"][..],
             &[
                 "--notes",
                 "n.md",
+                "--source",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "--source",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            ],
+            &[
+                "--notes",
+                "n.md",
+                "--source",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "--baseline",
                 "v0.7.1",
                 "--baseline",
                 "v0.7.2",
             ],
-            &["--notes", "n.md", "--symbols", "--symbols"],
-            &["--notes", "n.md", "--stage-only"],
-            &["--notes", "n.md", "extra"],
+            &[
+                "--notes",
+                "n.md",
+                "--source",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "--symbols",
+                "--symbols",
+            ],
+            &[
+                "--notes",
+                "n.md",
+                "--source",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "--stage-only",
+            ],
+            &[
+                "--notes",
+                "n.md",
+                "--source",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "extra",
+            ],
         ] {
             assert_eq!(DispatchArguments::parse(refused), None, "{refused:?}");
         }

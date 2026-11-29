@@ -12,13 +12,15 @@ use windows_execution::hosted::client::{
 
 const WORKFLOW: &str = "release.yml";
 const BRANCH: &str = "main";
+const MAIN_REFERENCE: &str = "refs/heads/main";
 
-/// Draft and admit curated notes against the local journal, then dispatch the
-/// exact admitted record to the hosted release preparation. An explicit
-/// `baseline` tag bounds the inventory instead of the newest reachable tag;
-/// the curated draft must carry that same admitted baseline.
+/// Admit one explicitly selected mainline commit and curated notes against the
+/// local journal, then dispatch that exact record to hosted preparation. An
+/// explicit `baseline` tag bounds the inventory instead of the newest
+/// reachable tag; the curated draft must carry that same admitted baseline.
 pub fn dispatch_hosted_release(
     notes_path: &Path,
+    requested_source_commit: &str,
     baseline: Option<&str>,
     release_symbols: bool,
     output: &mut impl Write,
@@ -30,7 +32,8 @@ pub fn dispatch_hosted_release(
     let repository = spice::repository::Repository::discover(&current)
         .map_err(|error| DispatchHostedReleaseError::Refused(error.to_string()))?;
     let root = repository.worktree_root();
-    let source_commit = landed_commit()?;
+    let provider_repository = require_public_attestation_repository()?;
+    let source_commit = admit_source_commit(root, &provider_repository, requested_source_commit)?;
     let candidate =
         fs::read_to_string(notes_path).map_err(|source| DispatchHostedReleaseError::Io {
             path: notes_path.to_path_buf(),
@@ -41,7 +44,7 @@ pub fn dispatch_hosted_release(
     let notes = dist::curated_release_notes(&candidate, &canonical)?;
     let notes_record = serde_json::to_string(&notes)?;
     let notes_identity = notes.identity.to_string();
-    let repository = require_public_attestation_repository()?;
+    let repository = provider_repository;
     let request = serde_json::to_vec(&WorkflowInputs {
         source_commit: &source_commit,
         notes: &notes_record,
@@ -101,6 +104,69 @@ pub fn dispatch_hosted_release(
     Ok(run_id)
 }
 
+fn admit_source_commit(
+    root: &Path,
+    repository: &str,
+    requested: &str,
+) -> Result<String, DispatchHostedReleaseError> {
+    if !wire::manifest::git_commit_is_canonical(requested) {
+        return Err(DispatchHostedReleaseError::Refused(
+            "source commit must be one full lowercase 40-character Git commit".to_owned(),
+        ));
+    }
+    let revision = format!("{requested}^{{commit}}");
+    let resolved = git_line(root, &["rev-parse", "--verify", &revision])?.ok_or_else(|| {
+        DispatchHostedReleaseError::Refused(format!(
+            "source commit {requested} is missing or does not name a commit"
+        ))
+    })?;
+    if resolved != requested {
+        return Err(DispatchHostedReleaseError::Refused(format!(
+            "source commit {requested} resolves to {resolved}, not that exact commit"
+        )));
+    }
+    let main = landed_commit()?;
+    let comparison = format!("repos/{repository}/compare/{resolved}...{main}");
+    let ancestry = Command::new("gh")
+        .current_dir(root)
+        .args(["api", &comparison, "--jq", ".status"])
+        .output()
+        .map_err(DispatchHostedReleaseError::Launch)?;
+    if !ancestry.status.success() {
+        let detail = String::from_utf8_lossy(&ancestry.stderr).trim().to_owned();
+        return Err(DispatchHostedReleaseError::Refused(format!(
+            "cannot resolve source commit {resolved} against {MAIN_REFERENCE} at {main}: {detail}"
+        )));
+    }
+    let status = String::from_utf8(ancestry.stdout).map_err(|_| {
+        DispatchHostedReleaseError::Refused("GitHub returned non-UTF-8 source ancestry".to_owned())
+    })?;
+    if !matches!(status.trim(), "ahead" | "identical") {
+        return Err(DispatchHostedReleaseError::Refused(format!(
+            "source commit {resolved} is not reachable from {MAIN_REFERENCE} at {main}"
+        )));
+    }
+    Ok(resolved)
+}
+
+fn git_line(root: &Path, arguments: &[&str]) -> Result<Option<String>, DispatchHostedReleaseError> {
+    let result = Command::new("git")
+        .current_dir(root)
+        .args(arguments)
+        .output()
+        .map_err(DispatchHostedReleaseError::Git)?;
+    if !result.status.success() {
+        return Ok(None);
+    }
+    let value = String::from_utf8(result.stdout).map_err(|_| {
+        DispatchHostedReleaseError::Refused(format!(
+            "git {} returned non-UTF-8 output",
+            arguments.join(" ")
+        ))
+    })?;
+    Ok(Some(value.trim().to_owned()))
+}
+
 #[derive(Serialize)]
 struct WorkflowInputs<'a> {
     source_commit: &'a str,
@@ -117,6 +183,7 @@ pub enum DispatchHostedReleaseError {
     Notes(dist::NotesError),
     Hosted(WindowsHostedError),
     Encode(serde_json::Error),
+    Git(io::Error),
     Launch(io::Error),
     Input(io::Error),
     Wait(io::Error),
@@ -132,6 +199,9 @@ impl std::fmt::Display for DispatchHostedReleaseError {
             Self::Notes(error) => error.fmt(formatter),
             Self::Hosted(error) => error.fmt(formatter),
             Self::Encode(error) => error.fmt(formatter),
+            Self::Git(error) => {
+                write!(formatter, "cannot inspect the selected Git commit: {error}")
+            }
             Self::Launch(error) => write!(formatter, "cannot launch gh: {error}"),
             Self::Input(error) => write!(formatter, "cannot send workflow inputs to gh: {error}"),
             Self::Wait(error) => write!(formatter, "cannot wait for gh: {error}"),
@@ -144,6 +214,7 @@ impl std::error::Error for DispatchHostedReleaseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. }
+            | Self::Git(source)
             | Self::Launch(source)
             | Self::Input(source)
             | Self::Wait(source)
@@ -196,5 +267,15 @@ mod tests {
                 .values()
                 .all(serde_json::Value::is_string)
         );
+    }
+
+    #[test]
+    fn source_selection_requires_one_full_lowercase_commit() {
+        for refused in ["abc", &"A".repeat(40)] {
+            assert!(matches!(
+                admit_source_commit(Path::new("/unused"), "owner/repository", refused),
+                Err(DispatchHostedReleaseError::Refused(_))
+            ));
+        }
     }
 }
