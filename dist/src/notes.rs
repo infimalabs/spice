@@ -367,9 +367,11 @@ fn render(input: &NotesInput, entries: &[ReleaseNotesEntry]) -> String {
         HIGHLIGHTS_PLACEHOLDER.to_owned(),
         String::new(),
         INVENTORY_OPEN.to_owned(),
-        "<summary>Commit-level changes</summary>".to_owned(),
+        "<summary>".to_owned(),
         String::new(),
-        "## Changes by topic".to_owned(),
+        "## Commit-level changes".to_owned(),
+        String::new(),
+        "</summary>".to_owned(),
         String::new(),
     ];
     if groups.is_empty() {
@@ -671,11 +673,12 @@ mod tests {
         }
 
         let notes = release_notes(input).expect("ordered history folds");
-        let inventory = notes
+        let (summary, inventory) = notes
             .document
-            .split_once("<summary>Commit-level changes</summary>")
-            .expect("inventory opens")
-            .1
+            .split_once("</summary>\n\n")
+            .expect("inventory summary closes before its topics");
+        assert!(summary.ends_with("<summary>\n\n## Commit-level changes\n\n"));
+        let inventory = inventory
             .split_once("</details>")
             .expect("inventory closes")
             .0;
