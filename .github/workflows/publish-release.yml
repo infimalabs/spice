@@ -180,10 +180,10 @@ jobs:
           printf 'source_commit=%s\n' "$EXPECTED_SOURCE" >> "$GITHUB_OUTPUT"
           printf 'release_symbols=%s\n' "$(jq -r .release_symbols "$manifest")" >> "$GITHUB_OUTPUT"
 
-      - name: Check out the exact prepared source
+      - name: Check out the protected publisher revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ steps.prepared.outputs.source_commit }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -210,7 +210,8 @@ jobs:
               source.extractall(destination, members=members)
           PY
           source_commit="${{ steps.prepared.outputs.source_commit }}"
-          test "$(git rev-parse HEAD)" = "$source_commit"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse --verify "$source_commit^{commit}")" = "$source_commit"
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main
           publications="$authority/releases/publication"
