@@ -2,8 +2,8 @@ name: Admit macOS host and install exact tools
 description: >-
   Admits the runner image against dist/darwin/hosted.toml, exports its policy
   pins, and installs the exact Rust toolchain and app tools it names. Release
-  staging and the exact-tree candidate prebuild share these steps so their
-  builds see identical tools and paths.
+  staging and detached symbol rebuilds share these steps so their builds see
+  identical tools and paths.
 
 runs:
   using: composite

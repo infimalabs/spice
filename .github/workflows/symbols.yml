@@ -234,20 +234,20 @@ jobs:
         if: ${{ inputs.target == 'aarch64-apple-darwin' }}
         uses: ./.github/actions/macos-toolchain
 
-      - name: Restore exact macOS candidate
+      - name: Build credential-free prepared client
         if: ${{ inputs.target == 'aarch64-apple-darwin' }}
-        uses: ./.github/actions/macos-candidate-prebuild
-        id: candidate_prebuild
-        with:
-          source_commit: ${{ inputs.source_commit }}
-          source: ${{ env.RELEASE_SOURCE }}
-          tree: ${{ env.RELEASE_TREE }}
-          archive_sha256: ${{ env.RELEASE_ARCHIVE_SHA256 }}
-          # The canonical macOS stage paths: Cargo hashes link arguments under the
-          # target directory, and dependency paths are not remapped.
-          cargo_home: ${{ runner.temp }}/release-cargo
-          target_dir: ${{ runner.temp }}/release-target
-          token: ${{ github.token }}
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/release-cargo
+        run: |
+          set -euo pipefail
+          bootstrap="$RUNNER_TEMP/prepared-artifact-target"
+          "$RUST_BIN/cargo" build --locked --release \
+            --target aarch64-apple-darwin --target-dir "$bootstrap" \
+            --package prepared-artifact --bin prepared-artifact
+          prepared="$bootstrap/aarch64-apple-darwin/release/prepared-artifact"
+          test -x "$prepared"
+          printf 'PREPARED_ARTIFACT_TOOL=%s\n' "$prepared" >> "$GITHUB_ENV"
 
       - name: Rebuild with the declared native candidate environment
         id: rebuild_macos
@@ -261,7 +261,6 @@ jobs:
           proof-container: ${{ env.RELEASE_PROOF_IDENTITY }}
           canvas: ${{ runner.temp }}/symbol-input/input/canvas.zip
           app: ${{ env.RELEASE_APP }}
-          proof-dependencies-restored: ${{ steps.candidate_prebuild.outputs.hit == '1' }}
           symbol-recipe: ${{ runner.temp }}/symbol-input/recipe.json
           released-binary: ${{ runner.temp }}/symbol-input/public/spice-${{ inputs.target }}
           symbol-output: ${{ runner.temp }}/spice-${{ inputs.target }}.symbols
