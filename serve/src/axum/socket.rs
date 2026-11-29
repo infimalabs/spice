@@ -24,6 +24,12 @@ pub(super) type HistoryCompletion = (
 pub(super) type PendingHistories =
     FuturesUnordered<Pin<Box<dyn Future<Output = HistoryCompletion> + Send>>>;
 
+struct StreamRouteState<'session> {
+    subscription: &'session mut Option<crate::stream::Subscription>,
+    histories: &'session mut PendingHistories,
+    faults: &'session mut Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
+}
+
 pub(super) async fn socket(
     State(state): State<Arc<SurfaceState>>,
     RawQuery(query): RawQuery,
@@ -145,10 +151,7 @@ impl ActiveSession {
             .stream
             .as_ref()
             .and_then(crate::stream::Source::subscribe_quota);
-        let faults = state
-            .stream
-            .as_ref()
-            .and_then(crate::stream::Source::subscribe_faults);
+        let faults = None;
         Self {
             state,
             accepted,
@@ -337,8 +340,11 @@ impl ActiveSession {
                 &self.accepted,
                 self.capability,
                 &bytes,
-                &mut self.subscription,
-                &mut self.histories,
+                StreamRouteState {
+                    subscription: &mut self.subscription,
+                    histories: &mut self.histories,
+                    faults: &mut self.faults,
+                },
             )
             .await
         } else {
@@ -984,15 +990,33 @@ fn is_stream_request(bytes: &[u8]) -> bool {
         .is_some()
 }
 
+/// Start at the tail of the fault feed once this subscription is live.
+///
+/// The receiver must not exist during initial catch-up: a broadcast receiver
+/// retains events while it is not polled, which would replay pre-live faults.
+pub(super) fn start_live_fault_subscription(
+    source: &crate::stream::Source,
+    subscription: Option<&crate::stream::Subscription>,
+    faults: &mut Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
+) {
+    if faults.is_none() && subscription.is_some_and(crate::stream::Subscription::is_live) {
+        *faults = source.subscribe_faults();
+    }
+}
+
 async fn route_stream(
     socket: &mut WebSocket,
     state: &SurfaceState,
     accepted: &wire::Accepted,
     capability: wire::CanonicalUuid,
     bytes: &[u8],
-    subscription: &mut Option<crate::stream::Subscription>,
-    histories: &mut PendingHistories,
+    route: StreamRouteState<'_>,
 ) -> SessionFlow {
+    let StreamRouteState {
+        subscription,
+        histories,
+        faults,
+    } = route;
     if !state.capabilities.matches(capability, &accepted.actor) {
         send_replaced(
             socket,
@@ -1072,6 +1096,7 @@ async fn route_stream(
                             }
                         }
                         *subscription = Some(opened);
+                        start_live_fault_subscription(source, subscription.as_ref(), faults);
                         return SessionFlow::Continue;
                     }
                     Err(failure) => Err(failure),
@@ -1095,6 +1120,7 @@ async fn route_stream(
         }
         wire::StreamRequest::Ping { .. } => config_probe_off_runtime(source, &request).await,
     };
+    start_live_fault_subscription(source, subscription.as_ref(), faults);
     route_stream_result(socket, state, accepted, capability, request.id(), result).await
 }
 
