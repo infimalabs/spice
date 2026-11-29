@@ -51,13 +51,9 @@ jobs:
           [[ "$run_title" =~ ^Prepare\ release\ from\ ([0-9a-f]{40})$ ]]
           source_commit="${BASH_REMATCH[1]}"
           [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]]
-          source_relation="$(
-            gh api "repos/$GITHUB_REPOSITORY/compare/$source_commit...$run_head" --jq .status
-          )"
-          case "$source_relation" in
-            identical|ahead) ;;
-            *) echo "prepared source $source_commit is not an ancestor of run head $run_head"; exit 1 ;;
-          esac
+          test "$(
+            gh api "repos/$GITHUB_REPOSITORY/commits/$source_commit" --jq .sha
+          )" = "$source_commit"
           printf 'source_commit=%s\nrun_attempt=%s\n' "$source_commit" "$run_attempt" >> "$GITHUB_OUTPUT"
 
       - name: Download the exact prepared authority
@@ -150,11 +146,98 @@ jobs:
       target: ${{ matrix.target }}
     secrets: inherit
 
+  ready:
+    name: Seal ready-to-publish authority
+    needs:
+      - admit
+      - canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the protected publisher revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the exact prepared authority
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-release-${{ inputs.preparation_run }}
+          run-id: ${{ inputs.preparation_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prepared
+
+      - name: Restore derivable publisher environment
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: |
+            ${{ runner.temp }}/publisher-cargo
+            ${{ runner.temp }}/publisher-target
+          key: release-publisher-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Build the repository-owned publisher
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/publisher-cargo
+          CARGO_TARGET_DIR: ${{ runner.temp }}/publisher-target
+        run: |
+          set -euo pipefail
+          rustup toolchain install --no-self-update
+          cargo build --locked --package xtask --bin xtask
+
+      - name: Seal the publication capsule
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ needs.admit.outputs.source_commit }}
+          PREPARATION_RUN: ${{ inputs.preparation_run }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/prepared"
+          manifest="$root/prepared-release.json"
+          publisher="$RUNNER_TEMP/publisher-target/debug/xtask"
+          capsule="$RUNNER_TEMP/publication-capsule"
+          test -x "$publisher"
+          test "$(jq -r .preparation_run "$manifest")" = "$PREPARATION_RUN"
+          test "$(jq -r .source_commit "$manifest")" = "$EXPECTED_SOURCE"
+          mkdir "$capsule"
+          cp "$publisher" "$capsule/publisher"
+          publisher_sha256="$(sha256sum "$capsule/publisher" | cut -d' ' -f1)"
+          notes_sha256="$(jq -r .notes_sha256 "$manifest")"
+          authority_sha256="$(jq -r .authority_sha256 "$manifest")"
+          plan_sha256="$(jq -r .plan_sha256 "$manifest")"
+          jq -n --sort-keys \
+            --argjson schema 1 \
+            --argjson preparation_run "$PREPARATION_RUN" \
+            --arg source_commit "$EXPECTED_SOURCE" \
+            --arg workflow_sha "$GITHUB_SHA" \
+            --arg publisher_sha256 "$publisher_sha256" \
+            --arg notes_sha256 "$notes_sha256" \
+            --arg authority_sha256 "$authority_sha256" \
+            --arg plan_sha256 "$plan_sha256" \
+            '{schema:$schema,preparation_run:$preparation_run,source_commit:$source_commit,
+              workflow_sha:$workflow_sha,publisher_sha256:$publisher_sha256,
+              notes_sha256:$notes_sha256,authority_sha256:$authority_sha256,
+              plan_sha256:$plan_sha256}' \
+            > "$capsule/capsule.json"
+
+      - name: Retain the ready-to-publish capsule
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-publisher-${{ github.run_id }}
+          path: ${{ runner.temp }}/publication-capsule
+          if-no-files-found: error
+          retention-days: 30
+
   publish:
     name: Publish the admitted bytes
     needs:
       - admit
-      - canary
+      - ready
     environment:
       name: release-publication
     runs-on: ubuntu-24.04
@@ -173,7 +256,13 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prepared
 
-      - name: Admit the publication inputs
+      - name: Download the ready-to-publish capsule
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-publisher-${{ github.run_id }}
+          path: ${{ runner.temp }}/publisher
+
+      - name: Admit the publication capsule
         id: prepared
         shell: bash
         env:
@@ -183,10 +272,20 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/prepared"
           manifest="$root/prepared-release.json"
-          test "$(jq -r .preparation_run "$manifest")" = "$PREPARATION_RUN"
-          test "$(jq -r .source_commit "$manifest")" = "$EXPECTED_SOURCE"
-          test "$(sha256sum "$root/release-notes.json" | cut -d' ' -f1)" = "$(jq -r .notes_sha256 "$manifest")"
-          test "$(sha256sum "$root/release-state.tar.gz" | cut -d' ' -f1)" = "$(jq -r .authority_sha256 "$manifest")"
+          capsule="$RUNNER_TEMP/publisher/capsule.json"
+          publisher="$RUNNER_TEMP/publisher/publisher"
+          test "$(jq -c 'keys' "$capsule")" = '["authority_sha256","notes_sha256","plan_sha256","preparation_run","publisher_sha256","schema","source_commit","workflow_sha"]'
+          test "$(jq -r .schema "$capsule")" = 1
+          test "$(jq -r .preparation_run "$capsule")" = "$PREPARATION_RUN"
+          test "$(jq -r .source_commit "$capsule")" = "$EXPECTED_SOURCE"
+          test "$(jq -r .workflow_sha "$capsule")" = "$GITHUB_SHA"
+          test "$(sha256sum "$publisher" | cut -d' ' -f1)" = "$(jq -r .publisher_sha256 "$capsule")"
+          test "$(sha256sum "$root/release-notes.json" | cut -d' ' -f1)" = "$(jq -r .notes_sha256 "$capsule")"
+          test "$(sha256sum "$root/release-state.tar.gz" | cut -d' ' -f1)" = "$(jq -r .authority_sha256 "$capsule")"
+          test "$(jq -r .notes_sha256 "$manifest")" = "$(jq -r .notes_sha256 "$capsule")"
+          test "$(jq -r .authority_sha256 "$manifest")" = "$(jq -r .authority_sha256 "$capsule")"
+          test "$(jq -r .plan_sha256 "$manifest")" = "$(jq -r .plan_sha256 "$capsule")"
+          chmod 0755 "$publisher"
           printf 'source_commit=%s\n' "$EXPECTED_SOURCE" >> "$GITHUB_OUTPUT"
           printf 'release_symbols=%s\n' "$(jq -r .release_symbols "$manifest")" >> "$GITHUB_OUTPUT"
 
@@ -221,46 +320,27 @@ jobs:
           PY
           source_commit="${{ steps.prepared.outputs.source_commit }}"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags origin "$source_commit"
           test "$(git rev-parse --verify "$source_commit^{commit}")" = "$source_commit"
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main
           publications="$authority/releases/publication"
           mapfile -t plans < <(find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print)
           test "${#plans[@]}" = 1
           test "$(sha256sum "${plans[0]}" | cut -d' ' -f1)" = "$(jq -r .plan_sha256 "$RUNNER_TEMP/prepared/prepared-release.json")"
 
-      - name: Restore derivable coordinator environment
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        with:
-          path: |
-            ${{ runner.temp }}/coordinator-cargo
-            ${{ runner.temp }}/coordinator-target
-          key: release-publisher-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
-
-      - name: Build the repository-owned publisher
-        shell: bash
-        env:
-          CARGO_HOME: ${{ runner.temp }}/coordinator-cargo
-          CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
-        run: |
-          set -euo pipefail
-          rustup toolchain install --no-self-update
-          cargo build --locked --package xtask
-
       - name: Publish and freshly verify the prepared bytes
         shell: bash
         env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: credential.https://github.com.helper
           GIT_CONFIG_VALUE_0: "!gh auth git-credential"
         run: |
           set -euo pipefail
+          publisher="$RUNNER_TEMP/publisher/publisher"
           source_commit="${{ steps.prepared.outputs.source_commit }}"
           notes="$RUNNER_TEMP/prepared/release-notes.json"
           identity="$(jq -r .notes_identity "$RUNNER_TEMP/prepared/prepared-release.json")"
-          "$CARGO_TARGET_DIR/debug/xtask" admit-hosted-release-notes "$notes" "$source_commit" "$identity"
-          "$CARGO_TARGET_DIR/debug/xtask" publish-prepared-release "$source_commit" --admitted-notes "$notes"
+          "$publisher" admit-hosted-release-notes "$notes" "$source_commit" "$identity"
+          "$publisher" publish-prepared-release "$source_commit" --admitted-notes "$notes"
 
       - name: Record the completed public release
         shell: bash
@@ -323,70 +403,3 @@ jobs:
               -f target="$target"
           done
 
-  release_reservation:
-    name: Release an unused preparation reservation
-    needs:
-      - admit
-      - publish
-    if: ${{ always() && needs.admit.result == 'success' && needs.publish.result != 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      actions: write
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Download the exact prepared authority
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: prepared-release-${{ inputs.preparation_run }}
-          run-id: ${{ inputs.preparation_run }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/prepared
-
-      - name: Release the reservation only before public mutation
-        shell: bash
-        run: |
-          set -euo pipefail
-          manifest="$RUNNER_TEMP/prepared/prepared-release.json"
-          tag="$(jq -r .tag "$manifest")"
-          previous_tag="$(jq -r '.previous_tag // "initial-release"' "$manifest")"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if test "$previous_tag" != initial-release; then
-            [[ "$previous_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          fi
-
-          reference="refs/tags/$tag"
-          reference_count="$(
-            gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" |
-              jq --arg reference "$reference" '[.[] | select(.ref == $reference)] | length'
-          )"
-          gh api --paginate --slurp \
-            "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            > "$RUNNER_TEMP/releases.json"
-          release_count="$(
-            jq --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length' \
-              "$RUNNER_TEMP/releases.json"
-          )"
-          if test "$reference_count" != 0 || test "$release_count" != 0; then
-            echo "public release mutation exists; preserving its preparation reservation"
-            exit 0
-          fi
-
-          slot="$(printf '%s' "$previous_tag" | sha256sum | cut -d' ' -f1)"
-          key="release-preparation-base-$slot"
-          caches="$RUNNER_TEMP/preparation-caches.json"
-          gh api \
-            "repos/$GITHUB_REPOSITORY/actions/caches?key=$key&ref=refs/heads/main" \
-            > "$caches"
-          mapfile -t cache_ids < <(jq -r '.actions_caches[].id' "$caches")
-          for cache_id in "${cache_ids[@]}"; do
-            gh api --method DELETE \
-              "repos/$GITHUB_REPOSITORY/actions/caches/$cache_id"
-          done
-          test "$(
-            gh api \
-              "repos/$GITHUB_REPOSITORY/actions/caches?key=$key&ref=refs/heads/main" \
-              --jq .total_count
-          )" = 0

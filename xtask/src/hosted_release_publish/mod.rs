@@ -3,9 +3,12 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::SystemTime;
-use windows_execution::hosted::client::{Attach, ReleaseInputs};
+use windows_execution::hosted::client::{
+    Attach, ReleaseInputs, require_public_attestation_repository,
+};
 
 use crate::windows_hosted::{
     CrossHost, hosted_release_inputs, hosted_release_inputs_dispatch,
@@ -28,7 +31,7 @@ use timeline::{Phase, Timeline};
 pub enum PrepareRequest {
     /// Pin landed `main` as a new request using locally curated Markdown.
     New { notes: PathBuf },
-    /// Pin landed `main` using a complete notes record already admitted
+    /// Pin the source named by a complete notes record already admitted
     /// against canonical history.
     NewAdmitted { notes: PathBuf },
     /// Continue the pending request using locally curated Markdown.
@@ -62,10 +65,10 @@ impl PrepareRequest {
 /// GitHub Release.
 ///
 /// A new Markdown request reads `main` once; a source-bound admitted notes
-/// record pins the commit it already names. Exact-source admitted requests
-/// resume retained authority. A different admitted source replaces retained
-/// authority only while the earlier preparation remains unpublished. The
-/// local checkout never selects the release.
+/// record pins the repository commit it already names. Exact-source admitted
+/// requests resume retained authority. A different admitted source replaces
+/// retained authority only while the earlier preparation remains unpublished.
+/// The local checkout never selects the release.
 pub fn prepare_hosted_release(
     request: &PrepareRequest,
     host: &CrossHost,
@@ -201,6 +204,7 @@ pub fn publish_prepared_release(
             plan.tag
         )));
     }
+    admit_publishable_source(&worktree, source_commit)?;
     session.withdraw_unpublished()?;
     provider::publish_and_verify(&worktree, session.root(), &plan)?;
     publications.finish()?;
@@ -210,6 +214,34 @@ pub fn publish_prepared_release(
         plan.tag, plan.source_commit
     )
     .map_err(PublishError::Output)
+}
+
+fn admit_publishable_source(worktree: &Path, source_commit: &str) -> Result<(), PublishError> {
+    let repository = require_public_attestation_repository()?;
+    let main = landed_commit()?;
+    let comparison = format!("repos/{repository}/compare/{source_commit}...{main}");
+    let relation = Command::new("gh")
+        .current_dir(worktree)
+        .args(["api", &comparison, "--jq", ".status"])
+        .output()
+        .map_err(|source| PublishError::Launch {
+            program: "gh".to_owned(),
+            source,
+        })?;
+    if !relation.status.success() {
+        return Err(PublishError::Command {
+            program: "gh api".to_owned(),
+            detail: String::from_utf8_lossy(&relation.stderr).trim().to_owned(),
+        });
+    }
+    let relation = String::from_utf8(relation.stdout)
+        .map_err(|_| PublishError::Refused("GitHub returned non-UTF-8 source ancestry".into()))?;
+    if !matches!(relation.trim(), "ahead" | "identical") {
+        return Err(PublishError::Refused(format!(
+            "prepared source {source_commit} is not an ancestor of current main {main}"
+        )));
+    }
+    Ok(())
 }
 
 struct Timed<T> {

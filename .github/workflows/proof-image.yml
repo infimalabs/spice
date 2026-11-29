@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       source_commit:
-        description: Exact landed main commit whose proof image is required
+        description: Exact repository commit whose proof image is required
         required: true
         type: string
 
@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Admit exact landed source
+      - name: Admit exact repository source
         shell: bash
         env:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
@@ -37,8 +37,6 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$SOURCE_COMMIT" refs/remotes/origin/main
 
       - name: Set up cache-capable Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435

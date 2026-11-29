@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       source_commit:
-        description: Exact landed main commit to archive and compile
+        description: Exact repository commit to archive and compile
         required: true
         type: string
 
@@ -24,14 +24,14 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Check out exact landed source
+      - name: Check out exact source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ inputs.source_commit }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Admit request and landed commit
+      - name: Admit request and repository commit
         env:
           CHALLENGE: ${{ inputs.challenge }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}
@@ -41,8 +41,6 @@ jobs:
           [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_REF" == refs/heads/main ]]
           [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]]
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$SOURCE_COMMIT" refs/remotes/origin/main
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       # Derivable bootstrap state only: the pinned app compiler, registry

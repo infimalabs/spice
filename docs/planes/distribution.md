@@ -15,22 +15,27 @@ boundaries.
 
 **Invariant —** `spice dev xtask -- prepare-hosted-release` is
 consequence-free for public release authority. It derives one immutable
-publication plan from the landed source and the three admitted native stages,
-runs every smoke and proof, and persists the plan and exact assets before any
-tag or GitHub Release mutation. The plan and its resumable generated stage —
-provider payloads, proof receipts, release-input identity, and release manifest
-— remain together under the pinned Git-common release-operation directory.
+publication plan from the selected repository source and the three admitted
+native stages, runs every smoke and proof, and persists the plan and exact
+assets before any tag or GitHub Release mutation. Its resumable generated
+stage — provider payloads, proof receipts, release-input identity, and release
+manifest — remains together under the pinned Git-common release-operation
+directory.
 
-**Invariant —** Only the manually dispatched `Publish prepared release`
-workflow crosses the public boundary. It names one successful preparation run,
+**Invariant —** Only the `Publish prepared release` workflow crosses the
+public boundary. A successful preparation dispatches it with that exact run,
 downloads its exact retained authority, and re-admits its source, notes, plan
 and assets. The publisher itself is built from the workflow dispatch's pinned
 current revision; an older selected release source supplies immutable plan
-inputs, never executable publication policy. After all three platform
-reproducibility canaries succeed, the `publish` job waits for required-reviewer
-approval in the protected `release-publication` GitHub Environment before it
-invokes `spice dev xtask -- publish-prepared-release`. That command loads
-retained bytes only; it cannot stage, rebuild, or regenerate history.
+inputs, never executable publication policy. A selected repository commit can
+complete preparation and all three platform reproducibility canaries without
+being on `main`. After those canaries succeed, the workflow builds and seals
+the protected publisher into a digest-bound capsule, then its `publish` job
+waits for required-reviewer approval in the protected `release-publication`
+GitHub Environment. Once approved, it restores only that capsule and retained
+authority, re-admits the source as current-main ancestry, and invokes
+`spice dev xtask -- publish-prepared-release`. That command cannot stage,
+rebuild, or regenerate history.
 
 **Invariant —** Plan identity covers the source commit, product version,
 annotated tag, release title and notes, and every asset name, byte length, and
@@ -136,8 +141,8 @@ excluding the shell, its stylesheets, and renderer sources, so a stylesheet
 edit publishes a new generation without recompiling the app crate.
 
 **Invariant —** The provider preflight compiles the release app exactly once.
-`.github/workflows/input.yml` checks out one exact landed `main` SHA,
-creates the canonical `source.tar`, compiles the app, assembles its admitted
+`.github/workflows/input.yml` checks out one exact repository commit, creates
+the canonical `source.tar`, compiles the app, assembles its admitted
 rack as `canvas.zip`, and publishes both with `result.json` as
 `input-CHALLENGE`. GitHub OIDC attests all three files. The signed
 result binds the source commit and tree, archive and canvas identities, app
@@ -391,8 +396,8 @@ the app itself, offline, so no host toolchain touches any part of the release.
 **Invariant —** Hosted release input production precedes every native release
 stage.
 
-`.github/workflows/input.yml` checks out one exact landed `main`
-commit, runs `spice dev xtask -- release-inputs OUT` on a GitHub-hosted Linux
+`.github/workflows/input.yml` checks out one exact repository commit, runs
+`spice dev xtask -- release-inputs OUT` on a GitHub-hosted Linux
 runner, and publishes `input-CHALLENGE`. That artifact contains only the
 canonical `source.tar`, the one compiled app rack as `canvas.zip`, and
 `result.json`. The result binds their byte counts, SHA-256 checksums,
@@ -566,18 +571,18 @@ An exact pin resumes without consulting `main` and refuses moved notes.
 
 `.github/workflows/release.yml` is the provider-side preparation coordinator.
 Its supported entry point is the journal-backed `dispatch-hosted-release`
-command. It runs only by manual dispatch on `main`; the explicit selected
-commit may trail the moving branch tip but must resolve exactly and remain its
-ancestor. Ordinary pushes start neither release preparation nor proof-image
-preparation. A successful preparation reserves the selected previous public
-tag, so another preparation from that same public base refuses instead of
-waiting behind it. When publication fails or refuses and direct provider
-observation proves that neither its tag nor any GitHub Release exists, the
-publication workflow deletes that exact reservation. Any observed public
-mutation preserves the reservation for convergence.
+command. The workflow policy runs only by manual dispatch on `main`; its
+explicit selected source may be any exact commit available from the repository,
+independent of the moving branch tip. Ordinary pushes start neither release
+preparation nor proof-image preparation. Preparation reserves no public name or
+base. Multiple exact candidates from the same previous tag may therefore be
+rehearsed independently, while the release-train concurrency group serializes
+their execution. Only approved publication converges on provider state;
+abandoning or rejecting a preparation leaves no cleanup authority and cannot
+block a later candidate.
 
 The preparation checkout persists no credential and has only read access to
-repository contents. After admitting the landed request, it dispatches
+repository contents. After admitting the exact repository source, it dispatches
 proof-image preparation, builds the coordinator, and re-admits the structured
 notes without opening or reconstructing the local journal. Notes admission and
 input production overlap; Linux, Darwin, and Windows then stage concurrently.
@@ -595,16 +600,22 @@ A successful preparation exposes one 30-day
 - `release-state.tar.gz`, containing exactly one publication plan and hosted
   release-input session plus all planned assets.
 
-`.github/workflows/publish-release.yml` is the distinct manual publication
-boundary. It accepts only a preparation run, proves that run was a successful
-`release.yml` attempt, and takes the prepared source from the run title the
-dispatch recorded. That source must equal or precede the main revision the
-run executed, so a source pinned behind a moving main is admitted while an
-unrelated one refuses. It then re-admits the manifest and archive against that
-source and runs all three prepared-candidate reproducibility canaries. Only
-after they pass does it
-restore the exact authority and call `publish-prepared-release`. That command
-checks every local asset's size and digest before the first provider mutation.
+`.github/workflows/publish-release.yml` is the distinct publication boundary.
+A successful preparation dispatches it automatically; an operator may
+redispatch it with the same preparation run for a fast retry. It accepts only a
+successful `release.yml` attempt and takes the prepared source from the run
+title the dispatch recorded. The source may be any exact commit available from
+the repository, independent of the `main` revision that supplied the workflow.
+It then re-admits the manifest and archive against that source and runs all
+three prepared-candidate reproducibility canaries. After they pass, it builds
+the repository-owned publisher once and seals its digest with the exact notes,
+plan, authority, workflow revision, and preparation identity. Only then does
+the protected environment offer the yay-or-nay decision. Approval restores
+that capsule and retained authority, re-admits the selected source as an
+ancestor of current `main`, and invokes `publish-prepared-release`. That
+command checks every retained asset's size and digest before the first provider
+mutation.
+
 The completed workflow retains the public release identity and starts
 requested detached-symbol packaging only after publication; those optional
 jobs never gate the public release.
@@ -646,7 +657,7 @@ re-admits receipts before re-capturing the same plan, refusing if any byte
 moved. It then stops with an explicit unpublished marker. A complete admitted
 request for another source may remove retained authority only before
 publication crosses that marker. `prepare-hosted-release --abandon COMMIT`
-provides that local safe cutover. The manual publisher withdraws the marker
+provides that local safe cutover. The approved publisher withdraws the marker
 immediately before its first provider effect; an interrupted partial provider
 state can converge only from the same retained plan.
 A changed bound identity refuses before a provider dispatch: only a new dispatch requires
