@@ -177,6 +177,11 @@ impl ActiveSession {
             .subscription
             .as_ref()
             .is_some_and(crate::stream::Subscription::has_continuation);
+        if !live {
+            // A receiver retains what it is not polled for, so one kept
+            // through catch-up would deliver that interval's faults later.
+            self.faults = None;
+        }
         next_event(
             &mut self.lead,
             socket,
@@ -992,9 +997,9 @@ fn is_stream_request(bytes: &[u8]) -> bool {
 
 /// Start at the tail of the fault feed once this subscription is live.
 ///
-/// The receiver must not exist during initial catch-up: a broadcast receiver
-/// retains events while it is not polled, which would replay pre-live faults.
-pub(super) fn start_live_fault_subscription(
+/// The session drops the receiver whenever its subscription is not live, so a
+/// receiver started here only ever holds faults published while live.
+fn start_live_fault_subscription(
     source: &crate::stream::Source,
     subscription: Option<&crate::stream::Subscription>,
     faults: &mut Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
@@ -1090,13 +1095,14 @@ async fn route_stream(
                             send_replaced(socket, state.epoch, Some(request.id())).await;
                             return SessionFlow::Close;
                         }
+                        // Before the frames: a fault the client sees after them must arrive.
+                        start_live_fault_subscription(source, Some(&opened), faults);
                         for frame in frames {
                             if !send_encoded(socket, &frame).await {
                                 return SessionFlow::Close;
                             }
                         }
                         *subscription = Some(opened);
-                        start_live_fault_subscription(source, subscription.as_ref(), faults);
                         return SessionFlow::Continue;
                     }
                     Err(failure) => Err(failure),

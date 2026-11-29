@@ -179,7 +179,7 @@ fn commit_notes(bus: &Bus, notes: usize, trust: bool) -> JournalCommit {
     }
 }
 
-fn commit_trust_heads(bus: &Bus, surfaces: &[&[u8]]) -> JournalCommit {
+pub(crate) fn commit_trust_heads(bus: &Bus, surfaces: &[&[u8]]) -> JournalCommit {
     let mut write = JournalWrite::new(
         Actor::TEST_PRINCIPAL,
         "task:STREAM-a1".parse().expect("origin"),
