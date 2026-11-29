@@ -30,12 +30,12 @@ current revision; an older selected release source supplies immutable plan
 inputs, never executable publication policy. A selected repository commit can
 complete preparation and all three platform reproducibility canaries without
 being on `main`. After those canaries succeed, the workflow builds and seals
-the protected publisher into a digest-bound capsule, then its `publish` job
+the protected publisher into a digest-bound capsule, then its `approve` job
 waits for required-reviewer approval in the protected `release-publication`
-GitHub Environment. Once approved, it restores only that capsule and retained
-authority, re-admits the source as current-main ancestry, and invokes
-`spice dev xtask -- publish-prepared-release`. That command cannot stage,
-rebuild, or regenerate history.
+GitHub Environment. Only after approval does the `publish` job restore that
+capsule and retained authority, re-admit the source as current-main ancestry,
+and invoke `spice dev xtask -- publish-prepared-release`. That command
+cannot stage, rebuild, or regenerate history.
 
 **Invariant —** Plan identity covers the source commit, product version,
 annotated tag, release title and notes, and every asset name, byte length, and
@@ -576,10 +576,11 @@ explicit selected source may be any exact commit available from the repository,
 independent of the moving branch tip. Ordinary pushes start neither release
 preparation nor proof-image preparation. Preparation reserves no public name or
 base. Multiple exact candidates from the same previous tag may therefore be
-rehearsed independently, while the release-train concurrency group serializes
-their execution. Only approved publication converges on provider state;
-abandoning or rejecting a preparation leaves no cleanup authority and cannot
-block a later candidate.
+rehearsed independently: the `release-preparation` concurrency group
+serializes preparations only, and no publication rehearsal or pending approval
+holds it.
+Only approved publication converges on provider state; abandoning or rejecting
+a preparation leaves no cleanup authority and cannot block a later candidate.
 
 The preparation checkout persists no credential and has only read access to
 repository contents. After admitting the exact repository source, it dispatches
@@ -601,20 +602,24 @@ A successful preparation exposes one 30-day
   release-input session plus all planned assets.
 
 `.github/workflows/publish-release.yml` is the distinct publication boundary.
-A successful preparation dispatches it automatically; an operator may
-redispatch it with the same preparation run for a fast retry. It accepts only a
-successful `release.yml` attempt and takes the prepared source from the run
-title the dispatch recorded. The source may be any exact commit available from
+A successful preparation dispatches it automatically from its final step; an
+operator may redispatch it with the same preparation run for a fast retry. It
+waits for that preparation run to complete, accepts only a successful
+`release.yml` attempt, and takes the prepared source from the run title the
+dispatch recorded. The source may be any exact commit available from
 the repository, independent of the `main` revision that supplied the workflow.
 It then re-admits the manifest and archive against that source and runs all
 three prepared-candidate reproducibility canaries. After they pass, it builds
 the repository-owned publisher once and seals its digest with the exact notes,
 plan, authority, workflow revision, and preparation identity. Only then does
-the protected environment offer the yay-or-nay decision. Approval restores
-that capsule and retained authority, re-admits the selected source as an
-ancestor of current `main`, and invokes `publish-prepared-release`. That
-command checks every retained asset's size and digest before the first provider
-mutation.
+the protected environment offer the yay-or-nay decision, on a job that holds
+no concurrency group, so unanswered decisions never stall preparations or
+other candidates' decisions. Approval releases the publishing job into the
+`release-publication` concurrency group, which admits one provider-mutating
+publication at a time. That job restores the capsule and retained authority,
+re-admits the selected source as an ancestor of current `main`, and invokes
+`publish-prepared-release`. That command checks every retained asset's size
+and digest before the first provider mutation.
 
 The completed workflow retains the public release identity and starts
 requested detached-symbol packaging only after publication; those optional
