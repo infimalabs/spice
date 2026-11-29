@@ -92,6 +92,7 @@ pub(super) fn render_arrangement(
 /// version, which the kicker beside it already names.
 pub(super) fn render_resident_summary(
     connection: &Connection,
+    now_millis: i64,
     cursor: Option<wire::Seq>,
     identity: Option<&AppIdentity>,
     update: Option<&AppUpdate>,
@@ -101,23 +102,35 @@ pub(super) fn render_resident_summary(
     let cursor =
         crate::browser_branding::JournalCursor::resolve(connection.branding_state(), cursor);
     let (status, status_details) = match connection {
-        Connection::Starting => ("Starting Spice", "Starting Spice".to_owned()),
-        Connection::Connecting => (
-            "Opening current resident",
-            "Opening current resident".to_owned(),
-        ),
-        Connection::Online { .. } => (
+        Connection::Starting => ("Starting Spice", None),
+        Connection::Connecting => ("Opening current resident", None),
+        Connection::Online {
+            epoch,
+            connected_at_millis,
+        } => (
             "Connected",
-            format!(
-                "Connected; {}",
-                cursor
-                    .as_ref()
-                    .expect("an online connection presents its journal cursor")
-                    .accessible
-            ),
+            Some(format!(
+                "Connection uptime: {}\nResident epoch {epoch}",
+                crate::browser_branding::connection_uptime(
+                    now_millis.saturating_sub(*connected_at_millis)
+                )
+            )),
         ),
-        Connection::Offline(reason) => ("Reconnecting", format!("Reconnecting / {reason}")),
+        Connection::Offline(reason) => ("Reconnecting", Some(format!("Reason: {reason}"))),
     };
+    let accessible = cursor.as_ref().map_or_else(
+        || status.to_owned(),
+        |cursor| format!("{status}; {}", cursor.accessible),
+    );
+    let journal = cursor.as_ref().map_or_else(Html::default, |cursor| {
+        let value = cursor.value.clone().unwrap_or_else(|| "pending".to_owned());
+        html! {
+            <span class="app-resident-journal">
+                {"journal "}
+                <span class="app-resident-journal-value">{value}</span>
+            </span>
+        }
+    });
     html! {
         <div
             class="app-resident-summary"
@@ -127,10 +140,11 @@ pub(super) fn render_resident_summary(
             <span
                 class="app-resident-status"
                 role="status"
-                aria-label={status_details.clone()}
+                aria-label={accessible}
                 title={status_details}
             >
-                {status}
+                <span class="app-resident-connection">{status}</span>
+                {journal}
             </span>
             {render_product_version(identity, update)}
         </div>

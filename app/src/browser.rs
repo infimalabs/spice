@@ -91,6 +91,7 @@ const APP_SOURCE_IDENTITY: &str = match option_env!("SPICE_APP_SOURCE_IDENTITY")
     None => "unbound-development-build",
 };
 const CONNECTION_HANDSHAKE_TIMEOUT_MILLIS: u32 = 5_000;
+const UPTIME_REFRESH_MILLIS: u32 = 60_000;
 
 /// How long the socket may stay silent before the resident is probed.
 ///
@@ -304,7 +305,10 @@ struct AppIdentity {
 enum Connection {
     Starting,
     Connecting,
-    Online { epoch: String },
+    Online {
+        epoch: String,
+        connected_at_millis: i64,
+    },
     Offline(String),
 }
 
@@ -316,6 +320,16 @@ impl Connection {
     /// against its remembered occupant and epoch would only be refused.
     const fn is_online(&self) -> bool {
         matches!(self, Self::Online { .. })
+    }
+
+    const fn connected_at_millis(&self) -> Option<i64> {
+        match self {
+            Self::Online {
+                connected_at_millis,
+                ..
+            } => Some(*connected_at_millis),
+            Self::Starting | Self::Connecting | Self::Offline(_) => None,
+        }
     }
 
     fn indicator_state(&self) -> &'static str {
@@ -340,7 +354,7 @@ impl Connection {
         match self {
             Self::Starting => "Loading spice".to_owned(),
             Self::Connecting => "Opening current resident".to_owned(),
-            Self::Online { epoch } => format!("Connected to resident {epoch}"),
+            Self::Online { epoch, .. } => format!("Connected to resident {epoch}"),
             Self::Offline(reason) => format!("Reconnecting / {reason}"),
         }
     }
@@ -454,6 +468,7 @@ struct AppProperties {
 
 struct AppState {
     connection: UseStateHandle<Connection>,
+    uptime_now: UseStateHandle<i64>,
     surface: UseStateHandle<SurfaceData>,
     route: AppRoute,
     route_navigate: Callback<navigation::RouteRefusal>,
@@ -559,6 +574,7 @@ impl AppState {
         let app = render_app(
             AppRender {
                 connection: &self.connection,
+                now_millis: *self.uptime_now,
                 surface: &self.surface,
                 card_target_notice,
                 navigate: &navigate,
@@ -618,6 +634,7 @@ impl AppState {
 fn use_app_state(properties: &AppProperties) -> (AppState, SpeechRuntime) {
     let route = properties.route.clone();
     let connection = use_state(|| Connection::Starting);
+    let uptime_now = use_connection_clock(&connection);
     let surface = use_state(SurfaceData::default);
     let card_target_status = use_state(|| None::<card_target::Status>);
     let selection = navigation::use_selection(&route, &surface, properties.navigate.clone());
@@ -684,6 +701,7 @@ fn use_app_state(properties: &AppProperties) -> (AppState, SpeechRuntime) {
     (
         AppState {
             connection,
+            uptime_now,
             surface,
             card_target: route.card_target().map(str::to_owned),
             route_navigate: properties.navigate.clone(),
@@ -719,6 +737,27 @@ fn use_app_state(properties: &AppProperties) -> (AppState, SpeechRuntime) {
         },
         speech_runtime,
     )
+}
+
+#[hook]
+fn use_connection_clock(connection: &UseStateHandle<Connection>) -> UseStateHandle<i64> {
+    let now = use_state(clock::now_millis);
+    {
+        let now = now.clone();
+        use_effect_with(connection.connected_at_millis(), move |connected_at| {
+            if connected_at.is_some() {
+                now.set(clock::now_millis());
+            }
+            let timer = connected_at.is_some().then(|| {
+                let now = now.clone();
+                gloo_timers::callback::Interval::new(UPTIME_REFRESH_MILLIS, move || {
+                    now.set(clock::now_millis());
+                })
+            });
+            move || drop(timer)
+        });
+    }
+    now
 }
 
 #[hook]

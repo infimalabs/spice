@@ -20,12 +20,34 @@
   font: var(--app-type-caption)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .app-resident-status {
+  display: flex;
+  align-items: center;
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
   font-weight: 700;
+  white-space: nowrap;
+}
+.app-resident-connection { flex: 0 0 auto; }
+.app-resident-journal {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.app-resident-journal::before {
+  content: "";
+  display: inline-block;
+  height: .85em;
+  margin-inline: 9px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  vertical-align: -.08em;
+}
+.app-resident-journal-value {
+  color: color-mix(in srgb, var(--ink) 72%, var(--muted));
+  font-variant-numeric: tabular-nums;
 }
 /* The fixed-width weekly percentage stands centered under the Spice button,
    outside the anchor's box, so the button never moves as quota state loads or
