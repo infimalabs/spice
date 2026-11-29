@@ -523,62 +523,115 @@ async fn authenticated_socket_streams_bounded_bus_pages_updates_resume_and_typed
     bus.shutdown().expect("bus shuts down");
 }
 
-#[test]
-fn resident_fault_receiver_starts_only_when_the_subscription_is_live() {
+fn resident_fault(reason: &str) -> wire::ResidentFault {
+    wire::ResidentFault {
+        lane: None,
+        reason: reason.to_owned(),
+        detail: None,
+    }
+}
+
+/// Answer one Trust page continuation and return whether another page remains.
+async fn continue_trust(socket: &mut ClientSocket, continuation: wire::Seq) -> Option<wire::Seq> {
+    send_client(
+        socket,
+        &wire::StreamRequest::Continue {
+            v: wire::WireVersion::CURRENT,
+            id: identity(0xd9),
+            epoch: epoch(),
+            subject: wire::ViewSubject::Trust,
+            cursor: wire::StreamCursor {
+                epoch: epoch(),
+                seq: continuation,
+            },
+        },
+    )
+    .await;
+    trust_continuation(socket).await
+}
+
+async fn trust_continuation(socket: &mut ClientSocket) -> Option<wire::Seq> {
+    match stream_frame(socket).await {
+        wire::StreamFrame::Trust { packed, .. } => {
+            packed.overflow.map(|overflow| overflow.continuation)
+        }
+        other => panic!("expected a trust page: {other:?}"),
+    }
+}
+
+async fn assert_next_fault(socket: &mut ClientSocket, expected: &wire::ResidentFault) {
+    assert!(matches!(
+        stream_frame(socket).await,
+        wire::StreamFrame::ResidentFault { ref fault, .. } if fault == expected
+    ));
+}
+
+/// A session delivers exactly the faults published while its subscription is
+/// live: none from before it first goes live, none from a later interval in
+/// which an overflowing Trust page returns it to catch-up.
+#[tokio::test(flavor = "current_thread")]
+async fn resident_faults_reach_a_session_only_while_its_subscription_is_live() {
+    let app = TestApp::new();
     let bus = bus::Bus::start(journal::Journal::in_memory().expect("authority opens"))
         .expect("bus starts");
-    commit_stream(&bus, true);
-    let feed = crate::stream::FaultFeed::default();
-    let source = Source::new(
+    crate::stream::tests::commit_trust_heads(&bus, &[b"first", b"second"]);
+    let faults = crate::stream::FaultFeed::default();
+    let (server, _control) = Server::bind_streaming(
+        Binding::new(LOOPBACK_EPHEMERAL, Access::local()),
+        generation(&app, operator_capabilities()),
         bus.reader(),
-        epoch(),
-        8,
+        1,
         QuotePresenter::new(|_| Vec::new()),
-        crate::roles::operator_book(),
+        crate::stream::ResidentFeeds {
+            quota: crate::stream::QuotaFeed::new(wire::QuotaGeneration::default()),
+            faults: faults.clone(),
+        },
         crate::stream::ConfigRevision::new(|| Ok(epoch())),
     )
-    .with_faults(feed.clone());
-    let accepted = wire::Accepted {
-        wire: wire::WireVersion::CURRENT,
-        actor: wire::Actor::TEST_PRINCIPAL,
-        epoch: epoch(),
-        release: "1.2.3".parse().expect("fixture release"),
-    };
-    let subscription_id = identity(0xd8);
-    let (subscription, _frames) = source
-        .begin(
-            &accepted,
-            &wire::StreamRequest::Subscribe {
-                v: wire::WireVersion::CURRENT,
-                id: subscription_id,
-                epoch: epoch(),
-                subjects: vec![wire::ViewSubject::Facts],
-                after: None,
-            },
-        )
-        .expect("subscription begins");
-    assert!(subscription.is_live());
-    let mut faults = None;
-    feed.publish(wire::ResidentFault {
-        lane: None,
-        reason: "resident::before-live".to_owned(),
-        detail: None,
-    });
-    super::socket::start_live_fault_subscription(&source, Some(&subscription), &mut faults);
-    let mut faults = faults.expect("the live subscription starts at the feed tail");
-    assert!(matches!(
-        faults.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
+    .await
+    .expect("streaming server binds");
+    let address = server.local_addr().expect("address");
+    let (shutdown, stopped) = oneshot::channel();
+    let server_task = tokio::spawn(server.up_until(async move {
+        let _ = stopped.await;
+    }));
+    let (mut socket, _) = authenticate(address, operator(), epoch()).await;
 
-    let live = wire::ResidentFault {
-        lane: None,
-        reason: "resident::while-live".to_owned(),
-        detail: Some("visible".to_owned()),
-    };
-    feed.publish(live.clone());
-    assert_eq!(faults.try_recv().map(|fault| (*fault).clone()), Ok(live));
-    drop(source);
+    send_client(
+        &mut socket,
+        &wire::StreamRequest::Subscribe {
+            v: wire::WireVersion::CURRENT,
+            id: identity(0xd8),
+            epoch: epoch(),
+            subjects: vec![wire::ViewSubject::Trust],
+            after: None,
+        },
+    )
+    .await;
+    let initial = trust_continuation(&mut socket)
+        .await
+        .expect("two trust heads overflow a one-row page");
+    faults.publish(resident_fault("resident::before-live"));
+    assert_eq!(continue_trust(&mut socket, initial).await, None);
+    let first_live = resident_fault("resident::first-live");
+    faults.publish(first_live.clone());
+    assert_next_fault(&mut socket, &first_live).await;
+
+    commit_stream(&bus, false);
+    let again = trust_continuation(&mut socket)
+        .await
+        .expect("the live trust replacement overflows again");
+    faults.publish(resident_fault("resident::during-catch-up"));
+    assert_eq!(continue_trust(&mut socket, again).await, None);
+    let second_live = resident_fault("resident::second-live");
+    faults.publish(second_live.clone());
+    assert_next_fault(&mut socket, &second_live).await;
+
+    shutdown.send(()).expect("shutdown signals");
+    fixture_completion(server_task)
+        .await
+        .expect("server task joins")
+        .expect("server stops");
     bus.shutdown().expect("bus shuts down");
 }
 

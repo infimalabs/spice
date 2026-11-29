@@ -18,7 +18,7 @@ mod message;
 mod policy;
 mod subscription;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use message::{
     MESSAGE_CAPACITY, MESSAGE_HISTORY_PAGE_LIMIT, MessageBatch, MessageHistoryPage,
