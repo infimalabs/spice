@@ -157,6 +157,8 @@ use recovery::{
     resume_pending_client_capture,
 };
 mod completion;
+#[cfg(test)]
+pub(in crate::board_command) use completion::completion_plan_for_test;
 use completion::{client_done, client_review};
 mod submission;
 #[cfg(test)]

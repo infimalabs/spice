@@ -169,6 +169,13 @@ fn completion_plan(
             "name the completed task to replay its terminal completion",
         ));
     }
+    if !active && heads.workflow.body.is_draft() && !heads.workflow.body.submitted {
+        return Err(refusal(
+            "task::draft-file-required",
+            Some(task.to_string()),
+            format!("run spice task file {task} to file this Draft"),
+        ));
+    }
     let (lane, occupant) = actor_seat(board)?;
     let mut expected = progress_witnesses(board, heads, lane, occupant, false)?;
     let disposition = disposition
@@ -201,6 +208,14 @@ fn completion_plan(
         },
         holder_acknowledged,
     })
+}
+
+#[cfg(test)]
+pub(in crate::board_command) fn completion_plan_for_test(
+    board: &BoardAnswer,
+    task: &TaskHandle,
+) -> Result<(), Outcome<CommandAnswer>> {
+    completion_plan(board, Some(task), None, String::new(), None).map(drop)
 }
 
 /// The typed disposition, witnessing a covering task's current statement.
