@@ -311,3 +311,71 @@ jobs:
               -f source_commit="$source_commit" \
               -f target="$target"
           done
+
+  release_reservation:
+    name: Release an unused preparation reservation
+    needs:
+      - admit
+      - publish
+    if: ${{ always() && needs.admit.result == 'success' && needs.publish.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the exact prepared authority
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-release-${{ inputs.preparation_run }}
+          run-id: ${{ inputs.preparation_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prepared
+
+      - name: Release the reservation only before public mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/prepared/prepared-release.json"
+          tag="$(jq -r .tag "$manifest")"
+          previous_tag="$(jq -r '.previous_tag // "initial-release"' "$manifest")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if test "$previous_tag" != initial-release; then
+            [[ "$previous_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+
+          reference="refs/tags/$tag"
+          reference_count="$(
+            gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" |
+              jq --arg reference "$reference" '[.[] | select(.ref == $reference)] | length'
+          )"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            > "$RUNNER_TEMP/releases.json"
+          release_count="$(
+            jq --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length' \
+              "$RUNNER_TEMP/releases.json"
+          )"
+          if test "$reference_count" != 0 || test "$release_count" != 0; then
+            echo "public release mutation exists; preserving its preparation reservation"
+            exit 0
+          fi
+
+          slot="$(printf '%s' "$previous_tag" | sha256sum | cut -d' ' -f1)"
+          key="release-preparation-base-$slot"
+          caches="$RUNNER_TEMP/preparation-caches.json"
+          gh api \
+            "repos/$GITHUB_REPOSITORY/actions/caches?key=$key&ref=refs/heads/main" \
+            > "$caches"
+          mapfile -t cache_ids < <(jq -r '.actions_caches[].id' "$caches")
+          for cache_id in "${cache_ids[@]}"; do
+            gh api --method DELETE \
+              "repos/$GITHUB_REPOSITORY/actions/caches/$cache_id"
+          done
+          test "$(
+            gh api \
+              "repos/$GITHUB_REPOSITORY/actions/caches?key=$key&ref=refs/heads/main" \
+              --jq .total_count
+          )" = 0

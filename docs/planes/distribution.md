@@ -37,12 +37,15 @@ plan. Changed local bytes or an existing external object with another identity
 refuse rather than move.
 
 **Invariant —** Publication observes the annotated tag and every GitHub
-Release, including drafts, directly. An absent object starts as a draft; a
-matching partial draft receives only missing planned assets and is then
-published. A complete matching release means the preparation was already
-consumed and refuses another publication. No resumption retags, duplicates a
-release, reuploads a matching asset, changes release metadata, or tolerates an
-extra asset.
+Release, including drafts, directly. It creates an absent annotated tag through
+the provider Git database API, so a prepared older mainline commit remains
+publishable after later workflow changes without granting checkout credentials
+workflow-writing authority. An absent release starts as a draft; a matching
+partial draft receives only missing planned assets and is then published. A
+complete matching release means the preparation was already consumed and
+refuses another publication. No resumption moves a tag, duplicates a release,
+reuploads a matching asset, changes release metadata, or tolerates an extra
+asset.
 
 **Invariant —** Release documents remain inspectable local files. `spice
 release notes --release-commit REV --output FILE` derives the exact historical
@@ -559,10 +562,12 @@ Its supported entry point is the journal-backed `dispatch-hosted-release`
 command. It runs only by manual dispatch on `main`; the explicit selected
 commit may trail the moving branch tip but must resolve exactly and remain its
 ancestor. Ordinary pushes start neither release preparation nor proof-image
-preparation. One repository-wide concurrency group serializes preparation and
-publication. A successful preparation reserves the selected
-previous public tag, so another preparation from that same public base refuses
-instead of waiting behind it.
+preparation. A successful preparation reserves the selected previous public
+tag, so another preparation from that same public base refuses instead of
+waiting behind it. When publication fails or refuses and direct provider
+observation proves that neither its tag nor any GitHub Release exists, the
+publication workflow deletes that exact reservation. Any observed public
+mutation preserves the reservation for convergence.
 
 The preparation checkout persists no credential and has only read access to
 repository contents. After admitting the landed request, it dispatches
@@ -1373,11 +1378,13 @@ attestation diagnostics are outside this baseline boundary and cannot withhold
 its usable assets.
 
 **Invariant —** Publication never moves an external object. An absent annotated
-tag is created at the exact source commit; an existing tag must peel to that
-commit. An absent GitHub Release is created with the planned assets; an existing
-release may receive only missing planned names, while any changed metadata,
-changed digest, or extra asset refuses. Matching provider state is already
-converged. An interrupted command resumes from the first incomplete boundary.
+tag object and its reference are created through the provider Git database API
+at the exact source commit; the reference-creation API has no force-update
+path. An existing tag must peel to that commit. An absent GitHub Release is
+created with the planned assets; an existing release may receive only missing
+planned names, while any changed metadata, changed digest, or extra asset
+refuses. Matching provider state is already converged. An interrupted command
+resumes from the first incomplete boundary.
 
 **Invariant —** After provider convergence, the command downloads the complete
 release into a new empty directory, requires the exact planned asset set,

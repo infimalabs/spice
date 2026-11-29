@@ -40,6 +40,21 @@ struct ApiReleaseView {
     assets: Vec<AssetView>,
 }
 
+#[derive(Deserialize)]
+struct ApiTagView {
+    sha: String,
+    tag: String,
+    message: String,
+    object: ApiGitObjectView,
+}
+
+#[derive(Deserialize)]
+struct ApiGitObjectView {
+    sha: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
 impl From<ApiReleaseView> for ReleaseView {
     fn from(view: ApiReleaseView) -> Self {
         Self {
@@ -113,73 +128,88 @@ fn converge_tag(root: &Path, plan: &PublicationPlan) -> Result<(), PublishError>
         }
         None => {}
     }
-    admit_or_create_local_tag(root, plan)?;
-    git(
+
+    let tag_object = create_remote_tag_object(root, plan)?;
+    let reference_field = format!("ref={reference}");
+    let sha_field = format!("sha={tag_object}");
+    let creation = command(
         root,
-        &["push", "origin", &format!("{reference}:{reference}")],
+        "gh",
+        &[
+            "api",
+            "--method",
+            "POST",
+            "repos/{owner}/{repo}/git/refs",
+            "-f",
+            &reference_field,
+            "-f",
+            &sha_field,
+        ],
+        true,
     )?;
     let observed = git(root, &["ls-remote", "origin", &reference, &peeled])?;
-    if remote_tag(&observed, &reference, &peeled)?.as_deref() == Some(&plan.source_commit) {
-        Ok(())
-    } else {
-        Err(PublishError::Refused(format!(
+    match remote_tag(&observed, &reference, &peeled)? {
+        Some(commit) if commit == plan.source_commit => Ok(()),
+        Some(commit) => Err(PublishError::Refused(format!(
+            "remote tag {} names {commit}, not {}",
+            plan.tag, plan.source_commit
+        ))),
+        None if !creation.status.success() => {
+            successful("gh", creation)?;
+            unreachable!("an unsuccessful reference creation cannot be successful")
+        }
+        None => Err(PublishError::Refused(format!(
             "remote tag {} did not converge to {}",
             plan.tag, plan.source_commit
-        )))
+        ))),
     }
 }
 
-fn admit_or_create_local_tag(root: &Path, plan: &PublicationPlan) -> Result<(), PublishError> {
-    let tag_type = command(root, "git", &["cat-file", "-t", &plan.tag], true)?;
-    if tag_type.status.success() {
-        if text(&tag_type)?.trim() != "tag"
-            || git(root, &["rev-parse", &format!("{}^{{commit}}", plan.tag)])? != plan.source_commit
-        {
-            return Err(PublishError::Refused(format!(
-                "local tag {} is not the expected annotated tag",
-                plan.tag
-            )));
-        }
-        return Ok(());
-    }
-    let commit = format!("{}^{{commit}}", plan.source_commit);
-    if !command(root, "git", &["cat-file", "-e", &commit], true)?
-        .status
-        .success()
-    {
-        git(
-            root,
-            &[
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "origin",
-                &plan.source_commit,
-            ],
-        )?;
-    }
-    let timestamp = git(root, &["show", "-s", "--format=%ct", &plan.source_commit])?;
-    let mut tag = Command::new("git");
-    tag.current_dir(root)
-        .env("GIT_COMMITTER_NAME", "Spice Release")
-        .env("GIT_COMMITTER_EMAIL", "release@infimalabs.com")
-        .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"))
-        .args([
-            "tag",
-            "-a",
-            plan.tag.as_str(),
-            plan.source_commit.as_str(),
-            "-m",
-            &format!("Spice {}", plan.tag),
-        ]);
-    successful(
-        "git",
-        tag.output().map_err(|source| PublishError::Launch {
-            program: "git".into(),
-            source,
-        })?,
+fn create_remote_tag_object(root: &Path, plan: &PublicationPlan) -> Result<String, PublishError> {
+    let date = git(root, &["show", "-s", "--format=%cI", &plan.source_commit])?;
+    let tag = format!("tag={}", plan.tag);
+    let message = format!("message=Spice {}", plan.tag);
+    let object = format!("object={}", plan.source_commit);
+    let date = format!("tagger[date]={date}");
+    let created = gh(
+        root,
+        &[
+            "api",
+            "--method",
+            "POST",
+            "repos/{owner}/{repo}/git/tags",
+            "-f",
+            &tag,
+            "-f",
+            &message,
+            "-f",
+            &object,
+            "-f",
+            "type=commit",
+            "-f",
+            "tagger[name]=Spice Release",
+            "-f",
+            "tagger[email]=release@infimalabs.com",
+            "-f",
+            &date,
+        ],
     )?;
-    Ok(())
+    let view = serde_json::from_str(&created).map_err(PublishError::Decode)?;
+    admit_created_tag(view, plan)
+}
+
+fn admit_created_tag(view: ApiTagView, plan: &PublicationPlan) -> Result<String, PublishError> {
+    if !wire::manifest::git_commit_is_canonical(&view.sha)
+        || view.tag != plan.tag
+        || view.message != format!("Spice {}", plan.tag)
+        || view.object.kind != "commit"
+        || view.object.sha != plan.source_commit
+    {
+        return Err(PublishError::Refused(
+            "GitHub created a tag object outside the publication plan".into(),
+        ));
+    }
+    Ok(view.sha)
 }
 
 fn remote_tag(output: &str, reference: &str, peeled: &str) -> Result<Option<String>, PublishError> {
@@ -652,5 +682,37 @@ mod tests {
             Some(commit)
         );
         assert!(remote_tag(&format!("{tag}\t{reference}\n"), reference, peeled).is_err());
+    }
+
+    #[test]
+    fn created_tag_object_must_bind_the_exact_publication_plan() {
+        let plan = plan();
+        let view = ApiTagView {
+            sha: "2".repeat(40),
+            tag: plan.tag.clone(),
+            message: format!("Spice {}", plan.tag),
+            object: ApiGitObjectView {
+                sha: plan.source_commit.clone(),
+                kind: "commit".to_owned(),
+            },
+        };
+        assert_eq!(
+            admit_created_tag(view, &plan).expect("exact tag object"),
+            "2".repeat(40)
+        );
+
+        let moved = ApiTagView {
+            sha: "2".repeat(40),
+            tag: plan.tag.clone(),
+            message: format!("Spice {}", plan.tag),
+            object: ApiGitObjectView {
+                sha: "3".repeat(40),
+                kind: "commit".to_owned(),
+            },
+        };
+        assert!(matches!(
+            admit_created_tag(moved, &plan),
+            Err(PublishError::Refused(_))
+        ));
     }
 }
