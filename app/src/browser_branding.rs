@@ -16,6 +16,9 @@ use crate::work::{WorkCounts, WorkMark};
 /// characters carry the changing state first.
 const BRAND: &str = "spice";
 const MAX_EXACT_BADGE_COUNT: usize = 99;
+const MINUTE_MILLIS: i64 = 60_000;
+const HOUR_MILLIS: i64 = 60 * MINUTE_MILLIS;
+const DAY_MILLIS: i64 = 24 * HOUR_MILLIS;
 /// Badge rectangle width in icon units; every label must fit inside it.
 const BADGE_WIDTH: usize = 49;
 /// Font size and baseline in icon units for one-, two-, and three-character labels.
@@ -29,7 +32,7 @@ pub(crate) enum ConnectionState {
     Offline,
 }
 
-/// The journal cursor the connection label's hover names while that connection
+/// The journal cursor the connection label presents while that connection
 /// proves the retained app runtime is current: the integer position first,
 /// then its condensed sequence code in parentheses, the one place the console
 /// leads with the integer because it is what resident and CLI readers report.
@@ -60,6 +63,31 @@ impl JournalCursor {
             value,
         })
     }
+}
+
+/// Compact elapsed connection time for the resident status tooltip.
+#[must_use]
+pub(crate) fn connection_uptime(elapsed_millis: i64) -> String {
+    let elapsed = elapsed_millis.max(0);
+    let minutes = elapsed / MINUTE_MILLIS;
+    if minutes == 0 {
+        return "under a minute".to_owned();
+    }
+    if elapsed < HOUR_MILLIS {
+        return format!("{minutes}m");
+    }
+    if elapsed < DAY_MILLIS {
+        return format!(
+            "{}h {}m",
+            elapsed / HOUR_MILLIS,
+            minutes % (HOUR_MILLIS / MINUTE_MILLIS)
+        );
+    }
+    format!(
+        "{}d {}h",
+        elapsed / DAY_MILLIS,
+        (elapsed % DAY_MILLIS) / HOUR_MILLIS
+    )
 }
 
 /// One global Work rail's total as its command-bar tab shows it: the open
@@ -521,6 +549,14 @@ mod tests {
         ] {
             assert_eq!(JournalCursor::resolve(connection, Some(cursor)), None);
         }
+    }
+
+    #[test]
+    fn connection_uptime_stays_compact_across_time_scales() {
+        assert_eq!(connection_uptime(0), "under a minute");
+        assert_eq!(connection_uptime(MINUTE_MILLIS), "1m");
+        assert_eq!(connection_uptime(HOUR_MILLIS + MINUTE_MILLIS), "1h 1m");
+        assert_eq!(connection_uptime(DAY_MILLIS + 2 * HOUR_MILLIS), "1d 2h");
     }
 
     #[test]

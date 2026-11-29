@@ -83,6 +83,7 @@ pub(super) fn render_member_presence(
 
 pub(super) struct AppRender<'a> {
     pub connection: &'a UseStateHandle<Connection>,
+    pub now_millis: i64,
     pub surface: &'a UseStateHandle<SurfaceData>,
     pub card_target_notice: Option<String>,
     pub navigate: &'a Callback<navigation::Intent>,
@@ -286,6 +287,7 @@ fn render_spice_sidebar(render: &AppRender<'_>, runtime: Option<&AppRuntime>) ->
         label: "Spice".into(),
         heading: spice_sidebar::render_resident_summary(
             render.connection,
+            render.now_millis,
             runtime
                 .and_then(AppRuntime::resume)
                 .map(|cursor| cursor.seq),

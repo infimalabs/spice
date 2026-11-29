@@ -176,6 +176,7 @@ async fn admit_runtime(
     if !hydrating {
         connection.set(Connection::Online {
             epoch: principal.epoch().to_string(),
+            connected_at_millis: super::super::clock::now_millis(),
         });
     }
     Ok((principal, hydrating))

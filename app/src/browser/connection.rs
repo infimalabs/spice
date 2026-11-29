@@ -330,6 +330,7 @@ fn finish_hydration(
     handles.surface.set(data.publication());
     handles.connection.set(Connection::Online {
         epoch: principal.epoch().to_string(),
+        connected_at_millis: super::clock::now_millis(),
     });
     Ok(())
 }
