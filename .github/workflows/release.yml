@@ -1,5 +1,5 @@
 name: Prepare release
-run-name: Prepare release from ${{ github.sha }}
+run-name: Prepare release from ${{ inputs.source_commit }}
 
 on:
   workflow_dispatch:
@@ -59,9 +59,9 @@ jobs:
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           [[ "$REQUESTED_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          test "$REQUESTED_SOURCE_COMMIT" = "$GITHUB_SHA"
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          test "$(git rev-parse --verify "$REQUESTED_SOURCE_COMMIT^{commit}")" = "$REQUESTED_SOURCE_COMMIT"
+          git merge-base --is-ancestor "$REQUESTED_SOURCE_COMMIT" refs/remotes/origin/main
 
 
       - name: Select the sole preparation for this public base
@@ -69,11 +69,12 @@ jobs:
         shell: bash
         env:
           RELEASE_NOTES_RECORD: ${{ inputs.notes }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/dispatched-release-notes.json"
           printf '%s' "$RELEASE_NOTES_RECORD" > "$notes"
-          test "$(jq -r .release_commit "$notes")" = "$GITHUB_SHA"
+          test "$(jq -r .release_commit "$notes")" = "$SOURCE_COMMIT"
           previous_tag="$(jq -r '.previous_tag // "initial-release"' "$notes")"
           if test "$previous_tag" != initial-release; then
             [[ "$previous_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -207,12 +208,13 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
           RELEASE_NOTES_RECORD: ${{ inputs.notes }}
           RELEASE_NOTES_IDENTITY: ${{ inputs.notes_identity }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/release-notes.json"
           printf '%s' "$RELEASE_NOTES_RECORD" > "$notes"
           "$CARGO_TARGET_DIR/debug/xtask" admit-hosted-release-notes \
-            "$notes" "$GITHUB_SHA" "$RELEASE_NOTES_IDENTITY"
+            "$notes" "$SOURCE_COMMIT" "$RELEASE_NOTES_IDENTITY"
 
       - name: Install the pinned Linux xwin
         shell: bash
@@ -255,6 +257,7 @@ jobs:
         env:
           CARGO_HOME: ${{ runner.temp }}/coordinator-cargo
           CARGO_TARGET_DIR: ${{ runner.temp }}/coordinator-target
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
           xtask="$CARGO_TARGET_DIR/debug/xtask"
@@ -262,16 +265,10 @@ jobs:
           publications="$(git rev-parse --git-common-dir)/.spice/authority/releases/publication"
           pending="$publications/pending.json"
           mkdir -p "$publications"
-          if test -f "$pending"; then
-            source_commit="$(jq -r .source_commit "$pending")"
-            [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-            "$xtask" prepare-hosted-release "$source_commit" --admitted-notes "$notes"
-          else
-            "$xtask" prepare-hosted-release --admitted-notes "$notes"
-          fi
+          "$xtask" prepare-hosted-release "$SOURCE_COMMIT" --admitted-notes "$notes"
           test -f "$pending"
           source_commit="$(jq -r .source_commit "$pending")"
-          test "$source_commit" = "$GITHUB_SHA"
+          test "$source_commit" = "$SOURCE_COMMIT"
           mapfile -t plans < <(
             find "$publications" -mindepth 2 -maxdepth 2 -name plan.json -type f -print
           )
@@ -304,6 +301,7 @@ jobs:
         env:
           NOTES_IDENTITY: ${{ inputs.notes_identity }}
           RELEASE_SYMBOLS: ${{ inputs.release_symbols }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/release-notes.json"
@@ -316,7 +314,7 @@ jobs:
           plan="${plans[0]}"
           source_commit="$(jq -r .source_commit "$plan")"
           tag="$(jq -r .tag "$plan")"
-          test "$source_commit" = "$GITHUB_SHA"
+          test "$source_commit" = "$SOURCE_COMMIT"
           test "$(jq -r .release_commit "$notes")" = "$source_commit"
           test "$(jq -r .identity "$notes")" = "$NOTES_IDENTITY"
           previous_tag="$(jq -c .previous_tag "$notes")"

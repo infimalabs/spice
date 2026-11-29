@@ -54,17 +54,18 @@ commit timestamp. The same command can target an older release tag when its
 published notes need repair. Local publication requires `--notes FILE`, keeps
 only that authored region, regenerates the canonical commit inventory for the
 pinned source, and retains the resulting notes with its exact plan, assets, and
-checksum document. `spice dev xtask -- dispatch-hosted-release --notes FILE`
-performs that same journal-backed admission locally, then dispatches the exact
-structured notes record and its content identity to the hosted coordinator.
-The runner verifies those bytes and uses their carried inventory; it never
-regenerates release history without the journal.
+checksum document. `spice dev xtask -- dispatch-hosted-release --source COMMIT
+--notes FILE` first resolves that full commit and proves it is reachable from
+`refs/heads/main`, then performs the same journal-backed admission locally and
+dispatches the exact structured notes record and its content identity to the
+hosted coordinator. The runner verifies those bytes and uses their carried
+inventory; it never regenerates release history without the journal.
 
 **Invariant —** The inventory window normally starts after the
 highest-versioned release tag reachable from the release commit. `spice release
-notes --baseline TAG` and `dispatch-hosted-release --baseline TAG` instead
-bound it at one explicitly retained prior release, so a full slice across
-intermediate tags needs no tag deletion. The baseline must be an annotated
+notes --baseline TAG` and `dispatch-hosted-release --source COMMIT --baseline
+TAG` instead bound it at one explicitly retained prior release, so a full slice
+across intermediate tags needs no tag deletion. The baseline must be an annotated
 `v`-prefixed canonical release tag whose tag object declares that same name,
 whose version precedes the release, and whose commit lies on the release
 commit's first-parent history. The window starts at that resolved commit, and
@@ -535,13 +536,13 @@ malformed, stale, or changing authority refuses mutation.
 **Invariant —** `spice dev xtask -- prepare-hosted-release` is the sole
 preparation engine. Local calls use `--notes FILE`; hosted coordination uses
 only the complete `--admitted-notes FILE` record emitted by
-`dispatch-hosted-release --notes FILE`. Both routes admit the same document
-identity, curated Highlights, generated inventory boundary, and source commit.
-Untouched drafts, placeholders, empty overview scaffolds, stale identities,
-and history that cannot derive at the pinned commit refuse before native stage
-dispatch. The hosted request pins the source commit already authenticated by
-its notes record, so movement of `main` during coordinator setup cannot replace
-the selected source.
+`dispatch-hosted-release --source COMMIT --notes FILE`. Both routes admit the
+same document identity, curated Highlights, generated inventory boundary, and
+source commit. Untouched drafts, placeholders, empty overview scaffolds, stale
+identities, and history that cannot derive at the pinned commit refuse before
+native stage dispatch. The hosted request requires one full commit reachable
+from `main` and pins the source already authenticated by its notes record, so
+movement of `main` during coordinator setup cannot replace the selected source.
 
 Before preflight or a native stage, the coordinator spends its `gh` identity's
 GHCR pull token on one read of the repository `prepared` package. A registry
@@ -555,10 +556,11 @@ An exact pin resumes without consulting `main` and refuses moved notes.
 
 `.github/workflows/release.yml` is the provider-side preparation coordinator.
 Its supported entry point is the journal-backed `dispatch-hosted-release`
-command. It runs only by manual dispatch from the exact landed `main` revision
-named by admitted notes; ordinary pushes start neither release preparation nor
-proof-image preparation. One repository-wide concurrency group serializes
-preparation and publication. A successful preparation reserves the selected
+command. It runs only by manual dispatch on `main`; the explicit selected
+commit may trail the moving branch tip but must resolve exactly and remain its
+ancestor. Ordinary pushes start neither release preparation nor proof-image
+preparation. One repository-wide concurrency group serializes preparation and
+publication. A successful preparation reserves the selected
 previous public tag, so another preparation from that same public base refuses
 instead of waiting behind it.
 
