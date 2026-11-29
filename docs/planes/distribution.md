@@ -40,17 +40,13 @@ refuse rather than move.
 
 **Invariant —** Publication observes the annotated tag and every GitHub
 Release, including drafts, directly. It creates an absent annotated tag through
-the provider Git database API without granting checkout credentials any
-workflow-writing authority. GitHub refuses a tag reference whose commit carries
-workflow files that differ from the default branch unless the creating
-identity can write workflows, which the job token never can. A prepared older
-mainline commit therefore publishes only when the `release-publication`
-environment holds the `RELEASE_TAG_TOKEN` secret: a fine-grained personal
-access token for this repository with Contents and Workflows read and write.
-Only the approved publish job can read it, and the publisher uses it
-solely for the tag object and reference; every other provider call keeps the
-job token. Without it, a source matching the default branch's workflows still
-publishes, and any other source refuses before release creation. An absent
+the provider Git database API with the job token alone, never granting any
+identity workflow-writing authority. GitHub refuses a tag reference whose
+commit carries workflow files that differ from the default branch unless the
+creating identity can write workflows, which the job token never can. A
+prepared older mainline commit therefore publishes only while its workflow
+files match the default branch; any other source refuses before release
+creation, and its release must be prepared again at the head of main. An absent
 release starts as a draft; a matching partial draft receives only missing
 planned assets and is then published. A
 complete matching release means the preparation was already consumed and

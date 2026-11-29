@@ -545,7 +545,7 @@ fn run_hosted_release_command(
         "admit-hosted-release-notes" => run_admit_hosted_release_notes(arguments, output),
         "dispatch-hosted-release" => release_cli::run_dispatch_hosted_release(arguments, output),
         "prepare-hosted-release" => run_prepare_hosted_release(arguments, ambient, output),
-        "publish-prepared-release" => run_publish_prepared_release(arguments, ambient, output),
+        "publish-prepared-release" => run_publish_prepared_release(arguments, output),
         _ => unreachable!("predicate admits only hosted release commands"),
     }
 }
@@ -638,7 +638,6 @@ fn run_prepare_hosted_release(
 
 fn run_publish_prepared_release(
     arguments: Vec<OsString>,
-    ambient: &Ambient,
     output: &mut impl io::Write,
 ) -> CommandResult {
     let [commit, flag, notes] = arguments.as_slice() else {
@@ -650,13 +649,7 @@ fn run_publish_prepared_release(
         return Err(usage_error().into());
     }
     let commit = commit.to_str().ok_or_else(usage_error)?;
-    let tag_credential = ambient
-        .get("SPICE_RELEASE_TAG_TOKEN") // env-policy: allow
-        .filter(|token| !token.is_empty())
-        .map(|token| token.to_str().ok_or_else(usage_error))
-        .transpose()?;
-    xtask::publish_prepared_release(commit, Path::new(notes), tag_credential, output)
-        .map_err(Into::into)
+    xtask::publish_prepared_release(commit, Path::new(notes), output).map_err(Into::into)
 }
 
 fn run_windows_msvc(ambient: &Ambient, output: &mut impl io::Write) -> CommandResult {

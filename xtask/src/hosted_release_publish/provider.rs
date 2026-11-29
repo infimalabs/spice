@@ -72,9 +72,8 @@ pub(super) fn publish_and_verify(
     root: &Path,
     operation: &Path,
     plan: &PublicationPlan,
-    tag_credential: Option<&str>,
 ) -> Result<(), PublishError> {
-    converge_tag(root, plan, tag_credential)?;
+    converge_tag(root, plan)?;
     converge_release(root, operation, plan)?;
     verify_fresh_download(root, operation, plan)
 }
@@ -115,11 +114,7 @@ pub(super) fn publication_complete(
     }
 }
 
-fn converge_tag(
-    root: &Path,
-    plan: &PublicationPlan,
-    credential: Option<&str>,
-) -> Result<(), PublishError> {
+fn converge_tag(root: &Path, plan: &PublicationPlan) -> Result<(), PublishError> {
     let reference = format!("refs/tags/{}", plan.tag);
     let peeled = format!("{reference}^{{}}");
     let observed = git(root, &["ls-remote", "origin", &reference, &peeled])?;
@@ -134,11 +129,12 @@ fn converge_tag(
         None => {}
     }
 
-    let tag_object = create_remote_tag_object(root, plan, credential)?;
+    let tag_object = create_remote_tag_object(root, plan)?;
     let reference_field = format!("ref={reference}");
     let sha_field = format!("sha={tag_object}");
-    let creation = tag_api(
+    let creation = command(
         root,
+        "gh",
         &[
             "api",
             "--method",
@@ -149,7 +145,7 @@ fn converge_tag(
             "-f",
             &sha_field,
         ],
-        credential,
+        true,
     )?;
     let observed = git(root, &["ls-remote", "origin", &reference, &peeled])?;
     match remote_tag(&observed, &reference, &peeled)? {
@@ -160,15 +156,12 @@ fn converge_tag(
         ))),
         None if !creation.status.success() => {
             let detail = String::from_utf8_lossy(&creation.stderr).trim().to_owned();
-            let advice = if credential.is_none() {
-                "; a source whose workflow files differ from the default branch needs the \
-                 release-publication RELEASE_TAG_TOKEN secret with contents and workflows write"
-            } else {
-                ""
-            };
             Err(PublishError::Command {
                 program: "gh".into(),
-                detail: format!("{detail}{advice}"),
+                detail: format!(
+                    "{detail}; the job token cannot tag a source whose workflow files differ \
+                     from the default branch, so prepare the release again at the head of main"
+                ),
             })
         }
         None => Err(PublishError::Refused(format!(
@@ -178,17 +171,13 @@ fn converge_tag(
     }
 }
 
-fn create_remote_tag_object(
-    root: &Path,
-    plan: &PublicationPlan,
-    credential: Option<&str>,
-) -> Result<String, PublishError> {
+fn create_remote_tag_object(root: &Path, plan: &PublicationPlan) -> Result<String, PublishError> {
     let date = git(root, &["show", "-s", "--format=%cI", &plan.source_commit])?;
     let tag = format!("tag={}", plan.tag);
     let message = format!("message=Spice {}", plan.tag);
     let object = format!("object={}", plan.source_commit);
     let date = format!("tagger[date]={date}");
-    let created = tag_api(
+    let created = gh(
         root,
         &[
             "api",
@@ -210,10 +199,8 @@ fn create_remote_tag_object(
             "-f",
             &date,
         ],
-        credential,
-    )
-    .and_then(|output| successful("gh", output))?;
-    let view = serde_json::from_str(&text(&created)?).map_err(PublishError::Decode)?;
+    )?;
+    let view = serde_json::from_str(&created).map_err(PublishError::Decode)?;
     admit_created_tag(view, plan)
 }
 
@@ -229,24 +216,6 @@ fn admit_created_tag(view: ApiTagView, plan: &PublicationPlan) -> Result<String,
         ));
     }
     Ok(view.sha)
-}
-
-/// Run one tag-creation API call, authenticated by the tag credential when one
-/// is held and otherwise by the ambient provider identity.
-fn tag_api(
-    root: &Path,
-    arguments: &[&str],
-    credential: Option<&str>,
-) -> Result<Output, PublishError> {
-    let mut gh = Command::new("gh");
-    gh.current_dir(root).args(arguments);
-    if let Some(token) = credential {
-        gh.env("GH_TOKEN", token);
-    }
-    gh.output().map_err(|source| PublishError::Launch {
-        program: "gh".to_owned(),
-        source,
-    })
 }
 
 fn remote_tag(output: &str, reference: &str, peeled: &str) -> Result<Option<String>, PublishError> {
