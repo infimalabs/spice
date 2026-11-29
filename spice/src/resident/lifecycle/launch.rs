@@ -60,9 +60,13 @@ impl Runtime {
             pending.claim.as_ref(),
             result,
         );
+        if let Err(failure) = &attempted {
+            self.faults.failed(pending.lane, failure);
+        }
         match attempted {
             Ok(Attempted::Started) => {
                 self.backoff.release(pending.lane);
+                self.faults.recovered(pending.lane);
                 if pending.trigger == Trigger::LooseWorktree {
                     self.loose.woken(pending.lane);
                 }
@@ -76,6 +80,7 @@ impl Runtime {
             }
             Ok(Attempted::DeadLettered(dead)) => {
                 self.backoff.release(pending.lane);
+                self.faults.report(dead.fault(pending.lane));
                 dead.log(diagnostic, pending.trigger.as_str(), pending.lane);
                 Ok(None)
             }

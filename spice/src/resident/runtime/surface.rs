@@ -96,6 +96,14 @@ impl SurfaceRuntimes {
             live_changes,
         })
     }
+
+    /// The live feeds the app stream relays from these runtimes.
+    fn feeds(&self) -> serve::stream::ResidentFeeds {
+        serve::stream::ResidentFeeds {
+            quota: self.quota.feed(),
+            faults: self.lifecycle.faults(),
+        }
+    }
 }
 
 /// The taste submitter and completion receiver when adjudication runs.
@@ -144,7 +152,7 @@ async fn start_surface<'a>(
     repository: &Repository,
     residency: &ResidencyHead,
     config: &SurfaceConfig,
-    quota: serve::stream::QuotaFeed,
+    feeds: serve::stream::ResidentFeeds,
     launch: SurfaceLaunch<'a>,
 ) -> CommandResult<StartedSurface<'a>> {
     let epoch = residency.epoch;
@@ -176,7 +184,7 @@ async fn start_surface<'a>(
         bus.reader(),
         config.serve.rows(),
         quote_presenter,
-        quota,
+        feeds,
         configuration_revision(repository.clone()),
     )
     .await
@@ -323,7 +331,7 @@ pub(super) async fn run_surface(
         repository,
         residency.body(),
         config,
-        backgrounds.quota.feed(),
+        backgrounds.feeds(),
         launch,
     )
     .await?;

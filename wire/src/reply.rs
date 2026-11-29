@@ -956,6 +956,34 @@ pub struct Fault {
     pub detail: String,
 }
 
+/// One resident failure that stopped requested work, such as a lane launch the
+/// resident could not start.
+///
+/// The resident publishes each as it happens to connected operator apps; it is
+/// not journaled and a later connection does not replay it. The reason is the
+/// failure's stable code and the detail its human-readable explanation, so a
+/// consumer can present any failure without knowing its reason in advance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentFault {
+    /// Lane the failure concerns, when it concerns one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub lane: Option<CanonicalUuid>,
+    /// Stable reason code.
+    pub reason: String,
+    /// Human-readable explanation, when the failure carried one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub detail: Option<String>,
+}
+
 /// One tagged outcome carried by a reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]

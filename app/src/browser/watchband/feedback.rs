@@ -1,5 +1,5 @@
-//! Progress and outcomes of lane and team requests, reported through the root
-//! toast.
+//! Progress and outcomes of lane and team requests, and resident failures,
+//! reported through the root toast.
 //!
 //! Member commands, team policy refusals, and consent rulings report here
 //! rather than inside the card or control that issued them, so no lane menu or
@@ -9,7 +9,9 @@
 //! and a request's outcome replaces its progress. A request that disappears
 //! while still in flight reports how it ended, so no progress message outlives
 //! its request. A vendor refusing a member's fast mode reports here too, once
-//! as it lands, since that member keeps working without it.
+//! as it lands, since that member keeps working without it. Each resident
+//! failure, such as a lane the resident could not start, reports once as it
+//! arrives with its reason and detail, whatever the reason is.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -28,6 +30,7 @@ enum Subject {
     Team(CanonicalUuid),
     Consent(CanonicalUuid),
     FastRefusal(CanonicalUuid),
+    ResidentFault,
 }
 
 /// Who a notice is attributed to.
@@ -35,6 +38,8 @@ enum Subject {
 enum Owner {
     Member(CanonicalUuid),
     Team(CanonicalUuid),
+    /// The resident itself, for a failure that concerns no lane.
+    Resident,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -99,6 +104,17 @@ impl Notices {
                 }
             }
         }
+        if let Some((arrival, fault)) = runtime.resident_fault() {
+            self.notices.insert(
+                Subject::ResidentFault,
+                Notice {
+                    owner: fault.lane.map_or(Owner::Resident, Owner::Member),
+                    text: resident_fault_text(fault),
+                    generation: arrival,
+                    ended: None,
+                },
+            );
+        }
         for (lane, state) in runtime.member_controls() {
             if let Some(notice) = member_notice(lane, state) {
                 self.notices.insert(Subject::Member(lane), notice);
@@ -140,6 +156,14 @@ fn member_notice(lane: CanonicalUuid, state: &MemberControlState) -> Option<Noti
         generation: settled.request.serial,
         ended: None,
     })
+}
+
+/// A resident failure as its stable reason and, when it has one, its detail.
+fn resident_fault_text(fault: &wire::ResidentFault) -> String {
+    match &fault.detail {
+        Some(detail) => format!("{}: {detail}", fault.reason),
+        None => fault.reason.clone(),
+    }
 }
 
 fn consent_notice(pending: &wire::intent::ConsentPendingAnswer, ruling: &ConsentRuling) -> Notice {
@@ -223,6 +247,7 @@ impl Reported {
                 "Team {}: {text}",
                 label.unwrap_or_else(|| watchband::short(team))
             ),
+            Owner::Resident => format!("Spice: {text}"),
         }
     }
 }

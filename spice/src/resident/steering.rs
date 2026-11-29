@@ -226,6 +226,15 @@ impl DeadLettered {
             };
         }
     }
+
+    /// The failure that parked this steering, as a fault about `lane`.
+    pub(super) fn fault(&self, lane: CanonicalUuid) -> wire::ResidentFault {
+        wire::ResidentFault {
+            lane: Some(lane),
+            reason: self.reason.clone(),
+            detail: self.detail.clone(),
+        }
+    }
 }
 
 /// Pending steering one inbox wake was admitted to deliver.
@@ -353,7 +362,7 @@ fn stage_dead_letter(
 
 /// The reason and recorded detail of the failure that ended a start. A
 /// supervisor's start failure carries its `state.json` failure text as detail.
-fn lifecycle_failure(failure: &Outcome<()>) -> (String, Option<String>) {
+pub(super) fn lifecycle_failure(failure: &Outcome<()>) -> (String, Option<String>) {
     match failure {
         Outcome::Refusal(refusal) => (
             refusal.reason().to_owned(),

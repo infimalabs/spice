@@ -290,6 +290,7 @@ impl Session {
             | StreamFrame::MessageGeneration { v, epoch, .. }
             | StreamFrame::Quota { v, epoch, .. }
             | StreamFrame::QuotaGeneration { v, epoch, .. }
+            | StreamFrame::ResidentFault { v, epoch, .. }
             | StreamFrame::Refusal { v, epoch, .. }
             | StreamFrame::Fault { v, epoch, .. }
             | StreamFrame::Pong { v, epoch, .. } => (*v, *epoch),

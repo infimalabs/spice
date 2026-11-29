@@ -45,6 +45,8 @@ pub struct Subscription {
     pub(super) rows: usize,
     pub(super) message_generation: Option<u64>,
     pub(super) quota_generation: Option<u64>,
+    /// Whether the subscribing principal held the operator role when it began.
+    pub(super) operator: bool,
 }
 
 impl Subscription {
@@ -273,6 +275,17 @@ impl Subscription {
             self.quota_generation
                 .map_or(generation, |current| current.max(generation)),
         );
+    }
+
+    /// Project one resident fault for a live operator subscription.
+    #[must_use]
+    pub fn resident_fault(&self, fault: &wire::ResidentFault) -> Option<StreamFrame> {
+        (self.is_live() && self.operator).then(|| StreamFrame::ResidentFault {
+            v: WireVersion::CURRENT,
+            id: self.id,
+            epoch: self.epoch,
+            fault: fault.clone(),
+        })
     }
 
     /// Terminal bounded-backpressure frame, resumable after the admitted cursor.

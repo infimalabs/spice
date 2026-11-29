@@ -270,7 +270,7 @@ pub const MESSAGE_FLOOR: usize = 25;
 use crate::{
     Actor, AnyFact, Body, CanonicalUuid, Envelope, FactKind, Fault, FaultClass, Instant, Name,
     Origin, Packed, QuotaGeneration, QuotePresentation, QuoteTarget, Refusal, RefusalDiagnostic,
-    Seq, TaskStamp, TrustHead, WireVersion,
+    ResidentFault, Seq, TaskStamp, TrustHead, WireVersion,
 };
 
 /// Stable source position of one decoded event in a lane transcript tape.
@@ -1427,6 +1427,14 @@ pub enum StreamFrame {
         id: CanonicalUuid,
         epoch: CanonicalUuid,
         generation: QuotaGeneration,
+    },
+    /// One resident failure, published to live operator subscriptions as it
+    /// happens.
+    ResidentFault {
+        v: WireVersion,
+        id: CanonicalUuid,
+        epoch: CanonicalUuid,
+        fault: ResidentFault,
     },
     /// The resident read a [`StreamRequest::Ping`] and answered on that socket.
     ///

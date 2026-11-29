@@ -20,9 +20,11 @@ type ReadySources = (
     bus::Bus,
     tokio::sync::broadcast::Sender<wire::TranscriptGeneration>,
     tokio::sync::broadcast::Sender<Arc<wire::QuotaGeneration>>,
+    tokio::sync::broadcast::Sender<Arc<wire::ResidentFault>>,
     Option<bus::BroadcastSubscriber>,
     Option<tokio::sync::broadcast::Receiver<wire::TranscriptGeneration>>,
     Option<tokio::sync::broadcast::Receiver<Arc<wire::QuotaGeneration>>>,
+    Option<tokio::sync::broadcast::Receiver<Arc<wire::ResidentFault>>>,
 );
 
 /// Every external source a session can serve, each one ready before any is read.
@@ -54,44 +56,64 @@ fn every_source_ready() -> ReadySources {
             }))
             .expect("the retained quota receiver holds the channel open");
     }
+    let (fault_publisher, faults) = tokio::sync::broadcast::channel(16);
+    for _ in 0..8 {
+        fault_publisher
+            .send(Arc::new(wire::ResidentFault {
+                lane: None,
+                reason: "resident::ready".to_owned(),
+                detail: None,
+            }))
+            .expect("the retained fault receiver holds the channel open");
+    }
     (
         bus,
         publisher,
         quota_publisher,
+        fault_publisher,
         Some(broadcasts),
         Some(transcript),
         Some(quota),
+        Some(faults),
     )
 }
 
-/// Each rotation step serves its own source while all seven stay ready.
+/// Each rotation step serves its own source while all eight stay ready.
 ///
 /// Every source is ready before the first call and none is exhausted by the
-/// eight, so the lead is the only thing left that can decide which event comes
+/// nine, so the lead is the only thing left that can decide which event comes
 /// back. One fixed order answers `Journal` every time; a rotation that fails to
-/// cycle answers `Journal` after the first step; and the seventh call proves
+/// cycle answers `Journal` after the first step; and the ninth call proves
 /// the cycle closes rather than parking on its last source. One lead is carried
-/// across all eight calls, so the advance a session depends on is under test.
+/// across all nine calls, so the advance a session depends on is under test.
 ///
 /// Readiness is established by the assertions themselves rather than by timing.
 /// Were the journal or the transcript source empty, the very step that must
 /// yield it would return a later source instead and fail there, so this cannot
 /// decay into a test that passes because nothing was ever ready.
 #[tokio::test(flavor = "current_thread")]
-async fn each_rotation_step_serves_its_own_source_while_all_seven_stay_ready() {
+async fn each_rotation_step_serves_its_own_source_while_all_eight_stay_ready() {
     use super::super::socket::{
         CommandCompletion, Event, Lead, PendingCommands, SessionReadiness, SessionSignals,
         WorkSources, next_event,
     };
 
-    let (bus, _publisher, _quota_publisher, mut broadcasts, mut messages, mut quota) =
-        every_source_ready();
+    let (
+        bus,
+        _publisher,
+        _quota_publisher,
+        _fault_publisher,
+        mut broadcasts,
+        mut messages,
+        mut quota,
+        mut faults,
+    ) = every_source_ready();
     let (_closed, mut closed) = tokio::sync::watch::channel(false);
     let mut inbound = ReadyInbound;
     let mut lead = Lead::Journal;
     let retired = CancellationToken::new();
     let mut commands = PendingCommands::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         commands.push(Box::pin(async { CommandCompletion::Closed }));
     }
     let mut histories = ready_histories();
@@ -100,6 +122,7 @@ async fn each_rotation_step_serves_its_own_source_while_all_seven_stay_ready() {
         "journal",
         "message",
         "quota",
+        "fault",
         "inbound",
         "command",
         "history",
@@ -114,6 +137,7 @@ async fn each_rotation_step_serves_its_own_source_while_all_seven_stay_ready() {
                 broadcasts: &mut broadcasts,
                 messages: &mut messages,
                 quota: &mut quota,
+                faults: &mut faults,
                 commands: &mut commands,
                 histories: &mut histories,
             },
@@ -134,6 +158,10 @@ async fn each_rotation_step_serves_its_own_source_while_all_seven_stay_ready() {
             Event::Quota(notice) => {
                 notice.expect("the quota source stayed ready");
                 "quota"
+            }
+            Event::Fault(notice) => {
+                notice.expect("the fault source stayed ready");
+                "fault"
             }
             Event::Inbound(_) => "inbound",
             Event::Command(completed) => {
@@ -163,7 +191,7 @@ async fn each_rotation_step_serves_its_own_source_while_all_seven_stay_ready() {
 /// Fairness is bought by rotating the work sources, and the risk of that is
 /// trading a starvation bug for a close-ordering one. Shutdown is re-signalled
 /// before each step because a watch marks its value seen once observed, so each
-/// step is a fresh race between a ready close, capability retirement, and seven
+/// step is a fresh race between a ready close, capability retirement, and eight
 /// ready work sources.
 #[tokio::test(flavor = "current_thread")]
 async fn close_outranks_every_ready_work_source_on_every_lead() {
@@ -172,20 +200,28 @@ async fn close_outranks_every_ready_work_source_on_every_lead() {
         WorkSources, next_event,
     };
 
-    let (bus, _publisher, _quota_publisher, mut broadcasts, mut messages, mut quota) =
-        every_source_ready();
+    let (
+        bus,
+        _publisher,
+        _quota_publisher,
+        _fault_publisher,
+        mut broadcasts,
+        mut messages,
+        mut quota,
+        mut faults,
+    ) = every_source_ready();
     let (shutdown, mut closed) = tokio::sync::watch::channel(false);
     let mut inbound = ReadyInbound;
     let mut lead = Lead::Journal;
     let retired = CancellationToken::new();
     retired.cancel();
     let mut commands = PendingCommands::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         commands.push(Box::pin(async { CommandCompletion::Closed }));
     }
     let mut histories = ready_histories();
 
-    for _ in 0..7 {
+    for _ in 0..8 {
         shutdown
             .send(true)
             .expect("the session holds the watch open");
@@ -199,6 +235,7 @@ async fn close_outranks_every_ready_work_source_on_every_lead() {
                         broadcasts: &mut broadcasts,
                         messages: &mut messages,
                         quota: &mut quota,
+                        faults: &mut faults,
                         commands: &mut commands,
                         histories: &mut histories,
                     },

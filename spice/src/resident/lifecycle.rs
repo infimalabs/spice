@@ -29,6 +29,7 @@ use super::{
 use super::{lane_surface, supervisor};
 
 mod availability;
+mod fault_reports;
 mod holds;
 mod launch;
 mod line_arms;
@@ -249,6 +250,7 @@ pub(super) struct Runtime {
     reported_open_line_arms: BTreeSet<(CanonicalUuid, Seq, CanonicalUuid)>,
     continuations: Continuations,
     loose: loose::Loose,
+    faults: fault_reports::FaultReports,
 }
 
 /// Exact admitted command generation that released automatic lifecycle work.
@@ -369,7 +371,13 @@ impl Runtime {
             reported_open_line_arms: BTreeSet::new(),
             continuations: Continuations::default(),
             loose: loose::Loose::new(native_system),
+            faults: fault_reports::FaultReports::default(),
         }
+    }
+
+    /// The broadcast lane start failures reach operator apps through.
+    pub(super) fn faults(&self) -> serve::stream::FaultFeed {
+        self.faults.feed()
     }
 
     /// Reconcile one authoritative snapshot and execute at most one wake.
@@ -458,6 +466,8 @@ impl Runtime {
         await_regular_jobs(&mut targets, now, |lane| {
             super::supervisor::terminal::Jobs::for_lane(paths, lane).finite_horizon()
         });
+        self.faults
+            .retain(|lane| targets.iter().any(|target| target.lane == lane));
         targets.retain(|target| !self.launching.contains(&target.lane));
         self.backoff.retain_targets(&targets);
         let mut parks = targets
@@ -509,9 +519,13 @@ impl Runtime {
         launches: &mut super::launch_runtime::Runtime,
         diagnostic: &mut dyn std::io::Write,
     ) -> CommandResult<Option<WakeDeadline>> {
+        if let Err(failure) = &result {
+            self.faults.failed(lane, failure);
+        }
         match result {
             Ok(Attempted::Started) => {
                 self.backoff.release(lane);
+                self.faults.recovered(lane);
                 let _ = writeln!(
                     diagnostic,
                     "lifecycle started trigger={} lane={}",
@@ -533,6 +547,7 @@ impl Runtime {
             }
             Ok(Attempted::DeadLettered(dead)) => {
                 self.backoff.release(lane);
+                self.faults.report(dead.fault(lane));
                 dead.log(diagnostic, trigger.as_str(), lane);
                 Ok(None)
             }
