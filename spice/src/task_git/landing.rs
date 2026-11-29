@@ -32,12 +32,13 @@
 //! A resolution can need to adapt a baseline path no task commit names, such
 //! as a caller of a function the task changed, and Git admits no non-merge
 //! commit while the merge stays open. So a drifted resolution still lands
-//! nothing, but it does commit the integration to the lane: the resolved tree
-//! with every drifted path held as the baseline has it, unpublished, with the
-//! resolved content of those paths left staged. A non-merge commit then owns
-//! that content inside the footprint, or a restore from `HEAD` drops it.
+//! nothing. It moves the lane to an unpublished two-parent commit whose tree is
+//! exactly the admitted task tree and leaves the complete sealed resolution
+//! staged. The task tree remains a valid proof base; a non-merge commit then
+//! records every integration adaptation explicitly, or restoring the whole
+//! stage abandons the resolution and returns to the admitted task tree.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{Error, Worktree, required_read, run};
@@ -99,40 +100,87 @@ pub(super) fn drift(
         ],
         "read the landing diff",
     )?;
-    let footprint = footprint(&required_read(
+    let log = required_read(
         root,
         &[
             "log",
             "--no-renames",
-            "--format=%x00%P",
+            "--format=%x00%H %P",
             "--name-only",
             &format!("{upstream_head}..{agent_head}"),
         ],
         "read the task footprint",
-    )?);
+    )?;
+    let footprint = attributed_footprint(records(&log), |baseline, commit| {
+        read_paths(
+            root,
+            &["diff", "--no-renames", "--name-only", baseline, commit],
+            "separate incoming paths from integration adaptations",
+        )
+    })?;
     let drifted = landed.difference(&footprint).cloned().collect::<Vec<_>>();
     classify(root, upstream_head, &drifted)
 }
 
-/// The paths of the task's own non-merge commits since the baseline.
-///
-/// `log` holds one record per commit, each opening with a NUL and its parent
-/// list and followed by the paths that commit names. A merge's record never
-/// counts, whatever paths it lists: an integration or resolution merge must not
-/// authorize the landing measured against it, since the paths it touched are
-/// exactly the set this boundary exists to question. A path a non-merge commit
-/// names after such a merge counts like any other task commit's path.
-fn footprint(log: &str) -> BTreeSet<String> {
+/// One commit and the paths it names in the task history.
+struct FootprintRecord<'a> {
+    commit: &'a str,
+    parents: Vec<&'a str>,
+    paths: Vec<&'a str>,
+}
+
+/// Parse one `git log --format=%x00%H %P --name-only` record per commit.
+fn records(log: &str) -> Vec<FootprintRecord<'_>> {
     log.split('\0')
         .filter_map(|record| {
             let mut lines = record.lines();
-            let parents = lines.next()?.split_whitespace().count();
-            (parents <= 1).then_some(lines)
+            let mut header = lines.next()?.split_whitespace();
+            Some(FootprintRecord {
+                commit: header.next()?,
+                parents: header.collect(),
+                paths: lines.filter(|line| !line.is_empty()).collect(),
+            })
         })
-        .flatten()
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
         .collect()
+}
+
+/// The paths attributed to the task's own non-merge commits.
+///
+/// A child of an integration merge can name incoming baseline paths merely
+/// because its valid recovery parent carries the pre-integration task tree.
+/// Such a path remains baseline-owned when the child content exactly matches
+/// that merge's first parent. Only paths that differ from the integration
+/// baseline expand the task footprint.
+fn attributed_footprint(
+    records: Vec<FootprintRecord<'_>>,
+    mut difference: impl FnMut(&str, &str) -> Result<BTreeSet<String>, Error>,
+) -> Result<BTreeSet<String>, Error> {
+    let integrations = records
+        .iter()
+        .filter(|record| record.parents.len() > 1)
+        .map(|record| (record.commit, record.parents[0]))
+        .collect::<BTreeMap<_, _>>();
+    let mut footprint = BTreeSet::new();
+    for record in records.iter().filter(|record| record.parents.len() <= 1) {
+        let baseline_difference = record
+            .parents
+            .first()
+            .and_then(|parent| integrations.get(parent))
+            .map(|baseline| difference(baseline, record.commit))
+            .transpose()?;
+        footprint.extend(
+            record
+                .paths
+                .iter()
+                .filter(|path| {
+                    baseline_difference
+                        .as_ref()
+                        .is_none_or(|changed| changed.contains(**path))
+                })
+                .map(|path| (*path).to_owned()),
+        );
+    }
+    Ok(footprint)
 }
 
 fn read_paths(root: Worktree<'_>, args: &[&str], action: &str) -> Result<BTreeSet<String>, Error> {
@@ -178,15 +226,16 @@ fn drift_refusal(label: &str, upstream_head: &str, classified: &[(String, Drift)
     )
 }
 
-/// Refuse a drifted resolution after its integration moved the lane unpublished.
+/// Refuse a drifted resolution after its task-tree integration moved the lane unpublished.
 ///
-/// `integration` is the resolution committed with every drifted path held as
-/// the baseline has it. The lane holds it unpublished while the resolved
-/// content of those paths stays staged, so either recovery is one ordinary step
-/// on a lane that no longer carries an open merge.
+/// `integration` retains both histories while carrying the exact admitted
+/// `task_head` tree. The lane holds it unpublished and keeps the complete
+/// sealed resolution staged, so the claimant can explicitly own every
+/// integration adaptation without proving against a pathwise hybrid tree.
 pub(super) fn integration_refusal(
     label: &str,
     upstream_head: &str,
+    task_head: &str,
     integration: &str,
     classified: &[(String, Drift)],
 ) -> Error {
@@ -194,12 +243,12 @@ pub(super) fn integration_refusal(
         "git::landing-out-of-scope",
         format!(
             "the resolution of {label} changes baseline paths outside its own commits:{}\n\
-             nothing was published: the lane holds baseline {upstream_head} integrated as \
-             {integration}, which keeps those paths as the shared branch has them, and the \
-             resolved content of each stays staged",
+             nothing was published: the lane holds baseline {upstream_head} integrated with \
+             task head {task_head} as {integration}; that commit keeps the admitted task tree \
+             and the complete resolved integration stays staged",
             listing(classified),
         ),
-        integration_remedy(label, upstream_head, integration, classified),
+        integration_remedy(label, task_head, integration),
     )
 }
 
@@ -255,57 +304,44 @@ fn remedy(label: &str, upstream_head: &str, classified: &[(String, Drift)]) -> S
     lines.join("; ")
 }
 
-/// The same two branches, from a lane whose integration holds the baseline.
+/// Recovery from a valid admitted task tree with the complete resolution staged.
 ///
-/// The recovery opens with the lane's movement, because it is the line every
-/// surface prints: `HEAD` already keeps every drifted path as the shared branch
-/// has it, so dropping restores from `HEAD`, and owning commits what is staged.
-fn integration_remedy(
-    label: &str,
-    upstream_head: &str,
-    integration: &str,
-    classified: &[(String, Drift)],
-) -> String {
-    let rewrites = quoted(classified, Drift::RewritesBaseline);
-    let adds = quoted(classified, Drift::AddsToBaseline);
-    let mut lines = vec![
+/// Deliberate ownership records every integration adaptation in one ordinary
+/// non-merge commit. Rejecting the resolution restores the complete stage,
+/// because pathwise restoration is what can create a source-invalid hybrid.
+fn integration_remedy(label: &str, task_head: &str, integration: &str) -> String {
+    [
         format!(
-            "nothing was published; the lane holds baseline {upstream_head} integrated as \
-             {integration}, which keeps{rewrites}{adds} as the shared branch has them while \
-             the resolved content stays staged"
+            "nothing was published; the lane holds task head {task_head} integrated as \
+             {integration}, with the complete resolution staged against its admitted tree"
         ),
         "choose one branch before editing anything".to_owned(),
         format!(
-            "deliberate ownership, keep the changes: adapt them as needed and git commit the \
-             staged paths through the pre-commit gate, a non-merge commit that puts them \
-             inside the footprint of {label}"
+            "deliberate ownership, keep the resolution: adapt it as needed and git commit the \
+             complete staged integration through the pre-commit gate, a non-merge commit that \
+             puts every integration adaptation inside the footprint of {label}"
         ),
-        "unintended drift, drop the changes: put them back as HEAD has them".to_owned(),
-    ];
-    if !rewrites.is_empty() {
-        lines.push(format!("git checkout HEAD --{rewrites}"));
-    }
-    if !adds.is_empty() {
-        lines.push(format!("git rm -f --{adds}"));
-    }
-    lines.push("then retry task completion".to_owned());
-    lines.join("; ")
+        "unintended resolution, abandon it: git restore --source=HEAD --staged --worktree -- :/"
+            .to_owned(),
+        "then retry task completion".to_owned(),
+    ]
+    .join("; ")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::footprint;
+    use super::{Error, attributed_footprint, records};
 
     const BASE: &str = "1111111111111111111111111111111111111111";
     const TASK: &str = "2222222222222222222222222222222222222222";
     const INTEGRATION: &str = "3333333333333333333333333333333333333333";
+    const OWNERSHIP: &str = "4444444444444444444444444444444444444444";
 
-    /// `git log --format=%x00%P --name-only`, newest first; a merge lists
-    /// paths only under `-m` or `--cc`, which this record shows it doing.
-    fn log(records: &[(&[&str], &[&str])]) -> String {
+    /// `git log --format=%x00%H %P --name-only`, newest first.
+    fn log(records: &[(&str, &[&str], &[&str])]) -> String {
         records
             .iter()
-            .map(|(parents, paths)| {
+            .map(|(commit, parents, paths)| {
                 let names = paths
                     .iter()
                     .map(|path| format!("{path}\n"))
@@ -315,30 +351,56 @@ mod tests {
                 } else {
                     format!("\n{names}")
                 };
-                format!("\0{}\n{body}", parents.join(" "))
+                let parent_suffix = if parents.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", parents.join(" "))
+                };
+                format!("\0{commit}{parent_suffix}\n{body}")
             })
             .collect()
     }
 
     #[test]
-    fn a_path_a_non_merge_commit_names_after_the_integration_counts() {
-        let footprint = footprint(&log(&[
-            (&[INTEGRATION], &["tests/caller.rs"]),
-            (&[BASE, TASK], &["tests/caller.rs", "src/peer.rs"]),
-            (&[BASE], &["src/lib.rs"]),
-        ]));
+    fn integration_child_attributes_adaptations_but_not_unchanged_incoming_paths() {
+        let log = log(&[
+            (
+                OWNERSHIP,
+                &[INTEGRATION],
+                &["src/adapted.rs", "src/incoming.rs"],
+            ),
+            (
+                INTEGRATION,
+                &[BASE, TASK],
+                &["src/adapted.rs", "src/incoming.rs"],
+            ),
+            (TASK, &[BASE], &["src/lib.rs"]),
+        ]);
+        let footprint = attributed_footprint(records(&log), |baseline, commit| {
+            assert_eq!((baseline, commit), (BASE, OWNERSHIP));
+            Ok::<_, Error>(["src/adapted.rs"].map(str::to_owned).into())
+        })
+        .expect("integration attribution is valid");
         assert_eq!(
             footprint,
-            ["src/lib.rs", "tests/caller.rs"].map(str::to_owned).into()
+            ["src/adapted.rs", "src/lib.rs"].map(str::to_owned).into()
         );
     }
 
     #[test]
     fn a_path_only_an_integration_merge_changes_stays_outside() {
-        let footprint = footprint(&log(&[
-            (&[BASE, TASK], &["tests/caller.rs", "src/lib.rs"]),
-            (&[BASE], &["src/lib.rs"]),
-        ]));
+        let log = log(&[
+            (
+                INTEGRATION,
+                &[BASE, TASK],
+                &["tests/caller.rs", "src/lib.rs"],
+            ),
+            (TASK, &[BASE], &["src/lib.rs"]),
+        ]);
+        let footprint = attributed_footprint(records(&log), |_, _| {
+            panic!("a merge contributes no footprint paths")
+        })
+        .expect("task history is valid");
         assert_eq!(footprint, ["src/lib.rs"].map(str::to_owned).into());
     }
 }
