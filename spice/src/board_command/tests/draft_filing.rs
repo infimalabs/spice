@@ -217,6 +217,40 @@ fn an_operator_draft_keeps_editable_content_off_the_allocator() {
 }
 
 #[test]
+fn unclaimed_draft_completion_names_the_filing_command() {
+    let (root, bus, epoch, seats) = fixture("draft-done-guidance", 1);
+    let author = &seats[0];
+    authorize_lane_creation(&bus, epoch, author);
+    let actor = Actor::Lane(author.lane);
+    let draft = add_draft(
+        &bus,
+        epoch,
+        actor.clone(),
+        "DRAFT-done0001",
+        None,
+        &["The draft is complete"],
+    );
+    let current = board(&bus, epoch, actor);
+
+    let outcome = client::completion_plan_for_test(&current, &draft)
+        .expect_err("an unclaimed Draft cannot be completed");
+    let Outcome::Refusal(refusal) = outcome else {
+        panic!("draft completion returned another outcome: {outcome:?}");
+    };
+    let diagnostic = refusal
+        .diagnostic()
+        .expect("draft completion refusal carries recovery");
+    assert_eq!(refusal.reason(), "task::draft-file-required");
+    assert_eq!(diagnostic.observed(), Some(draft.as_str()));
+    assert_eq!(
+        diagnostic.detail(),
+        Some(format!("run spice task file {draft} to file this Draft").as_str())
+    );
+
+    clean(&root, bus);
+}
+
+#[test]
 fn an_activated_task_edits_only_its_unstarted_suffix() {
     let (root, bus, epoch, _seats) = fixture("draft-flow-tail", 1);
     let active = add(
