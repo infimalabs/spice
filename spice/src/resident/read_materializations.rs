@@ -78,7 +78,7 @@ struct Publication {
 #[cfg(not(test))]
 const CURRENT_WAIT: Duration = Duration::from_secs(10);
 #[cfg(test)]
-const CURRENT_WAIT: Duration = test_support::DEADLOCK_GUARD;
+const CURRENT_WAIT: Duration = testing::DEADLOCK_GUARD;
 const STOP_WAIT: Duration = Duration::from_millis(250);
 
 /// One coalescing background publisher and its latest immutable generation.

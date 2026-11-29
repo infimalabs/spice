@@ -22,7 +22,7 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
-test-support = { path = "../test-support" }
+testing = { path = "../test-support" }
 
 [lints]
 workspace = true

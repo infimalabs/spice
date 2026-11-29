@@ -29,7 +29,7 @@ const SOURCE_DIAGNOSTIC_BYTES_LIMIT: usize = 4 * 1024;
 #[cfg(not(test))]
 const SOURCE_CAPTURE_DURATION: Duration = Duration::from_secs(30);
 #[cfg(test)]
-const SOURCE_CAPTURE_DURATION: Duration = test_support::DEADLOCK_GUARD;
+const SOURCE_CAPTURE_DURATION: Duration = testing::DEADLOCK_GUARD;
 const _: () = assert!(SOURCE_ISSUE_LIMIT == 1 && SOURCE_DIAGNOSTIC_BYTES_LIMIT > 0);
 /// Maximum bytes admitted from one selected Python source.
 pub const HYGIENE_SOURCE_FILE_BYTE_LIMIT: u64 = 2 * 1024 * 1024;

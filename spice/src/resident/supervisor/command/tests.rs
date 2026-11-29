@@ -17,7 +17,7 @@ impl Sink {
         let written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (written, wait) = self
             .1
-            .wait_timeout_while(written, test_support::DEADLOCK_GUARD, |written| {
+            .wait_timeout_while(written, testing::DEADLOCK_GUARD, |written| {
                 written.iter().filter(|byte| **byte == b'\n').count() < frames
             })
             .unwrap_or_else(PoisonError::into_inner);

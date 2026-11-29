@@ -211,10 +211,10 @@ mod tests {
         });
 
         let first = starts
-            .recv_timeout(test_support::DEADLOCK_GUARD)
+            .recv_timeout(testing::DEADLOCK_GUARD)
             .expect("first action starts");
         let second = starts
-            .recv_timeout(test_support::DEADLOCK_GUARD)
+            .recv_timeout(testing::DEADLOCK_GUARD)
             .expect("second independent action overlaps");
         assert_ne!(first, second);
         let (lock, ready) = &*released;

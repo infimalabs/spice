@@ -126,7 +126,7 @@ mod tests {
         }
         drop(sender);
         assert!(
-            receiver.recv_timeout(test_support::DEADLOCK_GUARD).is_err(),
+            receiver.recv_timeout(testing::DEADLOCK_GUARD).is_err(),
             "a disarmed watch sent or outlived its follow"
         );
 
@@ -136,7 +136,7 @@ mod tests {
         fs::write(root.join("changed"), b"").expect("fixture change writes");
         assert!(
             matches!(
-                receiver.recv_timeout(test_support::DEADLOCK_GUARD),
+                receiver.recv_timeout(testing::DEADLOCK_GUARD),
                 Ok(Signal::Changed)
             ),
             "an armed watch reports its directory's change"

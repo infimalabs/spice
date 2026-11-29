@@ -10,7 +10,7 @@ fn blocking_worker_emits_a_due_deadline_and_closes_on_shutdown() {
         .expect("due timer arms");
 
     let event = events
-        .recv_timeout(test_support::DEADLOCK_GUARD)
+        .recv_timeout(testing::DEADLOCK_GUARD)
         .expect("the due deadline fires");
     assert_eq!(event.id(), due);
     assert_eq!(event.owner(), "BUS-a1");
@@ -19,7 +19,7 @@ fn blocking_worker_emits_a_due_deadline_and_closes_on_shutdown() {
 
     assert_eq!(worker.shutdown().expect("worker shuts down"), 0);
     assert!(
-        events.recv_timeout(test_support::DEADLOCK_GUARD).is_err(),
+        events.recv_timeout(testing::DEADLOCK_GUARD).is_err(),
         "shutdown joins the worker, which closes its events"
     );
 }

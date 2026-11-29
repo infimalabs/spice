@@ -94,7 +94,7 @@ impl Write for CountingSink {
 fn settled(exits: &mpsc::Receiver<()>, answering: usize) {
     for _ in 0..answering {
         exits
-            .recv_timeout(test_support::DEADLOCK_GUARD)
+            .recv_timeout(testing::DEADLOCK_GUARD)
             .expect("an answering thread exits");
     }
 }
@@ -111,7 +111,7 @@ fn withdrawing_a_tool_does_not_make_its_running_work_quiescent() {
     });
     driver.serve_uri("pending", "read", TARGET, None);
     entry
-        .recv_timeout(test_support::DEADLOCK_GUARD)
+        .recv_timeout(testing::DEADLOCK_GUARD)
         .expect("tool starts");
     driver.withdraw_uri("pending");
     let while_running = driver.quiescent();

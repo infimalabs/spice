@@ -273,7 +273,7 @@ fn a_blocked_wait_is_restated_after_another_call_settles_until_its_own_answer() 
             op: JobOp::Wait,
             id: Some(job.id().to_owned()),
             // The fixture guard catches a waiter that misses the job ending.
-            timeout: test_support::DEADLOCK_GUARD,
+            timeout: testing::DEADLOCK_GUARD,
             until: None,
         });
         std::thread::spawn(move || {

@@ -164,7 +164,7 @@ async fn assert_pending_wakes_are_request_local(
         ),
     };
     for _ in 0..3 {
-        let request = tokio::time::timeout(test_support::DEADLOCK_GUARD, controls.control.recv())
+        let request = tokio::time::timeout(testing::DEADLOCK_GUARD, controls.control.recv())
             .await
             .expect("the client submits the next command");
         let dispatched = super::super::control_dispatch::dispatch_control(
@@ -246,7 +246,7 @@ fn exercise_commands(
 
     let stream = std::net::TcpStream::connect(address).expect("command client connects");
     stream
-        .set_read_timeout(Some(test_support::DEADLOCK_GUARD))
+        .set_read_timeout(Some(testing::DEADLOCK_GUARD))
         .expect("client deadlock guard sets");
     let mut request = format!("ws://{address}/socket")
         .into_client_request()

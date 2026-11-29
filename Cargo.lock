@@ -354,7 +354,7 @@ dependencies = [
  "imbl",
  "jiff",
  "journal",
- "test-support",
+ "testing",
  "tokio",
 ]
 
@@ -843,7 +843,7 @@ name = "door"
 version = "0.0.0"
 dependencies = [
  "socket2",
- "test-support",
+ "testing",
  "windows-sys 0.61.2",
 ]
 
@@ -1154,7 +1154,7 @@ dependencies = [
  "serde_json",
  "sill",
  "syn 3.0.3",
- "test-support",
+ "testing",
  "toml 1.1.4+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-c-sharp",
@@ -3876,8 +3876,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "supply",
  "tar",
- "vendor-set",
  "wire",
  "zip",
 ]
@@ -3986,8 +3986,8 @@ dependencies = [
  "serde",
  "sha2",
  "sill",
+ "supply",
  "toml 1.1.4+spec-1.1.0",
- "vendor-set",
  "windows-execution",
  "wire",
 ]
@@ -4495,7 +4495,7 @@ dependencies = [
  "sha2",
  "sill",
  "tempfile",
- "test-support",
+ "testing",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
@@ -4596,7 +4596,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "test-support",
+ "testing",
  "toml 1.1.4+spec-1.1.0",
  "windows-sys 0.61.2",
 ]
@@ -4685,7 +4685,7 @@ dependencies = [
  "steer",
  "tape",
  "taste",
- "test-support",
+ "testing",
  "tokio",
  "toml 1.1.4+spec-1.1.0",
  "topic",
@@ -4755,6 +4755,15 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "supply"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "sha2",
+ "toml 1.1.4+spec-1.1.0",
+]
 
 [[package]]
 name = "syn"
@@ -4931,7 +4940,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "test-support"
+name = "testing"
 version = "0.0.0"
 
 [[package]]
@@ -5521,15 +5530,6 @@ dependencies = [
  "serde_json",
  "sill",
  "wire",
-]
-
-[[package]]
-name = "vendor-set"
-version = "0.0.0"
-dependencies = [
- "serde",
- "sha2",
- "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]
@@ -6124,7 +6124,7 @@ dependencies = [
  "sill",
  "spice",
  "tar",
- "test-support",
+ "testing",
  "toml 1.1.4+spec-1.1.0",
  "windows-execution",
  "wire",

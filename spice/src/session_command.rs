@@ -721,7 +721,7 @@ mod tests {
     /// guard detects only deadlocked fixture plumbing.
     #[test]
     fn a_worker_completing_inside_its_budget_returns_the_report_it_built() {
-        let context = context("sweep", &["thread-identity"], test_support::DEADLOCK_GUARD);
+        let context = context("sweep", &["thread-identity"], testing::DEADLOCK_GUARD);
         let built = Report::Sweep {
             sources: Vec::new(),
             page: wire::output::Bounded {

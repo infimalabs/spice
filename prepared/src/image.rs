@@ -155,7 +155,7 @@ fn admit_image(
     let observed_build_key = config
         .config
         .labels
-        .get(vendor_set::PROOF_IMAGE_BUILD_KEY_LABEL)
+        .get(supply::PROOF_IMAGE_BUILD_KEY_LABEL)
         .ok_or_else(|| {
             PreparedArtifactError::Invalid("proof image omits its prepared build key".to_owned())
         })?;
@@ -167,7 +167,7 @@ fn admit_image(
     let vendor_set = config
         .config
         .labels
-        .get(vendor_set::VENDOR_SET_LABEL)
+        .get(supply::VENDOR_SET_LABEL)
         .ok_or_else(|| {
             PreparedArtifactError::Invalid("proof image omits its vendor set".to_owned())
         })?;
@@ -257,8 +257,8 @@ mod tests {
             "architecture": "amd64",
             "os": "linux",
             "config": {"Labels": {
-                vendor_set::PROOF_IMAGE_BUILD_KEY_LABEL: BUILD_KEY,
-                vendor_set::VENDOR_SET_LABEL: VENDOR_SET,
+                supply::PROOF_IMAGE_BUILD_KEY_LABEL: BUILD_KEY,
+                supply::VENDOR_SET_LABEL: VENDOR_SET,
             }},
         }))
         .unwrap();

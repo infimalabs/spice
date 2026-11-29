@@ -172,7 +172,7 @@ mod tests {
         });
 
         let mut channel = offer
-            .accept(std::process::id(), test_support::DEADLOCK_GUARD)
+            .accept(std::process::id(), testing::DEADLOCK_GUARD)
             .expect("the expected process is accepted");
         let mut status = [0_u8; 5];
         channel.read_exact(&mut status).expect("parent reads");
