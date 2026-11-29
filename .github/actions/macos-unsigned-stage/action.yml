@@ -2,9 +2,8 @@ name: Build and execute the sealed unsigned macOS stage
 description: >-
   Builds xtask and the sealed proof runner under the candidate build settings,
   runs the unsigned aarch64-apple-darwin stage, and writes the unsigned stage,
-  host policy, and finalizer beneath RUNNER_TEMP. Release staging and the
-  exact-tree candidate prebuild run these identical commands, so a prebuilt
-  target directory stays fresh for the release stage's own Cargo invocations.
+  host policy, and finalizer beneath RUNNER_TEMP. Release staging and detached
+  symbol rebuilds share these commands and their exact candidate environment.
 
 inputs:
   cargo-home:

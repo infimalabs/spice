@@ -164,20 +164,21 @@ jobs:
           path: ${{ runner.temp }}/release-cargo
           key: macos-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
 
-      - name: Restore exact unsigned candidate prebuild
-        uses: ./.github/actions/macos-candidate-prebuild
-        id: candidate_prebuild
-        with:
-          source_commit: ${{ inputs.source_commit }}
-          source: ${{ inputs.source }}
-          tree: ${{ inputs.tree }}
-          archive_sha256: ${{ inputs.archive_sha256 }}
-          cargo_home: ${{ runner.temp }}/release-cargo
-          target_dir: ${{ runner.temp }}/release-target
-          token: ${{ github.token }}
+      - name: Build credential-free prepared client
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/release-cargo
+        run: |
+          set -euo pipefail
+          bootstrap="$RUNNER_TEMP/prepared-artifact-target"
+          "$RUST_BIN/cargo" build --locked --release \
+            --target aarch64-apple-darwin --target-dir "$bootstrap" \
+            --package prepared-artifact --bin prepared-artifact
+          prepared="$bootstrap/aarch64-apple-darwin/release/prepared-artifact"
+          test -x "$prepared"
+          printf 'PREPARED_ARTIFACT_TOOL=%s\n' "$prepared" >> "$GITHUB_ENV"
 
       - name: Restore admitted native dependency layer
-        if: steps.candidate_prebuild.outputs.hit != '1'
         shell: bash
         env:
           CARGO_HOME: ${{ runner.temp }}/release-cargo
@@ -326,7 +327,7 @@ jobs:
           proof-container: ${{ inputs.proof_container }}
           canvas: ${{ runner.temp }}/input/canvas.zip
           app: ${{ inputs.app }}
-          proof-dependencies-restored: ${{ env.CANDIDATE_PREBUILD_HIT == '1' || env.DEPENDENCY_HIT == '1' }}
+          proof-dependencies-restored: ${{ env.DEPENDENCY_HIT == '1' }}
 
       - name: Record native build duration
         if: ${{ always() }}
@@ -339,13 +340,6 @@ jobs:
           fi
           build_seconds=$(($(date +%s) - NATIVE_BUILD_STARTED))
           printf 'DEPENDENCY_BUILD_SECONDS=%s\n' "$build_seconds" >> "$GITHUB_ENV"
-          if test "${CANDIDATE_PREBUILD_HIT:-0}" = 1; then
-            {
-              printf '### macOS candidate rebind\n\n'
-              printf -- '- Cargo freshness, canvas relink, and sealed stage: `%ss`\n' \
-                "$build_seconds"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
 
       - name: Upload release driver compile timings
         if: ${{ always() }}
@@ -357,7 +351,7 @@ jobs:
           retention-days: 7
 
       - name: Publish or record native dependency layer
-        if: ${{ always() && steps.candidate_prebuild.outputs.hit != '1' }}
+        if: ${{ always() }}
         shell: bash
         env:
           CARGO_HOME: ${{ runner.temp }}/release-cargo
@@ -531,7 +525,7 @@ jobs:
         shell: bash
         run: |
           rm -rf "$RUNNER_TEMP/hosted-tools" "$RUNNER_TEMP/unsigned-stage" \
-            "$RUNNER_TEMP/candidate-prebuild" "$RUNNER_TEMP/prepared-artifact-target"
+            "$RUNNER_TEMP/prepared-artifact-target"
 
   sign:
     name: Sign macOS
