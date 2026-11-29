@@ -169,14 +169,12 @@ pub fn prepare_hosted_release(
 /// artifact. This boundary only re-admits retained notes, plan, and assets; it
 /// never invokes a builder or regenerates release history.
 ///
-/// GitHub refuses a tag reference whose commit carries workflow files that
-/// differ from the default branch unless the creating identity can write
-/// workflows, which the job token never can. A held `tag_credential`
-/// authenticates only the annotated tag object and reference creation.
+/// Every provider call uses the ambient job token. GitHub refuses that token a
+/// tag reference whose commit carries workflow files that differ from the
+/// default branch, so such a source must be prepared again at the head.
 pub fn publish_prepared_release(
     source_commit: &str,
     admitted_notes: &Path,
-    tag_credential: Option<&str>,
     output: &mut impl Write,
 ) -> Result<(), PublishError> {
     let candidate = fs::read_to_string(admitted_notes).map_err(|source| PublishError::Io {
@@ -204,7 +202,7 @@ pub fn publish_prepared_release(
         )));
     }
     session.withdraw_unpublished()?;
-    provider::publish_and_verify(&worktree, session.root(), &plan, tag_credential)?;
+    provider::publish_and_verify(&worktree, session.root(), &plan)?;
     publications.finish()?;
     writeln!(
         output,
