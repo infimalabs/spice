@@ -137,9 +137,7 @@ jobs:
           - x86_64-pc-windows-msvc
     permissions:
       actions: read
-      attestations: write
       contents: read
-      id-token: write
       packages: read
     uses: ./.github/workflows/symbols.yml
     with:

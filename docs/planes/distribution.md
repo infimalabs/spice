@@ -245,23 +245,27 @@ stage and target directories removable by the host, so successful and refused
 rebuilds leave no container-owned symbol scratch behind.
 
 `dispatch-hosted-release --symbols` sets the explicit `release_symbols` input.
-After canonical release completion, `release.yml` dispatches one independent
-`symbols.yml` run per platform and does not wait for them. Each run uses the
-same local rebuild command, compresses the result, refuses archives above
-268,435,456 bytes, reports its compressed size, and attests a binding of the
-released binary, symbol digest, platform, source commit, toolchain and build
-identity. The detached workflow can be dispatched or retried from the recorded
-release run without rebuilding or republishing any canonical payload. Default
-releases dispatch no symbol workflow and transport no symbol bytes.
+After canonical release completion, `publish-release.yml` dispatches one
+independent `symbols.yml` run per platform and does not wait for them. Each
+rebuild job uses the same local command, compresses the result, refuses
+archives above 268,435,456 bytes, and reports its compressed size. It retains
+the bounded symbol artifact without OIDC or attestation-write authority.
+A separate release-run-only credential job downloads that artifact and
+attests a binding of the released binary, symbol digest, platform, source
+commit, toolchain, and build identity. The detached workflow can be dispatched
+or retried from the recorded release run without rebuilding or republishing
+any canonical payload.
+Default releases dispatch no symbol workflow and transport no symbol bytes.
 
 The publication workflow runs the local rebuild against each unpublished plan
 asset with its exact retained input authority before the protected environment
 can request approval. Darwin, Linux and Windows must all reproduce the recipe's
-built executable and platform identity. These canaries publish no tag, release,
-canonical symbol payload, artifact attestation, or public transparency-log
-entry. Each retains a bounded workflow artifact naming the prepared plan,
-proof image, toolchain and expected identities; a refusal also retains the
-final bounded build log. A Windows report includes prepared
+built executable and platform identity. These canaries hold no OIDC or
+attestation-write authority and publish no tag, release, canonical symbol
+payload, artifact attestation, or public transparency-log entry. Each retains a
+bounded workflow artifact naming the prepared plan, proof image, toolchain and
+expected identities; a refusal also retains the final bounded build log. A
+Windows report includes prepared
 and rebuilt PE section digests plus the observed toolchain and build key,
 distinguishing link drift from input or toolchain drift. Only after all three
 jobs succeed does GitHub expose the native `release-publication` approval gate;
