@@ -420,7 +420,9 @@ impl Container {
                 .permissions();
             // Docker may map its root user away from the host user that created
             // this private bind source. The sealed run has no other writable
-            // host path.
+            // host path. Restored Cargo targets carry regular files such as
+            // `.cargo-build-lock`, so both directories and files must admit
+            // that remapped user.
             permissions.set_mode(permissions.mode() | 0o777);
             fs::set_permissions(path, permissions).map_err(|source| {
                 ContainerError::InspectWorkspace {
@@ -437,15 +439,29 @@ impl Container {
                     source,
                 })?;
                 let child = entry.path();
-                if entry
-                    .file_type()
-                    .map_err(|source| ContainerError::InspectWorkspace {
-                        path: child.clone(),
-                        source,
-                    })?
-                    .is_dir()
-                {
+                let file_type =
+                    entry
+                        .file_type()
+                        .map_err(|source| ContainerError::InspectWorkspace {
+                            path: child.clone(),
+                            source,
+                        })?;
+                if file_type.is_dir() {
                     make_directory_writable(&child)?;
+                } else if file_type.is_file() {
+                    let mut permissions = fs::metadata(&child)
+                        .map_err(|source| ContainerError::InspectWorkspace {
+                            path: child.clone(),
+                            source,
+                        })?
+                        .permissions();
+                    permissions.set_mode(permissions.mode() | 0o666);
+                    fs::set_permissions(&child, permissions).map_err(|source| {
+                        ContainerError::InspectWorkspace {
+                            path: child,
+                            source,
+                        }
+                    })?;
                 }
             }
             Ok(())

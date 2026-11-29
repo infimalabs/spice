@@ -715,14 +715,24 @@ fn a_named_host_target_is_writable_and_replaces_the_persistent_volume() {
     let git_common = fixture.workspace.join(".git");
     fs::create_dir_all(&git_common).expect("fixture Git common directory");
     let target = fixture.root.join("sealed-target");
-    fs::create_dir_all(&target).expect("fixture host target");
+    let debug = target.join("debug");
+    let lock = debug.join(".cargo-build-lock");
+    fs::create_dir_all(&debug).expect("fixture host target");
+    fs::write(&lock, b"").expect("fixture Cargo lock");
     #[cfg(unix)]
     {
-        let mut permissions = fs::metadata(&target)
-            .expect("host target metadata")
+        for path in [&target, &debug] {
+            let mut permissions = fs::metadata(path)
+                .expect("host target metadata")
+                .permissions();
+            permissions.set_mode(0o700);
+            fs::set_permissions(path, permissions).expect("restrict host target directory");
+        }
+        let mut permissions = fs::metadata(&lock)
+            .expect("Cargo lock metadata")
             .permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&target, permissions).expect("restrict host target");
+        permissions.set_mode(0o600);
+        fs::set_permissions(&lock, permissions).expect("restrict Cargo lock");
     }
 
     container
@@ -731,14 +741,26 @@ fn a_named_host_target_is_writable_and_replaces_the_persistent_volume() {
 
     let target = fs::canonicalize(&target).expect("canonical host target");
     #[cfg(unix)]
-    assert_eq!(
-        fs::metadata(&target)
-            .expect("host target metadata")
-            .permissions()
-            .mode()
-            & 0o777,
-        0o777
-    );
+    {
+        for path in [&target, &debug] {
+            assert_eq!(
+                fs::metadata(path)
+                    .expect("host target metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o777
+            );
+        }
+        assert_eq!(
+            fs::metadata(&lock)
+                .expect("Cargo lock metadata")
+                .permissions()
+                .mode()
+                & 0o666,
+            0o666
+        );
+    }
     assert_eq!(
         fixture.runtime.events(),
         [format!(
