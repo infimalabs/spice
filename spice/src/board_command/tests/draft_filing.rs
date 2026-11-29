@@ -251,6 +251,67 @@ fn unclaimed_draft_completion_names_the_filing_command() {
 }
 
 #[test]
+fn unclaimed_controlled_draft_completion_names_its_controller_instead_of_filing() {
+    let (root, bus, epoch, seats) = fixture("draft-done-controlled", 2);
+    let holder = Actor::Lane(seats[0].lane);
+    let bystander = Actor::Lane(seats[1].lane);
+    let controller = add_draft(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "DRAFT-control02",
+        Some(wire::TaskIntent::Plan),
+        &["The plan has a deliverable"],
+    );
+    assert_committed(file(&bus, epoch, &controller));
+    claim_task(&bus, epoch, &seats[0], &holder, &controller);
+    let child_born = stamp("DRAFT-output002");
+    let parent = at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &controller).clone();
+    assert_committed(issue(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence {
+                task: child_born.clone(),
+            },
+            statement_witness(&parent),
+            workflow_witness(&parent),
+        ],
+        &TaskAdd {
+            preparation: Some(controller.clone()),
+            flow: Some("todo,review".to_owned()),
+            ..draft_add("DRAFT-output002", None, &["The output is delivered"])
+        },
+    ));
+    let child = draft_handle(&child_born);
+
+    let outcome = client::completion_plan_for_test(&board(&bus, epoch, bystander), &child)
+        .expect_err("an unclaimed controlled Draft cannot be completed");
+    let Outcome::Refusal(refusal) = outcome else {
+        panic!("controlled draft completion returned another outcome: {outcome:?}");
+    };
+    let diagnostic = refusal
+        .diagnostic()
+        .expect("controlled draft completion refusal carries recovery");
+    assert_eq!(refusal.reason(), "task::draft-controlled");
+    assert_eq!(diagnostic.observed(), Some(child.as_str()));
+    assert_eq!(
+        diagnostic.detail(),
+        Some(
+            format!(
+                "a controlled Draft leaves draft only through its controller's authority; complete the controlling Plan or Design {}",
+                parent.statement.body.handle
+            )
+            .as_str()
+        )
+    );
+
+    clean(&root, bus);
+}
+
+#[test]
 fn an_activated_task_edits_only_its_unstarted_suffix() {
     let (root, bus, epoch, _seats) = fixture("draft-flow-tail", 1);
     let active = add(

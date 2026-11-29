@@ -170,11 +170,21 @@ fn completion_plan(
         ));
     }
     if !active && heads.workflow.body.is_draft() && !heads.workflow.body.submitted {
-        return Err(refusal(
-            "task::draft-file-required",
-            Some(task.to_string()),
-            format!("run spice task file {task} to file this Draft"),
-        ));
+        return Err(match &heads.statement.body.preparation {
+            Some(preparation) => refusal(
+                "task::draft-controlled",
+                Some(task.to_string()),
+                format!(
+                    "a controlled Draft leaves draft only through its controller's authority; complete the controlling Plan or Design {}",
+                    stamp_name(board, &preparation.controller)
+                ),
+            ),
+            None => refusal(
+                "task::draft-file-required",
+                Some(task.to_string()),
+                format!("run spice task file {task} to file this Draft"),
+            ),
+        });
     }
     let (lane, occupant) = actor_seat(board)?;
     let mut expected = progress_witnesses(board, heads, lane, occupant, false)?;
