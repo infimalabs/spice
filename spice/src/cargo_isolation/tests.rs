@@ -478,6 +478,40 @@ fn compiler_environment_preserves_the_private_home_and_binds_native_tools() {
 }
 
 #[test]
+fn explicit_native_toolchain_does_not_require_a_tracked_declaration() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.repository.join("rust-toolchain.toml"))
+        .expect("remove tracked toolchain declaration");
+
+    let host = Host::from_environment(
+        &fixture.repository,
+        [
+            (
+                OsString::from(BOOTSTRAP_HOME_VARIABLE),
+                fixture.bootstrap.clone().into_os_string(),
+            ),
+            (
+                OsString::from(NATIVE_CARGO_VARIABLE),
+                fixture.cargo.clone().into_os_string(),
+            ),
+            (
+                OsString::from(NATIVE_RUSTC_VARIABLE),
+                fixture.rustc.clone().into_os_string(),
+            ),
+            (
+                OsString::from(NATIVE_RUSTDOC_VARIABLE),
+                fixture.rustdoc.clone().into_os_string(),
+            ),
+        ],
+    )
+    .expect("explicit native toolchain admits a repository without a declaration");
+
+    assert_eq!(host.cargo, fs::canonicalize(&fixture.cargo).unwrap());
+    assert_eq!(host.rustc, fs::canonicalize(&fixture.rustc).unwrap());
+    assert_eq!(host.rustdoc, fs::canonicalize(&fixture.rustdoc).unwrap());
+}
+
+#[test]
 fn partial_native_toolchain_authority_is_refused() {
     let fixture = Fixture::new();
     let error = Host::from_environment(
@@ -664,6 +698,49 @@ fn tracked_toolchain_resolves_the_complete_trio_through_exact_rustup() {
         },
     )
     .expect("tracked toolchain resolves one native trio");
+    assert_eq!(resolved.cargo, fs::canonicalize(&fixture.cargo).unwrap());
+    assert_eq!(resolved.rustc, fs::canonicalize(&fixture.rustc).unwrap());
+    assert_eq!(
+        resolved.rustdoc,
+        fs::canonicalize(&fixture.rustdoc).unwrap()
+    );
+}
+
+#[test]
+fn absent_declaration_uses_the_repositorys_ambient_rustup_selection() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.repository.join("rust-toolchain.toml"))
+        .expect("remove tracked toolchain declaration");
+    let bin = fixture.bootstrap.join("bin");
+    fs::create_dir(&bin).expect("create bootstrap bin");
+    let rustup = bin.join("rustup");
+    write_executable(&rustup, "#!/bin/sh\nexit 0\n");
+    let entries = [(
+        OsString::from("HOME"),
+        fixture.root.clone().into_os_string(),
+    )]
+    .into_iter()
+    .collect();
+
+    let resolved = resolve_ambient_toolchain(
+        &fixture.repository,
+        &fixture.bootstrap,
+        &entries,
+        |asked, home, repository, override_toolchain, tool| {
+            assert_eq!(asked, fs::canonicalize(&rustup).unwrap());
+            assert_eq!(home, fixture.root.join(".rustup"));
+            assert_eq!(repository, fixture.repository);
+            assert_eq!(override_toolchain, None);
+            Ok(match tool {
+                "cargo" => fixture.cargo.clone(),
+                "rustc" => fixture.rustc.clone(),
+                "rustdoc" => fixture.rustdoc.clone(),
+                other => panic!("rustup was asked for {other}"),
+            })
+        },
+    )
+    .expect("ambient rustup selection resolves one native trio");
+
     assert_eq!(resolved.cargo, fs::canonicalize(&fixture.cargo).unwrap());
     assert_eq!(resolved.rustc, fs::canonicalize(&fixture.rustc).unwrap());
     assert_eq!(

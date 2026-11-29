@@ -626,31 +626,41 @@ fn resolve_native_toolchain(
             PathBuf::from(declared[1].expect("complete native trio has rustc")),
             PathBuf::from(declared[2].expect("complete native trio has rustdoc")),
         )?
-    } else {
+    } else if let Some(tracked) = &tracked {
         resolve_tracked_toolchain(&tracked.channel, bootstrap_home, entries, rustup_which)?
+    } else {
+        resolve_ambient_toolchain(repository, bootstrap_home, entries, rustup_which_ambient)?
     };
-    targets::admit(
-        &tracked.channel,
-        &tracked.targets,
-        &toolchain.rustc,
-        &BootstrapRustup {
-            bootstrap_home,
-            entries,
-        },
-    )?;
+    if let Some(tracked) = tracked {
+        targets::admit(
+            &tracked.channel,
+            &tracked.targets,
+            &toolchain.rustc,
+            &BootstrapRustup {
+                bootstrap_home,
+                entries,
+            },
+        )?;
+    }
     Ok(toolchain)
 }
 
-/// Read the repository's `rust-toolchain.toml`: its release and its targets.
-fn read_tracked_toolchain(repository: &Path) -> Result<TrackedToolchainBody, IsolationError> {
+/// Read the repository's optional `rust-toolchain.toml`: its release and targets.
+fn read_tracked_toolchain(
+    repository: &Path,
+) -> Result<Option<TrackedToolchainBody>, IsolationError> {
     let declaration = repository.join("rust-toolchain.toml");
-    let bytes = fs::read(&declaration).map_err(|error| {
-        IsolationError::io(
-            "cargo-isolation::tracked-toolchain-unavailable",
-            &declaration,
-            error,
-        )
-    })?;
+    let bytes = match fs::read(&declaration) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(IsolationError::io(
+                "cargo-isolation::tracked-toolchain-unavailable",
+                &declaration,
+                error,
+            ));
+        }
+    };
     let text = std::str::from_utf8(&bytes).map_err(|error| {
         IsolationError::new(
             "cargo-isolation::tracked-toolchain-invalid",
@@ -669,7 +679,7 @@ fn read_tracked_toolchain(repository: &Path) -> Result<TrackedToolchainBody, Iso
             format!("{} declares an empty channel", declaration.display()),
         ));
     }
-    Ok(tracked.toolchain)
+    Ok(Some(tracked.toolchain))
 }
 
 /// Resolve the tracked channel's trio through the bootstrap home's own rustup.
@@ -690,6 +700,46 @@ where
         which(&rustup, &rustup_home, channel, "cargo")?,
         which(&rustup, &rustup_home, channel, "rustc")?,
         which(&rustup, &rustup_home, channel, "rustdoc")?,
+    )
+}
+
+/// Resolve the repository's ordinary rustup selection when it has no tracked
+/// toolchain declaration.
+fn resolve_ambient_toolchain<W>(
+    repository: &Path,
+    bootstrap_home: &Path,
+    entries: &std::collections::BTreeMap<OsString, OsString>,
+    which: W,
+) -> Result<NativeToolchain, IsolationError>
+where
+    W: Fn(&Path, &Path, &Path, Option<&OsStr>, &str) -> Result<PathBuf, IsolationError>,
+{
+    let (rustup, rustup_home) = bootstrap_rustup(bootstrap_home, entries)?;
+    let override_toolchain = entries
+        .get(OsStr::new("RUSTUP_TOOLCHAIN"))
+        .map(OsString::as_os_str);
+    NativeToolchain::admit(
+        which(
+            &rustup,
+            &rustup_home,
+            repository,
+            override_toolchain,
+            "cargo",
+        )?,
+        which(
+            &rustup,
+            &rustup_home,
+            repository,
+            override_toolchain,
+            "rustc",
+        )?,
+        which(
+            &rustup,
+            &rustup_home,
+            repository,
+            override_toolchain,
+            "rustdoc",
+        )?,
     )
 }
 
@@ -777,11 +827,63 @@ fn rustup_which(
                 error,
             )
         })?;
+    rustup_which_path(
+        output,
+        rustup,
+        tool,
+        "cargo-isolation::tracked-toolchain-resolution-failed",
+        &format!("tracked channel {channel:?}"),
+    )
+}
+
+fn rustup_which_ambient(
+    rustup: &Path,
+    rustup_home: &Path,
+    repository: &Path,
+    override_toolchain: Option<&OsStr>,
+    tool: &str,
+) -> Result<PathBuf, IsolationError> {
+    let mut command = Command::new(rustup);
+    command
+        .args(["which", tool])
+        .current_dir(repository)
+        .env_clear()
+        .env("RUSTUP_HOME", rustup_home);
+    if let Some(toolchain) = override_toolchain {
+        command.env("RUSTUP_TOOLCHAIN", toolchain);
+    }
+    let output = command.output().map_err(|error| {
+        IsolationError::io(
+            "cargo-isolation::ambient-toolchain-resolution-failed",
+            rustup,
+            error,
+        )
+    })?;
+    let selection = override_toolchain.map_or_else(
+        || "the repository's ambient rustup selection".to_owned(),
+        |toolchain| format!("RUSTUP_TOOLCHAIN={toolchain:?}"),
+    );
+    rustup_which_path(
+        output,
+        rustup,
+        tool,
+        "cargo-isolation::ambient-toolchain-resolution-failed",
+        &selection,
+    )
+}
+
+fn rustup_which_path(
+    output: std::process::Output,
+    rustup: &Path,
+    tool: &str,
+    reason: &'static str,
+    selection: &str,
+) -> Result<PathBuf, IsolationError> {
     if !output.status.success() {
         return Err(IsolationError::new(
-            "cargo-isolation::tracked-toolchain-resolution-failed",
+            reason,
             format!(
-                "{} could not resolve {tool} for tracked channel {channel:?}: {}",
+                "{} could not resolve {tool} for {selection}: {}",
                 rustup.display(),
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
@@ -796,9 +898,9 @@ fn rustup_which(
     }
     if bytes.is_empty() {
         return Err(IsolationError::new(
-            "cargo-isolation::tracked-toolchain-resolution-failed",
+            reason,
             format!(
-                "{} returned no path for {tool} in tracked channel {channel:?}",
+                "{} returned no path for {tool} in {selection}",
                 rustup.display()
             ),
         ));
@@ -808,7 +910,7 @@ fn rustup_which(
     #[cfg(windows)]
     let path = PathBuf::from(String::from_utf8(bytes).map_err(|error| {
         IsolationError::new(
-            "cargo-isolation::tracked-toolchain-resolution-failed",
+            reason,
             format!("{rustup:?} returned a non-UTF-8 {tool} path: {error}"),
         )
     })?);
