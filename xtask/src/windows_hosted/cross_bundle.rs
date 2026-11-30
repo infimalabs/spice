@@ -206,12 +206,7 @@ fn admitted_proof_image(
                 inspected.trim()
             ));
         };
-        if *identity != manifest.proof_identity {
-            return Err(format!(
-                "pulled image identity differs: expected {}, observed {identity}",
-                manifest.proof_identity
-            ));
-        }
+        admit_pulled_identity(identity, &manifest.proof_identity, &manifest.proof_manifest)?;
         if (*architecture, *os) != ("amd64", "linux") {
             return Err(format!(
                 "pulled image platform differs: expected amd64 linux, observed {architecture} {os}"
@@ -268,6 +263,26 @@ fn admit_resolution(resolution: &[u8], manifest: &ResultManifest) -> Result<(), 
     }
     Ok(())
 }
+
+/// Admit the identity Docker reports for the proof image pulled as
+/// `proof_manifest`. The classic image store reports the configuration digest
+/// `proof_identity`; the containerd image store reports the digest of the
+/// pulled manifest itself. Either is exact only because the registry resolution
+/// admitted in the same operation bound `proof_manifest` to `proof_identity`.
+fn admit_pulled_identity(
+    observed: &str,
+    proof_identity: &str,
+    proof_manifest: &str,
+) -> Result<(), String> {
+    if observed == proof_identity || observed == proof_manifest {
+        return Ok(());
+    }
+    Err(format!(
+        "pulled image identity differs: expected configuration {proof_identity} or manifest \
+         {proof_manifest}, observed {observed}"
+    ))
+}
+
 fn prepared_artifact(
     operation: &str,
     runtime: Duration,
@@ -444,4 +459,23 @@ fn pinned(
         stage,
         battery,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::admit_pulled_identity;
+
+    const CONFIG: &str = "sha256:190cee";
+    const MANIFEST: &str = "sha256:eb8522";
+
+    #[test]
+    fn pulled_identity_is_admitted_under_either_image_store() {
+        assert_eq!(admit_pulled_identity(CONFIG, CONFIG, MANIFEST), Ok(()));
+        assert_eq!(admit_pulled_identity(MANIFEST, CONFIG, MANIFEST), Ok(()));
+    }
+
+    #[test]
+    fn pulled_identity_refuses_any_other_image() {
+        assert!(admit_pulled_identity("sha256:0ther", CONFIG, MANIFEST).is_err());
+    }
 }
