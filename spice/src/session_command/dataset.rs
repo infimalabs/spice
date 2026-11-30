@@ -543,6 +543,9 @@ fn reduce_event(
         Event::Session(_) | Event::SignOut(_) => {}
         Event::Prose(prose) => reduce_prose(record, prose, storage, work, at)?,
         Event::StreamedProse(_) => {}
+        // Reasoning is private provider material. It advances turn activity but
+        // never enters messages, compaction context, residues, or any report
+        // projection consumed by the CLI and spice:// session reads.
         Event::Reasoning(_) => {
             let index = ensure_turn(
                 storage.dataset,

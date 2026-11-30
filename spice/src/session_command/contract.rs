@@ -14,6 +14,7 @@ mod authority;
 mod compaction_authority;
 mod explicit_files;
 mod message_shape;
+mod privacy;
 mod recovery;
 mod window_planner;
 
