@@ -1007,9 +1007,10 @@ five-minute process-group deadline; expiry kills and reaps only that child,
 refuses without retry, and leaves any provider run whole for exact attachment.
 Target-prefixed phase, progress, completion, and failure lines preserve the
 observation boundary even when the provider CLI emits nothing. Observer and
-transport commands retain protocol stdout for admission while forwarding every
-other stdout byte and all stderr into that coordinator log. A deadline or
-output-bound refusal forwards every byte captured before it returns. Spent
+transport commands retain protocol stdout for admission while routing every
+other child stdout byte followed by all child stderr to the coordinator's
+diagnostic stderr. A deadline or output-bound refusal routes every captured
+byte to that diagnostic channel before it returns. Spent
 quota waits for its announced reset.
 
 Every provider preflight and native stage re-enters without redispatch through

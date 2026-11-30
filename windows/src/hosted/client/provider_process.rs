@@ -183,21 +183,19 @@ where
 }
 
 fn forward_failure_output(stdout: &[u8], stderr: &[u8]) -> Result<(), WindowsHostedError> {
-    let mut stdout_writer = io::stdout().lock();
-    let mut stderr_writer = io::stderr().lock();
-    forward_failure_output_to(stdout, stderr, &mut stdout_writer, &mut stderr_writer)
+    let mut diagnostics = io::stderr().lock();
+    forward_failure_output_to(stdout, stderr, &mut diagnostics)
 }
 
 pub(super) fn forward_failure_output_to(
     stdout: &[u8],
     stderr: &[u8],
-    stdout_writer: &mut impl Write,
-    stderr_writer: &mut impl Write,
+    diagnostics: &mut impl Write,
 ) -> Result<(), WindowsHostedError> {
-    stdout_writer
+    diagnostics
         .write_all(stdout)
         .map_err(WindowsHostedError::Output)?;
-    stderr_writer
+    diagnostics
         .write_all(stderr)
         .map_err(WindowsHostedError::Output)
 }

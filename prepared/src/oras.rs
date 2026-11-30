@@ -183,15 +183,23 @@ fn forward_captured_output(
     output: &Output,
     stdout: CapturedStdout,
 ) -> Result<(), PreparedArtifactError> {
-    let (stdout, stderr) = captured_diagnostics(&output.stdout, &output.stderr, stdout);
+    let mut diagnostics = io::stderr().lock();
+    forward_captured_output_to(&output.stdout, &output.stderr, stdout, &mut diagnostics)
+}
+
+fn forward_captured_output_to(
+    stdout: &[u8],
+    stderr: &[u8],
+    capture: CapturedStdout,
+    diagnostics: &mut impl Write,
+) -> Result<(), PreparedArtifactError> {
+    let (stdout, stderr) = captured_diagnostics(stdout, stderr, capture);
     if let Some(stdout) = stdout {
-        io::stdout()
-            .lock()
+        diagnostics
             .write_all(stdout)
             .map_err(PreparedArtifactError::Output)?;
     }
-    io::stderr()
-        .lock()
+    diagnostics
         .write_all(stderr)
         .map_err(PreparedArtifactError::Output)
 }
@@ -327,21 +335,19 @@ fn bounded_output(
 }
 
 fn forward_failure_output(stdout: &[u8], stderr: &[u8]) -> Result<(), PreparedArtifactError> {
-    let mut stdout_writer = io::stdout().lock();
-    let mut stderr_writer = io::stderr().lock();
-    forward_failure_output_to(stdout, stderr, &mut stdout_writer, &mut stderr_writer)
+    let mut diagnostics = io::stderr().lock();
+    forward_failure_output_to(stdout, stderr, &mut diagnostics)
 }
 
 fn forward_failure_output_to(
     stdout: &[u8],
     stderr: &[u8],
-    stdout_writer: &mut impl Write,
-    stderr_writer: &mut impl Write,
+    diagnostics: &mut impl Write,
 ) -> Result<(), PreparedArtifactError> {
-    stdout_writer
+    diagnostics
         .write_all(stdout)
         .map_err(PreparedArtifactError::Output)?;
-    stderr_writer
+    diagnostics
         .write_all(stderr)
         .map_err(PreparedArtifactError::Output)
 }
@@ -655,29 +661,31 @@ mod tests {
     }
 
     #[test]
-    fn transport_diagnostics_preserve_protocol_stdout_and_forward_every_stderr() {
+    fn transport_diagnostics_never_enter_protocol_stdout() {
         let stdout = b"{\"digest\":\"sha256:00\"}";
         let stderr = b"registry warning\n";
-        let (protocol_stdout, protocol_stderr) =
-            captured_diagnostics(stdout, stderr, CapturedStdout::Protocol);
-        assert_eq!(protocol_stdout, None);
-        assert_eq!(protocol_stderr, stderr);
+        let mut diagnostics = Vec::new();
 
-        let (diagnostic_stdout, diagnostic_stderr) =
-            captured_diagnostics(stdout, stderr, CapturedStdout::Diagnostic);
-        assert_eq!(diagnostic_stdout, Some(stdout.as_slice()));
-        assert_eq!(diagnostic_stderr, stderr);
+        assert_eq!(
+            captured_diagnostics(stdout, stderr, CapturedStdout::Protocol).0,
+            None
+        );
+        forward_captured_output_to(stdout, stderr, CapturedStdout::Protocol, &mut diagnostics)
+            .unwrap();
+        assert_eq!(diagnostics, stderr);
+
+        diagnostics.clear();
+        forward_captured_output_to(stdout, stderr, CapturedStdout::Diagnostic, &mut diagnostics)
+            .unwrap();
+        assert_eq!(diagnostics, [stdout.as_slice(), stderr.as_slice()].concat());
     }
 
     #[test]
-    fn failed_transport_commands_forward_protocol_stdout_and_stderr() {
+    fn failed_transport_diagnostics_use_one_diagnostic_writer() {
         let stdout = b"partial registry response";
         let stderr = b"registry diagnostic";
-        let mut forwarded_stdout = Vec::new();
-        let mut forwarded_stderr = Vec::new();
-        forward_failure_output_to(stdout, stderr, &mut forwarded_stdout, &mut forwarded_stderr)
-            .unwrap();
-        assert_eq!(forwarded_stdout, stdout);
-        assert_eq!(forwarded_stderr, stderr);
+        let mut diagnostics = Vec::new();
+        forward_failure_output_to(stdout, stderr, &mut diagnostics).unwrap();
+        assert_eq!(diagnostics, [stdout.as_slice(), stderr.as_slice()].concat());
     }
 }
