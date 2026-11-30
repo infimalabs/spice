@@ -14,12 +14,13 @@ boundaries.
 ### Workflow families name authority, not implementation
 
 GitHub Actions display names share the `Release` family and then state the
-authority they exercise in three space-delimited sections. `Platform staging`
-contains equal Linux, macOS, and Windows siblings. `Orchestration` prepares or
-publishes a release. `Support` produces release inputs and the proof image,
-while `Verification` and `Maintenance` identify symbol and artifact work. A
-runner operating system, container, hosted executor, or package store remains an
-implementation detail even when it happens to match a product platform.
+authority they exercise in two more single words, one per hierarchy level,
+separated by spaces. `Staging` contains equal Linux, macOS, and Windows
+siblings. `Orchestration` prepares or publishes a release. `Support` produces
+release inputs and the proof image, while `Verification` and `Maintenance`
+identify symbol and artifact work. A runner operating system, container, hosted
+executor, or package store remains an implementation detail even when it
+happens to match a product platform.
 
 The workflow file paths remain stable because signer-workflow attestations,
 provider admission, and retained prepared objects bind those paths. UI names
