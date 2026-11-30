@@ -85,8 +85,16 @@ fetch_releases "$scratch/releases.json"
 # env-policy: allow
 jq -e --arg mode locators -f "$policy" "$locators" > "$scratch/declared-locators.json"
 # env-policy: allow
-jq -e --arg mode add-locator --arg tag "$proof_tag" -f "$policy" \
-  "$scratch/declared-locators.json" > "$scratch/locators.json"
+if jq -e --arg tag "$proof_tag" \
+  'any(.[]; .metadata.container.tags | index($tag) != null)' \
+  "$scratch/versions.json" > /dev/null; then
+  # env-policy: allow
+  jq -e --arg mode add-locator --arg tag "$proof_tag" -f "$policy" \
+    "$scratch/declared-locators.json" > "$scratch/locators.json"
+else
+  # env-policy: allow
+  cp "$scratch/declared-locators.json" "$scratch/locators.json"
+fi
 
 # env-policy: allow
 printf '[]\n' > "$scratch/legacy-releases.json"
