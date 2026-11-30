@@ -14,7 +14,9 @@ use serde::Deserialize;
 use wire::Digest;
 use wire::manifest::{ReleaseTarget, TargetPayload};
 
-use super::{WindowsHostedError, command, linux, successful_text};
+use super::{
+    CapturedStdout, VisibleOperation, WindowsHostedError, linux, successful_text, visible_command,
+};
 use crate::hosted::{CANVAS_ARTIFACT_PREFIX, CanvasPin};
 
 const LINUX_TARGET: ReleaseTarget = ReleaseTarget::X86_64UnknownLinuxMusl;
@@ -89,18 +91,21 @@ pub(super) fn locate(
         )));
     }
     let name = format!("{CANVAS_ARTIFACT_PREFIX}{}", payload.canvas);
-    let listed = successful_text(
-        "canvas artifact lookup",
-        command(
-            root,
-            "gh",
-            [
-                OsString::from("api"),
-                OsString::from(format!(
-                    "repos/{repository}/actions/artifacts?name={name}&per_page={ARTIFACT_PAGE}"
-                )),
-            ],
-        )?,
+    let listed = visible_command(
+        root,
+        "gh",
+        [
+            OsString::from("api"),
+            OsString::from(format!(
+                "repos/{repository}/actions/artifacts?name={name}&per_page={ARTIFACT_PAGE}"
+            )),
+        ],
+        VisibleOperation::new(
+            LINUX_TARGET.as_str(),
+            "canvas artifact lookup",
+            CapturedStdout::Protocol,
+        ),
+        |output| successful_text("canvas artifact lookup", output),
     )?;
     let mut page: ArtifactPage =
         serde_json::from_str(&listed).map_err(WindowsHostedError::Decode)?;
@@ -150,16 +155,20 @@ fn provider_run(
     repository: &str,
     run_id: u64,
 ) -> Result<ProviderRun, WindowsHostedError> {
-    let observed = successful_text(
-        "canvas provider run lookup",
-        command(
-            root,
-            "gh",
-            [
-                OsString::from("api"),
-                OsString::from(format!("repos/{repository}/actions/runs/{run_id}")),
-            ],
-        )?,
+    let observed = visible_command(
+        root,
+        "gh",
+        [
+            OsString::from("api"),
+            OsString::from(format!("repos/{repository}/actions/runs/{run_id}")),
+        ],
+        VisibleOperation::new(
+            LINUX_TARGET.as_str(),
+            "canvas provider run lookup",
+            CapturedStdout::Protocol,
+        )
+        .with_run(run_id),
+        |output| successful_text("canvas provider run lookup", output),
     )?;
     serde_json::from_str(&observed).map_err(WindowsHostedError::Decode)
 }

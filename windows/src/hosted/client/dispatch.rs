@@ -4,7 +4,10 @@ use std::ffi::OsString;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{Cancellation, HostedRun, RunAuthority, WindowsHostedError, command_named, successful};
+use super::{
+    Cancellation, CapturedStdout, HostedRun, RunAuthority, VisibleOperation, WindowsHostedError,
+    successful, visible_command,
+};
 
 /// Provider reads admitted before a dispatched run is considered unavailable.
 const DISPATCH_READ_ATTEMPTS: usize = 5;
@@ -45,21 +48,22 @@ pub(super) fn await_readable(
 ) -> Result<(), WindowsHostedError> {
     let run_id = authority.run_id();
     let read = || {
-        successful(
-            "dispatched workflow visibility",
-            command_named(
-                run.root,
+        visible_command(
+            run.root,
+            "gh",
+            [
+                OsString::from("api"),
+                OsString::from("--silent"),
+                OsString::from(format!("repos/{}/actions/runs/{run_id}", run.repository)),
+            ],
+            VisibleOperation::new(
+                run.run_title_prefix,
                 "dispatched workflow visibility",
-                Some(run_id),
-                "gh",
-                [
-                    OsString::from("api"),
-                    OsString::from("--silent"),
-                    OsString::from(format!("repos/{}/actions/runs/{run_id}", run.repository)),
-                ],
-            )?,
+                CapturedStdout::Protocol,
+            )
+            .with_run(run_id),
+            |output| successful("dispatched workflow visibility", output).map(drop),
         )
-        .map(|_| ())
     };
     match bounded_read(
         DISPATCH_READ_ATTEMPTS,

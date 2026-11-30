@@ -1,7 +1,10 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{HostedRun, WindowsHostedError, attach, command_named, source};
+use super::{
+    CapturedStdout, HostedRun, VisibleOperation, WindowsHostedError, attach, source,
+    visible_command,
+};
 
 const BUILD_PROVENANCE_PREDICATE: &str = "https%3A%2F%2Fslsa.dev%2Fprovenance%2Fv1";
 
@@ -16,10 +19,8 @@ pub(super) fn verify_attestation(
 ) -> Result<String, WindowsHostedError> {
     let workflow_commit = attach::workflow_commit(run, workflow, run_id)?;
     require_attestation_bundle(run, run_id, path)?;
-    let verification = command_named(
+    visible_command(
         run.root,
-        "artifact attestation verification",
-        Some(run_id),
         "gh",
         [
             OsString::from("attestation"),
@@ -36,16 +37,26 @@ pub(super) fn verify_attestation(
             OsString::from("--deny-self-hosted-runners"),
             OsString::from("--format=json"),
         ],
+        VisibleOperation::new(
+            run.run_title_prefix,
+            "artifact attestation verification",
+            CapturedStdout::Diagnostic,
+        )
+        .with_run(run_id),
+        |verification| {
+            if verification.status.success() {
+                Ok(())
+            } else {
+                Err(WindowsHostedError::AttestationRefused {
+                    path: path.to_path_buf(),
+                    code: verification.status.code(),
+                    stdout: String::from_utf8_lossy(&verification.stdout).into_owned(),
+                    stderr: String::from_utf8_lossy(&verification.stderr).into_owned(),
+                })
+            }
+        },
     )?;
-    if verification.status.success() {
-        return Ok(workflow_commit);
-    }
-    Err(WindowsHostedError::AttestationRefused {
-        path: path.to_path_buf(),
-        code: verification.status.code(),
-        stdout: String::from_utf8_lossy(&verification.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&verification.stderr).into_owned(),
-    })
+    Ok(workflow_commit)
 }
 
 fn require_attestation_bundle(
@@ -58,33 +69,39 @@ fn require_attestation_bundle(
         "repos/{}/attestations/sha256:{digest}?per_page=1&predicate_type={BUILD_PROVENANCE_PREDICATE}",
         run.repository
     );
-    let lookup = command_named(
+    visible_command(
         run.root,
-        "artifact attestation lookup",
-        Some(run_id),
         "gh",
         [
             OsString::from("api"),
             OsString::from("--include"),
             OsString::from(endpoint),
         ],
-    )?;
-    if lookup.status.success() {
-        return Ok(());
-    }
-    let stdout = String::from_utf8_lossy(&lookup.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&lookup.stderr).into_owned();
-    if provider_http_status(&stdout) == Some(404) {
-        return Err(WindowsHostedError::AttestationPending {
-            path: path.to_path_buf(),
-        });
-    }
-    Err(WindowsHostedError::Command {
-        operation: "artifact attestation lookup",
-        code: lookup.status.code(),
-        stdout,
-        stderr,
-    })
+        VisibleOperation::new(
+            run.run_title_prefix,
+            "artifact attestation lookup",
+            CapturedStdout::Diagnostic,
+        )
+        .with_run(run_id),
+        |lookup| {
+            if lookup.status.success() {
+                return Ok(());
+            }
+            let stdout = String::from_utf8_lossy(&lookup.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&lookup.stderr).into_owned();
+            if provider_http_status(&stdout) == Some(404) {
+                return Err(WindowsHostedError::AttestationPending {
+                    path: path.to_path_buf(),
+                });
+            }
+            Err(WindowsHostedError::Command {
+                operation: "artifact attestation lookup",
+                code: lookup.status.code(),
+                stdout,
+                stderr,
+            })
+        },
+    )
 }
 
 fn provider_http_status(response: &str) -> Option<u16> {

@@ -11,8 +11,8 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::{
-    Cancellation, HostedRun, RunAuthority, WatchEvent, WindowsHostedError, command_named,
-    ownership, provider_command, quota, successful_text,
+    Cancellation, CapturedStdout, HostedRun, RunAuthority, VisibleOperation, WatchEvent,
+    WindowsHostedError, ownership, provider_command, quota, successful_text, visible_command,
 };
 
 /// Watcher restarts admitted while the provider reports the run unfinished.
@@ -134,25 +134,27 @@ pub(super) fn watch_run(
     eprintln!("{phase}: observing hosted provider run {run_id}");
     loop {
         let end = watch_once(run.root, run.repository, authority, cancellation)?;
-        let state = match run_state(run.root, run.repository, run_id) {
+        let state = match run_state(run.root, run.repository, run_id, phase) {
             Ok(state) => state,
             Err(error) => match state_error_action(&error) {
                 StateErrorAction::Refuse => return Err(error),
-                StateErrorAction::ProbeQuota => match quota::spent_until(run.root, Some(run_id))? {
-                    Some(reset) => {
-                        eprintln!(
-                            "{phase}: provider run {run_id} watcher yielded as {end:?}; shared quota is spent, waiting for reset at {reset}"
-                        );
-                        quota::await_reset(run.root, authority, reset, cancellation)?;
-                        continue;
+                StateErrorAction::ProbeQuota => {
+                    match quota::spent_until(run.root, Some(run_id), phase)? {
+                        Some(reset) => {
+                            eprintln!(
+                                "{phase}: provider run {run_id} watcher yielded as {end:?}; shared quota is spent, waiting for reset at {reset}"
+                            );
+                            quota::await_reset(run.root, authority, reset, cancellation)?;
+                            continue;
+                        }
+                        None => {
+                            eprintln!(
+                                "{phase}: provider run {run_id} exact-state refresh failed after {end:?}: {error}"
+                            );
+                            return Err(detached(error));
+                        }
                     }
-                    None => {
-                        eprintln!(
-                            "{phase}: provider run {run_id} exact-state refresh failed after {end:?}: {error}"
-                        );
-                        return Err(detached(error));
-                    }
-                },
+                }
             },
         };
         let conclusion = state.conclusion.as_deref().unwrap_or_default();
@@ -203,24 +205,26 @@ pub(super) fn watch_run(
     }
 }
 
-fn run_state(root: &Path, repository: &str, run_id: u64) -> Result<RunState, WindowsHostedError> {
-    let state = successful_text(
-        "workflow state",
-        command_named(
-            root,
-            "workflow state",
-            Some(run_id),
-            "gh",
-            [
-                OsString::from("run"),
-                OsString::from("view"),
-                OsString::from(run_id.to_string()),
-                OsString::from("--repo"),
-                OsString::from(repository),
-                OsString::from("--json"),
-                OsString::from("status,conclusion"),
-            ],
-        )?,
+fn run_state(
+    root: &Path,
+    repository: &str,
+    run_id: u64,
+    phase: &str,
+) -> Result<RunState, WindowsHostedError> {
+    let state = visible_command(
+        root,
+        "gh",
+        [
+            OsString::from("run"),
+            OsString::from("view"),
+            OsString::from(run_id.to_string()),
+            OsString::from("--repo"),
+            OsString::from(repository),
+            OsString::from("--json"),
+            OsString::from("status,conclusion"),
+        ],
+        VisibleOperation::new(phase, "workflow state", CapturedStdout::Protocol).with_run(run_id),
+        |output| successful_text("workflow state", output),
     )?;
     serde_json::from_str(&state).map_err(WindowsHostedError::Decode)
 }

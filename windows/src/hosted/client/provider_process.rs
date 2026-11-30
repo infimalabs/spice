@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
@@ -140,17 +141,12 @@ where
             "cannot wait for {operation} command {command:?}: {error}"
         ))
     })?;
-    if outcome
+    let truncated = outcome
         .stdout()
         .is_some_and(sill::CapturedOutput::truncated)
         || outcome
             .stderr()
-            .is_some_and(sill::CapturedOutput::truncated)
-    {
-        return Err(WindowsHostedError::ProviderResponse(format!(
-            "{operation} command {command:?} exceeded its {PROVIDER_OUTPUT_LIMIT} byte output bound"
-        )));
-    }
+            .is_some_and(sill::CapturedOutput::truncated);
     let status = outcome.completion().status();
     let stdout = outcome
         .stdout()
@@ -160,6 +156,14 @@ where
         .stderr()
         .map(|output| output.bytes().to_vec())
         .unwrap_or_default();
+    if truncated || !matches!(outcome.completion(), sill::Completion::Exited(_)) {
+        forward_failure_output(&stdout, &stderr)?;
+    }
+    if truncated {
+        return Err(WindowsHostedError::ProviderResponse(format!(
+            "{operation} command {command:?} exceeded its {PROVIDER_OUTPUT_LIMIT} byte output bound"
+        )));
+    }
     match outcome.completion() {
         sill::Completion::Exited(_) => Ok(Output {
             status,
@@ -176,4 +180,20 @@ where
             "{operation} command {command:?} was cancelled unexpectedly"
         ))),
     }
+}
+
+fn forward_failure_output(stdout: &[u8], stderr: &[u8]) -> Result<(), WindowsHostedError> {
+    let (stdout, stderr) = failure_diagnostics(stdout, stderr);
+    io::stdout()
+        .lock()
+        .write_all(stdout)
+        .map_err(WindowsHostedError::Output)?;
+    io::stderr()
+        .lock()
+        .write_all(stderr)
+        .map_err(WindowsHostedError::Output)
+}
+
+pub(super) fn failure_diagnostics<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> (&'a [u8], &'a [u8]) {
+    (stdout, stderr)
 }

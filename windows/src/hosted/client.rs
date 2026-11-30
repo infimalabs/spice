@@ -145,18 +145,21 @@ pub fn require_public_attestation_repository() -> Result<String, WindowsHostedEr
     let policy: Policy = toml::from_str(POLICY).map_err(WindowsHostedError::Policy)?;
     policy.admit()?;
     let root = workspace_root()?;
-    let visibility = successful_text(
-        "repository visibility",
-        command(
-            &root,
-            "gh",
-            [
-                OsString::from("api"),
-                OsString::from(format!("repos/{}", policy.repository)),
-                OsString::from("--jq"),
-                OsString::from(".visibility"),
-            ],
-        )?,
+    let visibility = visible_command(
+        &root,
+        "gh",
+        [
+            OsString::from("api"),
+            OsString::from(format!("repos/{}", policy.repository)),
+            OsString::from("--jq"),
+            OsString::from(".visibility"),
+        ],
+        VisibleOperation::new(
+            "Hosted provider preflight",
+            "repository visibility",
+            CapturedStdout::Protocol,
+        ),
+        |output| successful_text("repository visibility", output),
     )?;
     admit_public_attestation_visibility(&policy.repository, visibility.trim())?;
     Ok(policy.repository)
@@ -710,10 +713,9 @@ fn digest_file(domain: Domain, path: &Path) -> Result<Digest, WindowsHostedError
 }
 
 fn cancel_run(root: &Path, repository: &str, run_id: u64) -> Result<(), WindowsHostedError> {
-    let cancelled = command_named(
+    let phase = "Hosted provider cancellation";
+    let cancelled = visible_command(
         root,
-        "workflow cancellation",
-        Some(run_id),
         "gh",
         [
             OsString::from("run"),
@@ -722,15 +724,16 @@ fn cancel_run(root: &Path, repository: &str, run_id: u64) -> Result<(), WindowsH
             OsString::from("--repo"),
             OsString::from(repository),
         ],
+        VisibleOperation::new(phase, "workflow cancellation", CapturedStdout::Diagnostic)
+            .with_run(run_id),
+        Ok,
     )?;
     if cancelled.status.success() {
         // The cancellation request is asynchronous. Wait until the provider
         // reaches a terminal state before inventorying artifacts, otherwise a
         // late upload can race a currently empty inventory.
-        let _observed = command_named(
+        visible_command(
             root,
-            "workflow cancellation observation",
-            Some(run_id),
             "gh",
             [
                 OsString::from("run"),
@@ -741,28 +744,37 @@ fn cancel_run(root: &Path, repository: &str, run_id: u64) -> Result<(), WindowsH
                 OsString::from("--compact"),
                 OsString::from("--exit-status"),
             ],
+            VisibleOperation::new(
+                phase,
+                "workflow cancellation observation",
+                CapturedStdout::Diagnostic,
+            )
+            .with_run(run_id),
+            |_| Ok(()),
         )?;
     }
 
-    let status = successful_text(
-        "workflow state after cancellation",
-        command_named(
-            root,
+    let status = visible_command(
+        root,
+        "gh",
+        [
+            OsString::from("run"),
+            OsString::from("view"),
+            OsString::from(run_id.to_string()),
+            OsString::from("--repo"),
+            OsString::from(repository),
+            OsString::from("--json"),
+            OsString::from("status"),
+            OsString::from("--jq"),
+            OsString::from(".status"),
+        ],
+        VisibleOperation::new(
+            phase,
             "workflow state after cancellation",
-            Some(run_id),
-            "gh",
-            [
-                OsString::from("run"),
-                OsString::from("view"),
-                OsString::from(run_id.to_string()),
-                OsString::from("--repo"),
-                OsString::from(repository),
-                OsString::from("--json"),
-                OsString::from("status"),
-                OsString::from("--jq"),
-                OsString::from(".status"),
-            ],
-        )?,
+            CapturedStdout::Protocol,
+        )
+        .with_run(run_id),
+        |output| successful_text("workflow state after cancellation", output),
     )?;
     if status.trim() == "completed" {
         Ok(())
@@ -1001,28 +1013,32 @@ fn visible_output<T>(
         phase,
         operation,
         stdout,
-        ..
+        run_id,
     } = visible;
     let phase = phase.trim_end_matches(" · ");
-    eprintln!("{phase}: {operation} started");
+    let subject = run_id.map_or_else(
+        || phase.to_owned(),
+        |run_id| format!("{phase} run {run_id}"),
+    );
+    eprintln!("{subject}: {operation} started");
     let output = match launch() {
         Ok(output) => output,
         Err(error) => {
-            eprintln!("{phase}: {operation} failed: {error}");
+            eprintln!("{subject}: {operation} failed: {error}");
             return Err(error);
         }
     };
     if let Err(error) = forward_captured_output(&output, stdout) {
-        eprintln!("{phase}: {operation} failed: {error}");
+        eprintln!("{subject}: {operation} failed: {error}");
         return Err(error);
     }
     match finish(output) {
         Ok(value) => {
-            eprintln!("{phase}: {operation} completed");
+            eprintln!("{subject}: {operation} completed");
             Ok(value)
         }
         Err(error) => {
-            eprintln!("{phase}: {operation} failed: {error}");
+            eprintln!("{subject}: {operation} failed: {error}");
             Err(error)
         }
     }

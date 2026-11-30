@@ -15,7 +15,10 @@ use serde::de::DeserializeOwned;
 
 use super::source::PreparedSource;
 use super::transport::{self, Transport};
-use super::{HostedRun, WindowsHostedError, challenge, command, successful_text};
+use super::{
+    CapturedStdout, HostedRun, VisibleOperation, WindowsHostedError, challenge, successful_text,
+    visible_command,
+};
 
 /// Which provider run a hosted stage re-enters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,18 +70,24 @@ pub(super) fn attach_run(
     let candidates = match attach {
         Attach::Run(run_id) => vec![api(
             root,
+            run_title_prefix,
+            Some(run_id),
             format!("repos/{repository}/actions/runs/{run_id}"),
         )?],
         Attach::Sole => {
             let file = workflow.rsplit('/').next().unwrap_or(workflow);
             let runs: RunPage = api(
                 root,
+                run_title_prefix,
+                None,
                 format!(
                     "repos/{repository}/actions/workflows/{file}/runs?event=workflow_dispatch&per_page=100"
                 ),
             )?;
             let artifacts: ArtifactPage = api(
                 root,
+                run_title_prefix,
+                None,
                 format!("repos/{repository}/actions/artifacts?per_page=100"),
             )?;
             unretired(runs.workflow_runs, &artifacts.artifacts, &[])
@@ -182,18 +191,24 @@ pub(super) fn attach(
     let candidates = match attach {
         Attach::Run(run_id) => vec![api(
             root,
+            super::RUN_TITLE_PREFIX,
+            Some(run_id),
             format!("repos/{repository}/actions/runs/{run_id}"),
         )?],
         Attach::Sole => {
             let file = workflow.rsplit('/').next().unwrap_or(workflow);
             let runs: RunPage = api(
                 root,
+                super::RUN_TITLE_PREFIX,
+                None,
                 format!(
                     "repos/{repository}/actions/workflows/{file}/runs?event=workflow_dispatch&per_page=100"
                 ),
             )?;
             let artifacts: ArtifactPage = api(
                 root,
+                super::RUN_TITLE_PREFIX,
+                None,
                 format!("repos/{repository}/actions/artifacts?per_page=100"),
             )?;
             let releases = transport::releases(root, repository)?;
@@ -316,6 +331,8 @@ pub(super) fn workflow_blob(
     }
     let content: Content = api(
         root,
+        workflow,
+        None,
         format!("repos/{repository}/contents/{workflow}?ref={commit}"),
     )?;
     Ok(content.sha)
@@ -350,7 +367,12 @@ pub(super) fn branch_commit(
     struct Commit {
         sha: String,
     }
-    let commit: Commit = api(root, format!("repos/{repository}/commits/{branch}"))?;
+    let commit: Commit = api(
+        root,
+        "Release provider branch",
+        None,
+        format!("repos/{repository}/commits/{branch}"),
+    )?;
     Ok(commit.sha)
 }
 
@@ -389,6 +411,8 @@ pub(super) fn workflow_commit(
 ) -> Result<String, WindowsHostedError> {
     let provider: ProviderRun = api(
         run.root,
+        run.run_title_prefix,
+        Some(run_id),
         format!("repos/{}/actions/runs/{run_id}", run.repository),
     )?;
     let observed = admit_run(&provider, workflow, run.branch, run.run_title_prefix)
@@ -443,10 +467,23 @@ fn is_object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(super) fn api<T: DeserializeOwned>(root: &Path, path: String) -> Result<T, WindowsHostedError> {
-    let response = successful_text(
-        "provider run inspection",
-        command(root, "gh", [OsString::from("api"), OsString::from(path)])?,
+pub(super) fn api<T: DeserializeOwned>(
+    root: &Path,
+    phase: &str,
+    run_id: Option<u64>,
+    path: String,
+) -> Result<T, WindowsHostedError> {
+    let visible = VisibleOperation::new(phase, "provider run inspection", CapturedStdout::Protocol);
+    let visible = match run_id {
+        Some(run_id) => visible.with_run(run_id),
+        None => visible,
+    };
+    let response = visible_command(
+        root,
+        "gh",
+        [OsString::from("api"), OsString::from(path)],
+        visible,
+        |output| successful_text("provider run inspection", output),
     )?;
     serde_json::from_str(&response).map_err(WindowsHostedError::Decode)
 }

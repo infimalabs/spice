@@ -286,17 +286,12 @@ fn bounded_output(
             "cannot wait for {operation} command {command:?}: {error}"
         ))
     })?;
-    if outcome
+    let truncated = outcome
         .stdout()
         .is_some_and(sill::CapturedOutput::truncated)
         || outcome
             .stderr()
-            .is_some_and(sill::CapturedOutput::truncated)
-    {
-        return Err(PreparedArtifactError::Provision(format!(
-            "{operation} command {command:?} exceeded its {TRANSPORT_OUTPUT_LIMIT} byte output bound"
-        )));
-    }
+            .is_some_and(sill::CapturedOutput::truncated);
     let status = outcome.completion().status();
     let stdout = outcome
         .stdout()
@@ -306,6 +301,14 @@ fn bounded_output(
         .stderr()
         .map(|output| output.bytes().to_vec())
         .unwrap_or_default();
+    if truncated || !matches!(outcome.completion(), sill::Completion::Exited(_)) {
+        forward_failure_output(&stdout, &stderr)?;
+    }
+    if truncated {
+        return Err(PreparedArtifactError::Provision(format!(
+            "{operation} command {command:?} exceeded its {TRANSPORT_OUTPUT_LIMIT} byte output bound"
+        )));
+    }
     match outcome.completion() {
         sill::Completion::Exited(_) => Ok(Output {
             status,
@@ -321,6 +324,22 @@ fn bounded_output(
             "{operation} command {command:?} was cancelled unexpectedly"
         ))),
     }
+}
+
+fn forward_failure_output(stdout: &[u8], stderr: &[u8]) -> Result<(), PreparedArtifactError> {
+    let (stdout, stderr) = failure_diagnostics(stdout, stderr);
+    io::stdout()
+        .lock()
+        .write_all(stdout)
+        .map_err(PreparedArtifactError::Output)?;
+    io::stderr()
+        .lock()
+        .write_all(stderr)
+        .map_err(PreparedArtifactError::Output)
+}
+
+fn failure_diagnostics<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> (&'a [u8], &'a [u8]) {
+    (stdout, stderr)
 }
 
 /// Build a command for the exact repository-pinned ORAS executable.
@@ -644,5 +663,15 @@ mod tests {
             captured_diagnostics(stdout, stderr, CapturedStdout::Diagnostic);
         assert_eq!(diagnostic_stdout, Some(stdout.as_slice()));
         assert_eq!(diagnostic_stderr, stderr);
+    }
+
+    #[test]
+    fn failed_transport_commands_forward_protocol_stdout_and_stderr() {
+        let stdout = b"partial registry response";
+        let stderr = b"registry diagnostic";
+        assert_eq!(
+            failure_diagnostics(stdout, stderr),
+            (stdout.as_slice(), stderr.as_slice())
+        );
     }
 }
