@@ -522,23 +522,26 @@ fn download_artifact(
         path: artifact_dir.clone(),
         source,
     })?;
-    successful(
-        "artifact download",
-        command(
-            run.root,
-            "gh",
-            [
-                OsString::from("run"),
-                OsString::from("download"),
-                OsString::from(run_id.to_string()),
-                OsString::from("--repo"),
-                OsString::from(run.repository),
-                OsString::from("--name"),
-                OsString::from(name),
-                OsString::from("--dir"),
-                artifact_dir.as_os_str().to_owned(),
-            ],
-        )?,
+    visible_command(
+        run.root,
+        "gh",
+        [
+            OsString::from("run"),
+            OsString::from("download"),
+            OsString::from(run_id.to_string()),
+            OsString::from("--repo"),
+            OsString::from(run.repository),
+            OsString::from("--name"),
+            OsString::from(name),
+            OsString::from("--dir"),
+            artifact_dir.as_os_str().to_owned(),
+        ],
+        VisibleOperation::new(
+            run.run_title_prefix,
+            "artifact download",
+            CapturedStdout::Diagnostic,
+        ),
+        |output| successful("artifact download", output),
     )?;
     Ok(artifact_dir)
 }
@@ -952,6 +955,140 @@ where
             program: program.to_owned(),
             source,
         })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CapturedStdout {
+    Protocol,
+    Diagnostic,
+}
+
+#[derive(Clone, Copy)]
+struct VisibleOperation<'a> {
+    phase: &'a str,
+    operation: &'static str,
+    stdout: CapturedStdout,
+}
+
+impl<'a> VisibleOperation<'a> {
+    fn new(phase: &'a str, operation: &'static str, stdout: CapturedStdout) -> Self {
+        Self {
+            phase,
+            operation,
+            stdout,
+        }
+    }
+}
+
+fn visible_command<I, T>(
+    root: &Path,
+    program: &str,
+    arguments: I,
+    visible: VisibleOperation<'_>,
+    finish: impl FnOnce(Output) -> Result<T, WindowsHostedError>,
+) -> Result<T, WindowsHostedError>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    visible_output(visible, || command(root, program, arguments), finish)
+}
+
+fn visible_command_with_input<I, T>(
+    root: &Path,
+    program: &str,
+    arguments: I,
+    input: Vec<u8>,
+    visible: VisibleOperation<'_>,
+    finish: impl FnOnce(Output) -> Result<T, WindowsHostedError>,
+) -> Result<T, WindowsHostedError>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    visible_output(
+        visible,
+        || command_with_input(root, program, arguments, input),
+        finish,
+    )
+}
+
+fn visible_output<T>(
+    visible: VisibleOperation<'_>,
+    launch: impl FnOnce() -> Result<Output, WindowsHostedError>,
+    finish: impl FnOnce(Output) -> Result<T, WindowsHostedError>,
+) -> Result<T, WindowsHostedError> {
+    let VisibleOperation {
+        phase,
+        operation,
+        stdout,
+    } = visible;
+    let phase = phase.trim_end_matches(" · ");
+    eprintln!("{phase}: {operation} started");
+    let output = match launch() {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("{phase}: {operation} failed: {error}");
+            return Err(error);
+        }
+    };
+    if let Err(error) = forward_captured_output(&output, stdout) {
+        eprintln!("{phase}: {operation} failed: {error}");
+        return Err(error);
+    }
+    match finish(output) {
+        Ok(value) => {
+            eprintln!("{phase}: {operation} completed");
+            Ok(value)
+        }
+        Err(error) => {
+            eprintln!("{phase}: {operation} failed: {error}");
+            Err(error)
+        }
+    }
+}
+
+fn forward_captured_output(
+    output: &Output,
+    stdout: CapturedStdout,
+) -> Result<(), WindowsHostedError> {
+    let (stdout, stderr) = captured_diagnostics(&output.stdout, &output.stderr, stdout);
+    if let Some(stdout) = stdout {
+        io::stdout()
+            .lock()
+            .write_all(stdout)
+            .map_err(WindowsHostedError::Output)?;
+    }
+    io::stderr()
+        .lock()
+        .write_all(stderr)
+        .map_err(WindowsHostedError::Output)
+}
+
+fn captured_diagnostics<'a>(
+    stdout: &'a [u8],
+    stderr: &'a [u8],
+    capture: CapturedStdout,
+) -> (Option<&'a [u8]>, &'a [u8]) {
+    let stdout = (capture == CapturedStdout::Diagnostic).then_some(stdout);
+    (stdout, stderr)
+}
+
+fn visible_transport_phase<T>(
+    run: &HostedRun<'_>,
+    operation: &'static str,
+    action: impl FnOnce() -> Result<T, WindowsHostedError>,
+) -> Result<T, WindowsHostedError> {
+    let phase = run.run_title_prefix.trim_end_matches(" · ");
+    eprintln!("{phase}: {operation} started");
+    match action() {
+        Ok(value) => {
+            eprintln!("{phase}: {operation} completed");
+            Ok(value)
+        }
+        Err(error) => {
+            eprintln!("{phase}: {operation} failed: {error}");
+            Err(error)
+        }
+    }
 }
 
 fn successful(operation: &'static str, output: Output) -> Result<Output, WindowsHostedError> {

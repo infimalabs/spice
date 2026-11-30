@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -75,43 +76,134 @@ enum OrasArchive {
     Zip,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CapturedStdout {
+    Protocol,
+    Diagnostic,
+}
+
 pub(super) fn run_oras(arguments: &[OsString]) -> Result<(), PreparedArtifactError> {
-    let output = oras(arguments)?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(classify_oras(arguments, output))
-    }
+    visible_oras(
+        None,
+        arguments,
+        "ORAS command",
+        CapturedStdout::Diagnostic,
+        |output| admitted_oras_output(arguments, output).map(drop),
+    )
 }
 
 pub(super) fn run_oras_in(
     directory: &Path,
     arguments: &[OsString],
 ) -> Result<(), PreparedArtifactError> {
-    let output = oras_command(arguments)?
-        .current_dir(directory)
-        .output()
-        .map_err(PreparedArtifactError::Launch)?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(classify_oras(arguments, output))
-    }
+    visible_oras(
+        Some(directory),
+        arguments,
+        "ORAS command",
+        CapturedStdout::Diagnostic,
+        |output| admitted_oras_output(arguments, output).map(drop),
+    )
 }
 
 pub(super) fn run_oras_stdout(arguments: &[OsString]) -> Result<Vec<u8>, PreparedArtifactError> {
-    let output = oras(arguments)?;
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(classify_oras(arguments, output))
+    visible_oras(
+        None,
+        arguments,
+        "ORAS protocol query",
+        CapturedStdout::Protocol,
+        |output| {
+            let output = admitted_oras_output(arguments, output)?;
+            Ok(output.stdout)
+        },
+    )
+}
+
+fn visible_oras<T>(
+    directory: Option<&Path>,
+    arguments: &[OsString],
+    operation: &'static str,
+    stdout: CapturedStdout,
+    finish: impl FnOnce(Output) -> Result<T, PreparedArtifactError>,
+) -> Result<T, PreparedArtifactError> {
+    visible_transport(
+        operation,
+        stdout,
+        || {
+            let mut command = oras_command(arguments)?;
+            if let Some(directory) = directory {
+                command.current_dir(directory);
+            }
+            command.output().map_err(PreparedArtifactError::Launch)
+        },
+        finish,
+    )
+}
+
+fn visible_transport<T>(
+    operation: &'static str,
+    stdout: CapturedStdout,
+    launch: impl FnOnce() -> Result<Output, PreparedArtifactError>,
+    finish: impl FnOnce(Output) -> Result<T, PreparedArtifactError>,
+) -> Result<T, PreparedArtifactError> {
+    eprintln!("Prepared artifact transport: {operation} started");
+    let output = match launch() {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("Prepared artifact transport: {operation} failed: {error}");
+            return Err(error);
+        }
+    };
+    if let Err(error) = forward_captured_output(&output, stdout) {
+        eprintln!("Prepared artifact transport: {operation} failed: {error}");
+        return Err(error);
+    }
+    match finish(output) {
+        Ok(value) => {
+            eprintln!("Prepared artifact transport: {operation} completed");
+            Ok(value)
+        }
+        Err(error) => {
+            eprintln!("Prepared artifact transport: {operation} failed: {error}");
+            Err(error)
+        }
     }
 }
 
-fn oras(arguments: &[OsString]) -> Result<Output, PreparedArtifactError> {
-    oras_command(arguments)?
-        .output()
-        .map_err(PreparedArtifactError::Launch)
+fn forward_captured_output(
+    output: &Output,
+    stdout: CapturedStdout,
+) -> Result<(), PreparedArtifactError> {
+    let (stdout, stderr) = captured_diagnostics(&output.stdout, &output.stderr, stdout);
+    if let Some(stdout) = stdout {
+        io::stdout()
+            .lock()
+            .write_all(stdout)
+            .map_err(PreparedArtifactError::Output)?;
+    }
+    io::stderr()
+        .lock()
+        .write_all(stderr)
+        .map_err(PreparedArtifactError::Output)
+}
+
+fn captured_diagnostics<'a>(
+    stdout: &'a [u8],
+    stderr: &'a [u8],
+    capture: CapturedStdout,
+) -> (Option<&'a [u8]>, &'a [u8]) {
+    let stdout = (capture == CapturedStdout::Diagnostic).then_some(stdout);
+    (stdout, stderr)
+}
+
+fn admitted_oras_output(
+    arguments: &[OsString],
+    output: Output,
+) -> Result<Output, PreparedArtifactError> {
+    if output.status.success() {
+        Ok(output)
+    } else {
+        Err(classify_oras(arguments, output))
+    }
 }
 
 fn oras_command(arguments: &[OsString]) -> Result<Command, PreparedArtifactError> {
@@ -212,24 +304,33 @@ fn download_oras_asset(path: &Path, asset: &OrasAsset) -> Result<(), PreparedArt
         source,
     })?;
     let endpoint = format!("repos/oras-project/oras/releases/assets/{}", asset.asset);
-    let result = Command::new("gh")
-        .args(["api", "-H", "Accept: application/octet-stream", &endpoint])
-        .stdout(Stdio::from(output))
-        .output()
-        .map_err(|error| {
-            PreparedArtifactError::Provision(format!(
-                "could not launch gh to fetch ORAS {ORAS_VERSION}: {error}"
-            ))
-        })?;
-    if !result.status.success() {
-        return Err(PreparedArtifactError::Provision(format!(
-            "gh refused ORAS {ORAS_VERSION} asset {} with {}: {}",
-            asset.asset,
-            result.status,
-            String::from_utf8_lossy(&result.stderr).trim()
-        )));
-    }
-    Ok(())
+    visible_transport(
+        "ORAS provision download",
+        CapturedStdout::Protocol,
+        || {
+            Command::new("gh")
+                .args(["api", "-H", "Accept: application/octet-stream", &endpoint])
+                .stdout(Stdio::from(output))
+                .output()
+                .map_err(|error| {
+                    PreparedArtifactError::Provision(format!(
+                        "could not launch gh to fetch ORAS {ORAS_VERSION}: {error}"
+                    ))
+                })
+        },
+        |result| {
+            if result.status.success() {
+                Ok(())
+            } else {
+                Err(PreparedArtifactError::Provision(format!(
+                    "gh refused ORAS {ORAS_VERSION} asset {} with {}: {}",
+                    asset.asset,
+                    result.status,
+                    String::from_utf8_lossy(&result.stderr).trim()
+                )))
+            }
+        },
+    )
 }
 
 fn extract_oras(
@@ -356,32 +457,31 @@ fn make_executable(_path: &Path) -> Result<(), PreparedArtifactError> {
 }
 
 pub(super) fn admit_oras_version() -> Result<(), PreparedArtifactError> {
-    let output = exact_oras_command()?
-        .arg("version")
-        .output()
-        .map_err(PreparedArtifactError::Launch)?;
-    if !output.status.success() {
-        return Err(PreparedArtifactError::Oras {
-            command: "oras version".to_owned(),
-            status: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let admitted = stdout.lines().any(|line| {
-        line.trim() == ORAS_VERSION
-            || line
-                .trim()
-                .strip_prefix("Version:")
-                .is_some_and(|version| version.trim() == ORAS_VERSION)
-    });
-    if !admitted {
-        return Err(PreparedArtifactError::Invalid(format!(
-            "oras must be exactly {ORAS_VERSION}, observed {}",
-            stdout.trim()
-        )));
-    }
-    Ok(())
+    let arguments = [OsString::from("version")];
+    visible_oras(
+        None,
+        &arguments,
+        "ORAS version admission",
+        CapturedStdout::Protocol,
+        |output| {
+            let output = admitted_oras_output(&arguments, output)?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let admitted = stdout.lines().any(|line| {
+                line.trim() == ORAS_VERSION
+                    || line
+                        .trim()
+                        .strip_prefix("Version:")
+                        .is_some_and(|version| version.trim() == ORAS_VERSION)
+            });
+            if !admitted {
+                return Err(PreparedArtifactError::Invalid(format!(
+                    "oras must be exactly {ORAS_VERSION}, observed {}",
+                    stdout.trim()
+                )));
+            }
+            Ok(())
+        },
+    )
 }
 
 fn classify_oras(arguments: &[OsString], output: Output) -> PreparedArtifactError {
@@ -416,5 +516,20 @@ mod tests {
         fs::write(&binary, b"not the admitted executable").unwrap();
         let error = admit_oras_binary(binary, current_oras_asset().unwrap()).unwrap_err();
         assert!(error.to_string().contains("differs from the admitted"));
+    }
+
+    #[test]
+    fn transport_diagnostics_preserve_protocol_stdout_and_forward_every_stderr() {
+        let stdout = b"{\"digest\":\"sha256:00\"}";
+        let stderr = b"registry warning\n";
+        let (protocol_stdout, protocol_stderr) =
+            captured_diagnostics(stdout, stderr, CapturedStdout::Protocol);
+        assert_eq!(protocol_stdout, None);
+        assert_eq!(protocol_stderr, stderr);
+
+        let (diagnostic_stdout, diagnostic_stderr) =
+            captured_diagnostics(stdout, stderr, CapturedStdout::Diagnostic);
+        assert_eq!(diagnostic_stdout, Some(stdout.as_slice()));
+        assert_eq!(diagnostic_stderr, stderr);
     }
 }

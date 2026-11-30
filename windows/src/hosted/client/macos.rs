@@ -13,7 +13,8 @@ use wire::{Digest, Domain};
 use super::{
     Attach, Cancellation, DeclaredSubjects, HostedRun, HostedSource, PreparedBundleTransport,
     ReleaseInputs, RunAuthority, Scratch, WindowsHostedError, drive, publish_artifacts,
-    require_public_attestation_repository, source, verify_attestation, watch_run, workspace_root,
+    require_public_attestation_repository, source, verify_attestation, visible_transport_phase,
+    watch_run, workspace_root,
 };
 
 const POLICY: &str = ::std::include_str!("../../../../dist/darwin/hosted.toml");
@@ -231,14 +232,16 @@ impl MacosCompletion<'_> {
         let run_id = authority.run_id();
         let attempt = super::prepared::published_attempt(self.run, run_id, FINALIZE_JOB)?;
         let artifact = self.scratch.join("artifact");
-        self.prepared_bundles
-            .fetch(
-                &self.policy.repository,
-                &self.prepared_bundle.attempt_tag(attempt),
-                &self.prepared_bundle.build_key,
-                &artifact,
-            )
-            .map_err(WindowsHostedError::ProviderResponse)?;
+        visible_transport_phase(self.run, "prepared bundle transport", || {
+            self.prepared_bundles
+                .fetch(
+                    &self.policy.repository,
+                    &self.prepared_bundle.attempt_tag(attempt),
+                    &self.prepared_bundle.build_key,
+                    &artifact,
+                )
+                .map_err(WindowsHostedError::ProviderResponse)
+        })?;
         let layout = StageLayout::new(artifact);
         let declared = DeclaredSubjects::load(self.run, WORKFLOW_PATH, run_id, &layout)?;
         declared.require_contract(
