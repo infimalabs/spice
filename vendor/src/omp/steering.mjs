@@ -9,8 +9,18 @@
 // transcript, attachments, and the steering flag on the persisted message are
 // left as they are.
 //
+// omp continues straight from a compaction summary, and a background notice
+// lands only after the next step ends. The same hook therefore closes the
+// latest summary's provider copy with the Spice skill reread, so the model
+// meets it at the compaction boundary before its first post-compaction step.
+//
 // Background notices replace one another by purpose while a step runs. The
 // SDK aside queue delivers their single batch before the next model step.
+const COMPACTION_NOTICE =
+  "Spice: the conversation was compacted here. Before any other tool or " +
+  "reply after this summary, read `spice://SKILL.md` with the read tool and " +
+  "follow it in full; then continue from this summary.";
+
 export default function (pi) {
   // RPC exposes steer/follow-up but not aside. This command bridges that one
   // SDK operation. Replacements remain local until the next step boundary.
@@ -73,11 +83,19 @@ export default function (pi) {
   });
   pi.on("turn_end", flush);
   pi.on("agent_end", flush);
-  pi.on("context", (event) => ({
-    messages: event.messages.map((message) =>
-      message.role === "user" && message.steering === true
-        ? { ...message, steering: false }
-        : message,
-    ),
-  }));
+  pi.on("context", (event) => {
+    const latest = event.messages.findLastIndex(
+      (message) => message.role === "compactionSummary",
+    );
+    return {
+      messages: event.messages.map((message, index) => {
+        if (index === latest) {
+          return { ...message, summary: `${message.summary}\n\n${COMPACTION_NOTICE}` };
+        }
+        return message.role === "user" && message.steering === true
+          ? { ...message, steering: false }
+          : message;
+      }),
+    };
+  });
 }

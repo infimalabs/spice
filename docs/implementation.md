@@ -56,7 +56,10 @@ queued instead of exposing its transient busy refusal. Other prompt refusals
 remain visible and state that no message was accepted. The steering extension
 coalesces background notices by purpose at each step boundary. A refused aside
 restores every unchanged purpose for the next boundary; a replacement or clear
-made while the send was in flight wins.
+made while the send was in flight wins. Because omp continues straight from a
+compaction summary, the extension also closes the provider copy of the latest
+summary with a fixed notice to read `spice://SKILL.md` before any other tool or
+reply; the persisted compaction entry keeps the summary omp wrote.
 
 Owners: [`vendor/src/omp.rs`](../vendor/src/omp.rs),
 [`vendor/src/omp/frame.rs`](../vendor/src/omp/frame.rs),
@@ -231,77 +234,6 @@ Owners: [`spice/src/extension.rs`](../spice/src/extension.rs),
 [`spice/src/cli/contracts/registry.rs`](../spice/src/cli/contracts/registry.rs),
 and [`spice/src/cli/mounts.rs`](../spice/src/cli/mounts.rs).
 
-## Windows development C toolchain
-
-The tracked Rust toolchain includes `x86_64-pc-windows-msvc`, but Windows
-development checks also require native C and assembly producers. The
-repository declares one Apple-silicon host toolchain in
-[`dist/windows/msvc.toml`](../dist/windows/msvc.toml): exact xwin and LLVM
-releases and executable hashes; one closure digest over every Homebrew dylib
-those LLVM tools load and every clang builtin header; the Visual Studio
-channel and package manifest hashes; and exact CRT and SDK selectors. Any
-other host that only materializes the CRT and SDK takes its exact xwin release,
-path, and hash from
-[`dist/windows/xwin-hosted.toml`](../dist/windows/xwin-hosted.toml), keyed
-by platform; a hosted release coordinator installs the pinned upstream x86_64
-Linux build there from its verified archive, and that file joins its
-generation digest.
-
-Microsoft licence acceptance stays out of the tracked toolchain declaration.
-The ignored local declaration names exactly one of two forms. On a release
-host, after recording an operator-authored directive that accepts the
-Microsoft Software License Terms for both the CRT and Windows SDK, write its
-steering key:
-
-```toml
-# dist/windows/msvc.local.toml
-operator_acceptance = "KEY"
-```
-
-The hosted release coordinator instead writes the acceptance statement held
-in the repository secret `WINDOWS_MSVC_ACCEPTANCE`, which only a repository
-administrator can set:
-
-```toml
-# dist/windows/msvc.local.toml
-statement = "I accept the Microsoft Software License Terms for the Microsoft CRT and Windows SDK"
-```
-
-After installing the declared Homebrew bottles (`xwin`, `llvm@20`, and
-`lld@20`), materialize the CRT and SDK with:
-
-```sh
-spice dev xtask -- windows-msvc
-```
-
-The command resolves a local key against the repository journal and requires
-its original record to be a principal holding the operator role; a statement
-stands as written. Either text must accept both named components; an absent,
-malformed, doubly named, non-operator, or unrelated acceptance refuses. It then
-verifies this host's pinned xwin before downloading Microsoft payloads,
-verifies both manifests before splatting, and publishes a read-only,
-content-addressed generation under the bootstrap Cargo home.
-
-A Cargo invocation selecting `x86_64-pc-windows-msvc` rehashes that
-generation, each pinned launcher, every non-platform dylib in its transitive
-load closure, and clang's complete builtin include tree before launch. macOS
-platform libraries stay covered by the signed system volume and dyld shared
-cache rather than mutable Homebrew paths. Only that target gets the `cl.exe`,
-`ml64.exe`, `lib.exe`, and `link.exe` wrappers: they resolve to the admitted
-clang-cl, llvm-ml, llvm-lib, and lld-link bytes, and both clang-cl and
-lld-link receive the admitted xwin `/winsysroot`, so final x64 executables
-link against the admitted CRT and SDK import libraries. Missing or changed
-bytes refuse rather than use Apple's compiler, ambient headers, or another
-toolchain.
-
-Those x64 executables run on the development host only inside the persistent
-Windows 11 ARM developer guest, as non-authoritative developer evidence; see
-[Persistent Windows 11 ARM developer guest](planes/distribution.md#persistent-windows-11-arm-developer-guest).
-
-Owners: [`spice/src/cargo_isolation/windows_msvc.rs`](../spice/src/cargo_isolation/windows_msvc.rs)
-for admission, materialization, verification, and Cargo binding, and
-[`xtask/src/windows_msvc.rs`](../xtask/src/windows_msvc.rs) for the command.
-
 ## App and renderers
 
 Rust/WASM owns the app; JavaScript assets only render, and `wire` owns the DTOs.
@@ -337,8 +269,10 @@ The Windows development build enables the same `spice` binary and modules as
 macOS and Linux; only filesystem, process, and local-IPC adapters vary by
 target.
 
-Materialize the pinned xwin/LLVM toolchain, cross-check the ordinary
-executable, create the release archive, then build the appliance:
+Materialize the pinned
+[xwin/LLVM toolchain](development.md#windows-development-c-toolchain),
+cross-check the ordinary executable, create the release archive, then build the
+appliance:
 
 ```sh
 spice dev xtask -- windows-msvc
