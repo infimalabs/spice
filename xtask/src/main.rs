@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     let mut arguments = env::args_os().skip(1);
     let command = arguments.next();
 
-    let mut output = io::stdout().lock();
+    let mut output = command_output();
     // Dispatch only current spellings; removed command names have no alias arm.
     let result: CommandResult = match command.as_deref() {
         Some(value) if is_exact_command(value, "help", arguments.len(), 0) => {
@@ -68,7 +68,7 @@ fn main() -> ExitCode {
             arguments.collect(),
             &ambient,
             &mut output,
-            &mut io::stderr().lock(),
+            &mut command_errors(),
         ),
         Some(value) if value == OsStr::new("app") => {
             run_app(arguments.collect(), &ambient, &mut output)
@@ -81,11 +81,9 @@ fn main() -> ExitCode {
             run_build_cache(arguments.collect(), &mut output)
         }
         Some(value) if value == OsStr::new("install") => {
-            drop(output);
             return run_install(arguments.collect(), &ambient);
         }
         Some(value) if value == OsStr::new("proof-image") => {
-            drop(output);
             return proof_image_cli::run_proof_image(arguments.collect());
         }
         Some(value) if value == OsStr::new("prepared-artifact") => {
@@ -128,7 +126,7 @@ fn main() -> ExitCode {
             arguments.collect(),
             &ambient,
             &mut output,
-            &mut io::stderr().lock(),
+            &mut command_errors(),
         ),
         Some(value) if value == OsStr::new("prove-staged-target") => {
             run_prove_staged_target(arguments.collect(), &mut output)
@@ -137,7 +135,7 @@ fn main() -> ExitCode {
             arguments.collect(),
             &ambient,
             &mut output,
-            &mut io::stderr().lock(),
+            &mut command_errors(),
         ),
         Some(value) if value == OsStr::new("rebuild-release-symbols") => {
             run_rebuild_release_symbols(arguments.collect(), &ambient, &mut output)
@@ -155,12 +153,10 @@ fn main() -> ExitCode {
             run_windows_msvc(&ambient, &mut output)
         }
         Some(value) if value == OsStr::new("windows-hosted") => {
-            drop(output);
             return run_windows_hosted(arguments.collect());
         }
         #[cfg(target_os = "macos")]
         Some(value) if value == OsStr::new("windows-guest") => {
-            drop(output);
             return run_windows_guest(arguments.collect(), &ambient);
         }
         _ => {
@@ -176,7 +172,19 @@ fn run_rebuild_release_symbols(
     ambient: &Ambient,
     output: &mut impl io::Write,
 ) -> CommandResult {
-    release_cli::run_rebuild_release_symbols(arguments, ambient, output, &mut io::stderr().lock())
+    release_cli::run_rebuild_release_symbols(arguments, ambient, output, &mut command_errors())
+}
+
+/// This command's standard output. Each write takes the process-wide stream
+/// lock only for its own duration: hosted work reports from worker threads
+/// while the command runs, and a lock held for the command would block them.
+fn command_output() -> io::Stdout {
+    io::stdout()
+}
+
+/// This command's standard error, locked per write as [`command_output`] is.
+fn command_errors() -> io::Stderr {
+    io::stderr()
 }
 
 fn is_exact_command(
@@ -631,7 +639,7 @@ fn run_prepare_hosted_release(
         &request,
         &cross_host(ambient)?,
         output,
-        &mut io::stderr().lock(),
+        &mut command_errors(),
     )
     .map_err(Into::into)
 }
@@ -663,7 +671,7 @@ fn run_windows_cross(ambient: &Ambient, output: &mut impl io::Write) -> CommandR
         &release_environment(ambient),
         &ambient.environment()?,
         output,
-        &mut io::stderr().lock(),
+        &mut command_errors(),
     )
     .map_err(Into::into)
 }
@@ -694,7 +702,7 @@ fn run_install(arguments: Vec<OsString>, ambient: &Ambient) -> ExitCode {
     request.resident = spice::cargo_isolation::ResidentLaunchEnvironment::derive(
         ambient.variables().iter().cloned(),
     );
-    let mut output = io::stdout().lock();
+    let mut output = command_output();
     match xtask::refresh(&request, &release_environment(ambient), &mut output) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
@@ -770,8 +778,8 @@ fn run_windows_hosted(mut arguments: Vec<OsString>) -> ExitCode {
     if arguments.first().is_some_and(|argument| argument == "--") {
         arguments.remove(0);
     }
-    let mut stdout = io::stdout().lock();
-    let mut stderr = io::stderr().lock();
+    let mut stdout = command_output();
+    let mut stderr = command_errors();
     match xtask::windows_hosted(arguments, &mut stdout, &mut stderr) {
         Ok(execution) => {
             u8::try_from(execution.exit_code()).map_or_else(|_| ExitCode::FAILURE, ExitCode::from)
@@ -785,8 +793,8 @@ fn run_windows_hosted(mut arguments: Vec<OsString>) -> ExitCode {
 
 #[cfg(target_os = "macos")]
 fn run_windows_guest(arguments: Vec<OsString>, ambient: &Ambient) -> ExitCode {
-    let mut stdout = io::stdout().lock();
-    let mut stderr = io::stderr().lock();
+    let mut stdout = command_output();
+    let mut stderr = command_errors();
     let lane = match ambient.get(wire::SpiceVariable::Lane.as_str()) {
         Some(value) => match value.to_str().and_then(|value| value.parse().ok()) {
             Some(lane) => Some(lane),
@@ -943,8 +951,36 @@ fn release_environment(ambient: &Ambient) -> xtask::ReleaseEnvironment {
 
 #[cfg(test)]
 mod tests {
-    use super::install_request;
+    use super::{command_errors, command_output, install_request};
     use std::ffi::OsString;
+    use std::io::Write as _;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn worker_threads_write_while_command_writers_are_live() {
+        let mut output = command_output();
+        let mut errors = command_errors();
+        output.flush().expect("command output flushes");
+        errors.flush().expect("command errors flush");
+        let (written, received) = mpsc::channel();
+        // Explicit handles: the test harness redirects print macros away from
+        // the process streams, so only these take the locks production
+        // diagnostics contend for.
+        std::thread::spawn(move || {
+            std::io::stderr()
+                .write_all(b"")
+                .expect("worker diagnostics write");
+            std::io::stdout()
+                .write_all(b"")
+                .expect("worker output writes");
+            let _ = written.send(());
+        });
+        assert!(
+            received.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "a worker thread blocked on a stream lock the command holds"
+        );
+    }
 
     #[test]
     fn install_forwards_every_argument_after_its_delimiter_to_up() {
