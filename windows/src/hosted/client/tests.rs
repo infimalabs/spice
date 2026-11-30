@@ -1,7 +1,10 @@
+use super::observation::{
+    Resume, RunState, WATCH_RESUMES, WatchAction, WatchEnd, WatchObservation, resume_action,
+    watch_action, watch_recovery,
+};
 use super::{
-    Resume, WATCH_RESUMES, WatchAction, WatchObservation, WindowsHostedError,
-    admit_public_attestation_visibility, finish_run_cleanup, resume_action, retains_provider_state,
-    watch_action,
+    WindowsHostedError, admit_public_attestation_visibility, finish_run_cleanup,
+    retains_provider_state,
 };
 
 #[test]
@@ -64,6 +67,7 @@ fn release_attestation_requires_public_repository_visibility() {
 fn cancellation_preempts_every_provider_watch_observation() {
     for observation in [
         WatchObservation::Running,
+        WatchObservation::Refresh,
         WatchObservation::Exited {
             success: true,
             code: Some(0),
@@ -84,6 +88,10 @@ fn provider_watch_outcomes_remain_typed_without_cancellation() {
         WatchAction::Wait
     );
     assert_eq!(
+        watch_action(false, WatchObservation::Refresh),
+        WatchAction::Refresh
+    );
+    assert_eq!(
         watch_action(
             false,
             WatchObservation::Exited {
@@ -91,7 +99,7 @@ fn provider_watch_outcomes_remain_typed_without_cancellation() {
                 code: Some(0),
             }
         ),
-        WatchAction::Complete
+        WatchAction::Complete(Some(0))
     );
     assert_eq!(
         watch_action(
@@ -103,6 +111,37 @@ fn provider_watch_outcomes_remain_typed_without_cancellation() {
         ),
         WatchAction::Failed(Some(23))
     );
+}
+
+#[test]
+fn live_watcher_cannot_hide_terminal_provider_state() {
+    assert_eq!(
+        watch_action(false, WatchObservation::Running),
+        WatchAction::Wait,
+        "a live watcher alone carries no provider conclusion"
+    );
+    assert_eq!(
+        watch_action(false, WatchObservation::Refresh),
+        WatchAction::Refresh,
+        "the bounded refresh must yield to exact provider state"
+    );
+    for (status, conclusion, expected) in [
+        ("completed", Some("success"), Resume::Complete),
+        ("completed", Some("failure"), Resume::Failed),
+        ("in_progress", None, Resume::Watch),
+    ] {
+        assert_eq!(
+            watch_recovery(
+                WatchEnd::Refresh,
+                &RunState {
+                    status: status.to_owned(),
+                    conclusion: conclusion.map(str::to_owned),
+                },
+                7,
+            ),
+            (expected, 7),
+        );
+    }
 }
 
 #[test]

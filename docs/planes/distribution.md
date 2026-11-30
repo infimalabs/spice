@@ -995,9 +995,14 @@ has transport-retirement authority, and the client never deletes workflow runs.
 the client waits a short bounded interval and requires the provider's REST API
 to answer for the exact returned run before observation begins. An unreadable
 run is left intact and the refusal names its run for attachment; dispatch never
-repeats. The watcher refreshes every 30 seconds. When it exits, the client asks
-the provider for current state and resumes while unfinished; spent quota waits
-for its announced reset.
+repeats. The provider watcher polls every 30 seconds and keeps its output in the
+target's coordinator log. Independently, the client periodically stops and
+reaps only that local watcher, then reads the exact provider run state. That
+state, never the watcher exit, decides success or failure; an unfinished run
+starts a fresh watcher under the same attachment. A live or stuck local watcher
+therefore cannot own the coordinator lifetime. Target-prefixed phase, progress,
+completion, and failure lines preserve the observation boundary even when the
+provider CLI emits nothing. Spent quota waits for its announced reset.
 
 Every provider preflight and native stage re-enters without redispatch through
 an explicit run ID. Native attachment also names the pinned preflight run, so

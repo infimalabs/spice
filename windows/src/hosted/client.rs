@@ -6,12 +6,13 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 #[cfg(unix)]
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,7 +56,7 @@ use lifecycle::retains_provider_state;
 use lifecycle::{HostedRun, drive};
 pub use linux::{LinuxHostedStage, linux_hosted_stage, linux_hosted_stage_controlled};
 pub use macos::{MacosHostedStage, macos_hosted_stage, macos_hosted_stage_controlled};
-use observation::{Resume, WATCH_INTERVAL_SECONDS, WATCH_RESUMES, resume_action};
+use observation::watch_run;
 use ownership::RunAuthority;
 pub use release_stage::windows_release_commands_into_controlled;
 use source::PreparedSource;
@@ -395,7 +396,7 @@ fn complete_dispatched_run(
     prepared_bundles: Option<&dyn PreparedBundleTransport>,
     cancellation: &Cancellation,
 ) -> Result<HostedExecution, WindowsHostedError> {
-    watch_run(run.root, run.repository, authority, cancellation)?;
+    watch_run(run, authority, cancellation)?;
     let run_id = authority.run_id();
     let (layout, declared, runner_path, result_path) =
         prepared::admitted_artifact(run, request, run_id, prepared_bundles)?;
@@ -698,225 +699,6 @@ fn digest_file(domain: Domain, path: &Path) -> Result<Digest, WindowsHostedError
         .map(|(_, digest)| digest)
         .map_err(|source| WindowsHostedError::Io {
             path: path.to_path_buf(),
-            source,
-        })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WatchObservation {
-    Running,
-    Exited { success: bool, code: Option<i32> },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WatchAction {
-    Wait,
-    Complete,
-    Cancel,
-    Failed(Option<i32>),
-}
-
-fn watch_action(cancel_requested: bool, observation: WatchObservation) -> WatchAction {
-    if cancel_requested {
-        return WatchAction::Cancel;
-    }
-    match observation {
-        WatchObservation::Running => WatchAction::Wait,
-        WatchObservation::Exited { success: true, .. } => WatchAction::Complete,
-        WatchObservation::Exited {
-            success: false,
-            code,
-        } => WatchAction::Failed(code),
-    }
-}
-
-/// How one watcher ended without cancellation.
-enum WatchEnd {
-    Succeeded,
-    Exited(Option<i32>),
-}
-
-#[derive(Deserialize)]
-struct RunState {
-    status: String,
-    conclusion: Option<String>,
-}
-
-/// Observe the run to its end. A watcher exit is not the run's: the client
-/// asks the provider, restarts the watcher while the run is unfinished, waits
-/// out a spent provider quota, and detaches without touching the run once it
-/// cannot observe it otherwise.
-fn watch_run(
-    root: &Path,
-    repository: &str,
-    authority: &RunAuthority,
-    cancellation: &Cancellation,
-) -> Result<(), WindowsHostedError> {
-    let run_id = authority.run_id();
-    let detached = |reason| WindowsHostedError::Detached {
-        run_id,
-        reason: Box::new(reason),
-    };
-    let mut resumes = 0;
-    loop {
-        let code = match watch_once(root, repository, authority, cancellation)? {
-            WatchEnd::Succeeded => return Ok(()),
-            WatchEnd::Exited(code) => code,
-        };
-        let state = match run_state(root, repository, run_id) {
-            Ok(state) => state,
-            Err(error) => match quota::spent_until(root) {
-                Some(reset) => {
-                    eprintln!(
-                        "hosted provider run {run_id}: watcher exited with {code:?} and provider quota is spent; waiting for reset at {reset}"
-                    );
-                    quota::await_reset(root, authority, reset, cancellation)?;
-                    continue;
-                }
-                None => return Err(detached(error)),
-            },
-        };
-        let conclusion = state.conclusion.unwrap_or_default();
-        match resume_action(&state.status, &conclusion, resumes) {
-            Resume::Watch => {
-                eprintln!(
-                    "hosted provider run {run_id}: watcher exited with {code:?} while provider status is {:?}; restarting watcher {}/{}",
-                    state.status,
-                    resumes + 1,
-                    WATCH_RESUMES
-                );
-                resumes += 1;
-            }
-            Resume::Complete => return Ok(()),
-            Resume::Failed => {
-                return Err(WindowsHostedError::Command {
-                    operation: "workflow execution",
-                    code,
-                    stdout: String::new(),
-                    stderr: format!("provider run concluded {conclusion:?}"),
-                });
-            }
-            Resume::Detach => {
-                return Err(detached(WindowsHostedError::ProviderResponse(format!(
-                    "its watcher exited {} times while the run stayed {}",
-                    WATCH_RESUMES + 1,
-                    state.status
-                ))));
-            }
-        }
-    }
-}
-
-fn run_state(root: &Path, repository: &str, run_id: u64) -> Result<RunState, WindowsHostedError> {
-    let state = successful_text(
-        "workflow state",
-        command(
-            root,
-            "gh",
-            [
-                OsString::from("run"),
-                OsString::from("view"),
-                OsString::from(run_id.to_string()),
-                OsString::from("--repo"),
-                OsString::from(repository),
-                OsString::from("--json"),
-                OsString::from("status,conclusion"),
-            ],
-        )?,
-    )?;
-    serde_json::from_str(&state).map_err(WindowsHostedError::Decode)
-}
-
-/// Run one provider watcher until it exits or cancellation arrives. An
-/// explicit cancellation ends observation through [`ownership::interrupt`]:
-/// only an owned run still exactly as dispatched is cancelled.
-fn watch_once(
-    root: &Path,
-    repository: &str,
-    authority: &RunAuthority,
-    cancellation: &Cancellation,
-) -> Result<WatchEnd, WindowsHostedError> {
-    let run_id = authority.run_id();
-    let launch = |source| WindowsHostedError::Detached {
-        run_id,
-        reason: Box::new(WindowsHostedError::Launch {
-            program: "gh".to_owned(),
-            source,
-        }),
-    };
-    let mut child = provider_command(root, "gh")
-        .args([
-            OsString::from("run"),
-            OsString::from("watch"),
-            OsString::from(run_id.to_string()),
-            OsString::from("--repo"),
-            OsString::from(repository),
-            OsString::from("--compact"),
-            OsString::from("--interval"),
-            OsString::from(WATCH_INTERVAL_SECONDS.to_string()),
-            OsString::from("--exit-status"),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(launch)?;
-    let (events, receiver) = mpsc::channel();
-    cancellation.wake(events.clone());
-    let exit = sill::ProcessExitObserver::or_ended(child.id()).map_err(launch)?;
-    thread::spawn(move || {
-        let _ = events.send(match exit.wait() {
-            Ok(()) => WatchEvent::Exited,
-            Err(error) => WatchEvent::ObserverFailed(error),
-        });
-    });
-    loop {
-        let observation = match child.try_wait().map_err(launch)? {
-            None => WatchObservation::Running,
-            Some(status) => WatchObservation::Exited {
-                success: status.success(),
-                code: status.code(),
-            },
-        };
-        // Read after observing the watcher, so a signal racing its exit still
-        // ends observation through the run's authority.
-        match watch_action(cancellation.requested(), observation) {
-            WatchAction::Wait => match receiver.recv() {
-                Ok(WatchEvent::Exited) => {}
-                #[cfg(unix)]
-                Ok(WatchEvent::Cancel) => {}
-                Ok(WatchEvent::ObserverFailed(source)) => return Err(launch(source)),
-                Err(mpsc::RecvError) => {
-                    return Err(launch(io::Error::other(
-                        "the watcher's exit observer ended without a wake",
-                    )));
-                }
-            },
-            WatchAction::Complete => return Ok(WatchEnd::Succeeded),
-            WatchAction::Cancel => {
-                stop_watch(&mut child)?;
-                return Err(ownership::interrupt(root, authority));
-            }
-            WatchAction::Failed(code) => return Ok(WatchEnd::Exited(code)),
-        }
-    }
-}
-
-fn stop_watch(child: &mut Child) -> Result<(), WindowsHostedError> {
-    match child.kill() {
-        Ok(()) => {}
-        Err(source) if source.kind() == io::ErrorKind::InvalidInput => {}
-        Err(source) => {
-            return Err(WindowsHostedError::Launch {
-                program: "gh".to_owned(),
-                source,
-            });
-        }
-    }
-    child
-        .wait()
-        .map(|_| ())
-        .map_err(|source| WindowsHostedError::Launch {
-            program: "gh".to_owned(),
             source,
         })
 }

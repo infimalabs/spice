@@ -129,7 +129,7 @@ pub fn release_inputs(preflight: Preflight) -> Result<ReleaseInputs, WindowsHost
         inputs,
         super::HostedRunControl::default(),
         |authority| {
-            watch_run(run.root, run.repository, authority, &cancellation)?;
+            watch_run(&run, authority, &cancellation)?;
             let run_id = authority.run_id();
             let artifact = download_artifact(
                 &run,
