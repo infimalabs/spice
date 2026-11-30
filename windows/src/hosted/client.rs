@@ -6,7 +6,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -39,6 +39,7 @@ mod macos;
 mod observation;
 mod ownership;
 mod prepared;
+mod provider_process;
 mod quota;
 mod release_stage;
 mod source;
@@ -47,8 +48,8 @@ mod transport;
 pub use attach::Attach;
 use attestation::verify_attestation;
 pub use control::{
-    HostedRunBinding, HostedRunControl, HostedRunObserver, HostedWorkflow, PreparedBundleTransport,
-    ReleaseWorkflowBlobs,
+    HostedRunBinding, HostedRunControl, HostedRunObserver, HostedWorkflow, PreparedBundleError,
+    PreparedBundleTransport, ReleaseWorkflowBlobs,
 };
 pub use inputs::{Preflight, ReleaseInputs, landed_commit, release_inputs};
 #[cfg(test)]
@@ -58,6 +59,7 @@ pub use linux::{LinuxHostedStage, linux_hosted_stage, linux_hosted_stage_control
 pub use macos::{MacosHostedStage, macos_hosted_stage, macos_hosted_stage_controlled};
 use observation::watch_run;
 use ownership::RunAuthority;
+use provider_process::{command, command_named, command_with_input_named};
 pub use release_stage::windows_release_commands_into_controlled;
 use source::PreparedSource;
 use subjects::DeclaredSubjects;
@@ -540,7 +542,8 @@ fn download_artifact(
             run.run_title_prefix,
             "artifact download",
             CapturedStdout::Diagnostic,
-        ),
+        )
+        .with_run(run_id),
         |output| successful("artifact download", output),
     )?;
     Ok(artifact_dir)
@@ -707,8 +710,10 @@ fn digest_file(domain: Domain, path: &Path) -> Result<Digest, WindowsHostedError
 }
 
 fn cancel_run(root: &Path, repository: &str, run_id: u64) -> Result<(), WindowsHostedError> {
-    let cancelled = command(
+    let cancelled = command_named(
         root,
+        "workflow cancellation",
+        Some(run_id),
         "gh",
         [
             OsString::from("run"),
@@ -722,8 +727,10 @@ fn cancel_run(root: &Path, repository: &str, run_id: u64) -> Result<(), WindowsH
         // The cancellation request is asynchronous. Wait until the provider
         // reaches a terminal state before inventorying artifacts, otherwise a
         // late upload can race a currently empty inventory.
-        let _observed = command(
+        let _observed = command_named(
             root,
+            "workflow cancellation observation",
+            Some(run_id),
             "gh",
             [
                 OsString::from("run"),
@@ -739,8 +746,10 @@ fn cancel_run(root: &Path, repository: &str, run_id: u64) -> Result<(), WindowsH
 
     let status = successful_text(
         "workflow state after cancellation",
-        command(
+        command_named(
             root,
+            "workflow state after cancellation",
+            Some(run_id),
             "gh",
             [
                 OsString::from("run"),
@@ -887,19 +896,6 @@ fn unicode(kind: &'static str, value: &OsStr) -> Result<String, WindowsHostedErr
         .ok_or(WindowsHostedError::NonUnicode(kind))
 }
 
-fn command<I>(root: &Path, program: &str, arguments: I) -> Result<Output, WindowsHostedError>
-where
-    I: IntoIterator<Item = OsString>,
-{
-    provider_command(root, program)
-        .args(arguments)
-        .output()
-        .map_err(|source| WindowsHostedError::Launch {
-            program: program.to_owned(),
-            source,
-        })
-}
-
 /// Starts a provider subprocess in its own process group, so a terminal
 /// interrupt reaches only this client, which cancels at its typed
 /// checkpoints. Prompts are disabled because a background group cannot read
@@ -922,41 +918,6 @@ fn provider_command(root: &Path, program: &str) -> Command {
     command
 }
 
-fn command_with_input<I>(
-    root: &Path,
-    program: &str,
-    arguments: I,
-    input: Vec<u8>,
-) -> Result<Output, WindowsHostedError>
-where
-    I: IntoIterator<Item = OsString>,
-{
-    let mut child = provider_command(root, program)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|source| WindowsHostedError::Launch {
-            program: program.to_owned(),
-            source,
-        })?;
-    child
-        .stdin
-        .take()
-        .ok_or_else(|| {
-            WindowsHostedError::ProviderResponse(format!("{program} stdin is unavailable"))
-        })?
-        .write_all(&input)
-        .map_err(WindowsHostedError::Output)?;
-    child
-        .wait_with_output()
-        .map_err(|source| WindowsHostedError::Launch {
-            program: program.to_owned(),
-            source,
-        })
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CapturedStdout {
     Protocol,
@@ -968,6 +929,7 @@ struct VisibleOperation<'a> {
     phase: &'a str,
     operation: &'static str,
     stdout: CapturedStdout,
+    run_id: Option<u64>,
 }
 
 impl<'a> VisibleOperation<'a> {
@@ -976,7 +938,13 @@ impl<'a> VisibleOperation<'a> {
             phase,
             operation,
             stdout,
+            run_id: None,
         }
+    }
+
+    fn with_run(mut self, run_id: u64) -> Self {
+        self.run_id = Some(run_id);
+        self
     }
 }
 
@@ -990,7 +958,11 @@ fn visible_command<I, T>(
 where
     I: IntoIterator<Item = OsString>,
 {
-    visible_output(visible, || command(root, program, arguments), finish)
+    visible_output(
+        visible,
+        || command_named(root, visible.operation, visible.run_id, program, arguments),
+        finish,
+    )
 }
 
 fn visible_command_with_input<I, T>(
@@ -1006,7 +978,16 @@ where
 {
     visible_output(
         visible,
-        || command_with_input(root, program, arguments, input),
+        || {
+            command_with_input_named(
+                root,
+                visible.operation,
+                visible.run_id,
+                program,
+                arguments,
+                input,
+            )
+        },
         finish,
     )
 }
@@ -1020,6 +1001,7 @@ fn visible_output<T>(
         phase,
         operation,
         stdout,
+        ..
     } = visible;
     let phase = phase.trim_end_matches(" · ");
     eprintln!("{phase}: {operation} started");
@@ -1088,6 +1070,22 @@ fn visible_transport_phase<T>(
             eprintln!("{phase}: {operation} failed: {error}");
             Err(error)
         }
+    }
+}
+
+fn prepared_bundle_error(run_id: u64, error: PreparedBundleError) -> WindowsHostedError {
+    match error {
+        PreparedBundleError::Deadline {
+            operation,
+            command,
+            seconds,
+        } => WindowsHostedError::Deadline {
+            operation,
+            command,
+            run_id: Some(run_id),
+            seconds,
+        },
+        PreparedBundleError::Other(detail) => WindowsHostedError::ProviderResponse(detail),
     }
 }
 
@@ -1216,6 +1214,12 @@ pub enum WindowsHostedError {
         stdout: String,
         stderr: String,
     },
+    Deadline {
+        operation: String,
+        command: String,
+        run_id: Option<u64>,
+        seconds: u64,
+    },
     ProviderResponse(String),
     PublicAttestationRequired {
         repository: String,
@@ -1292,11 +1296,46 @@ fn format_cancellation(run_id: Option<u64>, formatter: &mut fmt::Formatter<'_>) 
     }
 }
 
+fn display_deadline(
+    formatter: &mut fmt::Formatter<'_>,
+    operation: &str,
+    command: &str,
+    run_id: Option<u64>,
+    seconds: u64,
+) -> fmt::Result {
+    match run_id {
+        Some(run_id) => write!(
+            formatter,
+            "{operation} command {command:?} exceeded its {seconds} second deadline while observing provider run {run_id}; the run remains whole for --attach {run_id}"
+        ),
+        None => write!(
+            formatter,
+            "{operation} command {command:?} exceeded its {seconds} second deadline; provider state is unknown, so do not retry or redispatch without reconciling the exact provider state"
+        ),
+    }
+}
+
+fn display_static_error(
+    error: &WindowsHostedError,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    match error {
+        WindowsHostedError::MissingProgram => {
+            formatter.write_str("windows-hosted requires PROGRAM [ARG...] after --")
+        }
+        WindowsHostedError::PolicyIdentity => {
+            formatter.write_str("hosted Windows policy names an unsupported provider or workflow")
+        }
+        WindowsHostedError::Interrupted => formatter.write_str("observation was interrupted"),
+        _ => unreachable!("only static hosted errors use the static formatter"),
+    }
+}
+
 impl fmt::Display for WindowsHostedError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingProgram => {
-                formatter.write_str("windows-hosted requires PROGRAM [ARG...] after --")
+            error @ (Self::MissingProgram | Self::PolicyIdentity | Self::Interrupted) => {
+                display_static_error(error, formatter)
             }
             Self::NonUnicode(kind) => write!(formatter, "hosted {kind} is not Unicode"),
             Self::Signal(source) => write!(
@@ -1306,8 +1345,6 @@ impl fmt::Display for WindowsHostedError {
             Self::Policy(source) => {
                 write!(formatter, "hosted Windows policy does not decode: {source}")
             }
-            Self::PolicyIdentity => formatter
-                .write_str("hosted Windows policy names an unsupported provider or workflow"),
             Self::Admission(source) => source.fmt(formatter),
             Self::Encode(source) => write!(formatter, "hosted request does not encode: {source}"),
             Self::Decode(source) => write!(formatter, "hosted result does not decode: {source}"),
@@ -1342,6 +1379,12 @@ impl fmt::Display for WindowsHostedError {
                 formatter,
                 "{operation} failed with exit {code:?}: stdout={stdout:?} stderr={stderr:?}"
             ),
+            Self::Deadline {
+                operation,
+                command,
+                run_id,
+                seconds,
+            } => display_deadline(formatter, operation, command, *run_id, *seconds),
             Self::ProviderResponse(detail) => formatter.write_str(detail),
             Self::PublicAttestationRequired {
                 repository,
@@ -1368,7 +1411,6 @@ impl fmt::Display for WindowsHostedError {
                 formatter,
                 "lost observation of hosted provider run {run_id}: {reason}; the run, its artifacts, and its archive transport remain for --attach {run_id}"
             ),
-            Self::Interrupted => formatter.write_str("observation was interrupted"),
             Self::OwnershipRefused(detail) => {
                 write!(formatter, "provider run cancellation refused: {detail}")
             }

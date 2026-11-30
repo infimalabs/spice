@@ -11,8 +11,8 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::{
-    Cancellation, HostedRun, RunAuthority, WatchEvent, WindowsHostedError, command, ownership,
-    provider_command, quota, successful_text,
+    Cancellation, HostedRun, RunAuthority, WatchEvent, WindowsHostedError, command_named,
+    ownership, provider_command, quota, successful_text,
 };
 
 /// Watcher restarts admitted while the provider reports the run unfinished.
@@ -122,7 +122,7 @@ pub(super) fn watch_run(
         let end = watch_once(run.root, run.repository, authority, cancellation)?;
         let state = match run_state(run.root, run.repository, run_id) {
             Ok(state) => state,
-            Err(error) => match quota::spent_until(run.root) {
+            Err(error) => match quota::spent_until(run.root, Some(run_id))? {
                 Some(reset) => {
                     eprintln!(
                         "{phase}: provider run {run_id} watcher yielded as {end:?}; shared quota is spent, waiting for reset at {reset}"
@@ -189,8 +189,10 @@ pub(super) fn watch_run(
 fn run_state(root: &Path, repository: &str, run_id: u64) -> Result<RunState, WindowsHostedError> {
     let state = successful_text(
         "workflow state",
-        command(
+        command_named(
             root,
+            "workflow state",
+            Some(run_id),
             "gh",
             [
                 OsString::from("run"),

@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{Cancellation, HostedRun, RunAuthority, WindowsHostedError, command, successful};
+use super::{Cancellation, HostedRun, RunAuthority, WindowsHostedError, command_named, successful};
 
 /// Provider reads admitted before a dispatched run is considered unavailable.
 const DISPATCH_READ_ATTEMPTS: usize = 5;
@@ -47,8 +47,10 @@ pub(super) fn await_readable(
     let read = || {
         successful(
             "dispatched workflow visibility",
-            command(
+            command_named(
                 run.root,
+                "dispatched workflow visibility",
+                Some(run_id),
                 "gh",
                 [
                     OsString::from("api"),

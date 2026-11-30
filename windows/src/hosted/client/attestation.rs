@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{HostedRun, WindowsHostedError, attach, command, source};
+use super::{HostedRun, WindowsHostedError, attach, command_named, source};
 
 const BUILD_PROVENANCE_PREDICATE: &str = "https%3A%2F%2Fslsa.dev%2Fprovenance%2Fv1";
 
@@ -15,9 +15,11 @@ pub(super) fn verify_attestation(
     path: &Path,
 ) -> Result<String, WindowsHostedError> {
     let workflow_commit = attach::workflow_commit(run, workflow, run_id)?;
-    require_attestation_bundle(run, path)?;
-    let verification = command(
+    require_attestation_bundle(run, run_id, path)?;
+    let verification = command_named(
         run.root,
+        "artifact attestation verification",
+        Some(run_id),
         "gh",
         [
             OsString::from("attestation"),
@@ -46,14 +48,20 @@ pub(super) fn verify_attestation(
     })
 }
 
-fn require_attestation_bundle(run: &HostedRun<'_>, path: &Path) -> Result<(), WindowsHostedError> {
+fn require_attestation_bundle(
+    run: &HostedRun<'_>,
+    run_id: u64,
+    path: &Path,
+) -> Result<(), WindowsHostedError> {
     let digest = source::file_sha256(path)?;
     let endpoint = format!(
         "repos/{}/attestations/sha256:{digest}?per_page=1&predicate_type={BUILD_PROVENANCE_PREDICATE}",
         run.repository
     );
-    let lookup = command(
+    let lookup = command_named(
         run.root,
+        "artifact attestation lookup",
+        Some(run_id),
         "gh",
         [
             OsString::from("api"),

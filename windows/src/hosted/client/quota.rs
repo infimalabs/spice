@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
-use super::{Cancellation, RunAuthority, WindowsHostedError, command, successful_text};
+use super::{Cancellation, RunAuthority, WindowsHostedError, command_named, successful_text};
 
 /// The provider's quota window; no reset lies further ahead.
 const QUOTA_WINDOW_SECONDS: u64 = 3600;
@@ -36,20 +36,31 @@ struct Quota {
 }
 
 /// The Unix second the REST quota resets, only while it is spent. The quota
-/// report itself costs no quota.
-pub(super) fn spent_until(root: &Path) -> Option<u64> {
-    let text = successful_text(
+/// report itself costs no quota. A deadline remains authoritative because
+/// swallowing it would let the caller continue after its observation bound.
+pub(super) fn spent_until(
+    root: &Path,
+    run_id: Option<u64>,
+) -> Result<Option<u64>, WindowsHostedError> {
+    let output = match command_named(
+        root,
         "provider quota",
-        command(
-            root,
-            "gh",
-            [OsString::from("api"), OsString::from("rate_limit")],
-        )
-        .ok()?,
-    )
-    .ok()?;
-    let limit: RateLimit = serde_json::from_str(&text).ok()?;
-    (limit.resources.core.remaining == 0).then_some(limit.resources.core.reset)
+        run_id,
+        "gh",
+        [OsString::from("api"), OsString::from("rate_limit")],
+    ) {
+        Ok(output) => output,
+        Err(error @ WindowsHostedError::Deadline { .. }) => return Err(error),
+        Err(_) => return Ok(None),
+    };
+    let text = match successful_text("provider quota", output) {
+        Ok(text) => text,
+        Err(_) => return Ok(None),
+    };
+    let Some(limit) = serde_json::from_str::<RateLimit>(&text).ok() else {
+        return Ok(None);
+    };
+    Ok((limit.resources.core.remaining == 0).then_some(limit.resources.core.reset))
 }
 
 /// How long to wait at `now` for a quota resetting at `reset`, both Unix

@@ -8,7 +8,7 @@ use crate::hosted::stage_layout::{NativeStageContract, StageLayout};
 
 use super::{
     DeclaredSubjects, HostedRun, PreparedBundleTransport, WindowsHostedError,
-    download_attested_artifact, verify_attestation, visible_transport_phase,
+    download_attested_artifact, prepared_bundle_error, verify_attestation, visible_transport_phase,
 };
 
 /// The job that retains a Windows release request's finalized bundle.
@@ -39,7 +39,7 @@ pub(super) fn admitted_artifact(
                 &request.prepared_bundle.build_key,
                 &artifact,
             )
-            .map_err(WindowsHostedError::ProviderResponse)
+            .map_err(|error| prepared_bundle_error(run_id, error))
     })?;
     let layout = StageLayout::new(artifact);
     let declared = DeclaredSubjects::load(run, super::WORKFLOW, run_id, &layout)?;
@@ -76,8 +76,10 @@ pub(super) fn published_attempt(
 ) -> Result<u32, WindowsHostedError> {
     let attempts = super::successful_text(
         "publishing job attempt",
-        super::command(
+        super::command_named(
             run.root,
+            "publishing job attempt",
+            Some(run_id),
             "gh",
             [
                 OsString::from("api"),

@@ -1,11 +1,13 @@
 //! Exact ORAS resolution and execution for the prepared-artifact contract.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use flate2::read::GzDecoder;
 use tar::Archive;
@@ -13,6 +15,11 @@ use tar::Archive;
 use super::{PreparedArtifactError, Scratch, sha256_file};
 
 const ORAS_VERSION: &str = "1.3.0";
+const TRANSPORT_RUNTIME: Duration = Duration::from_secs(5 * 60);
+const OUTPUT_DRAIN: Duration = Duration::from_secs(10);
+const REAP: Duration = Duration::from_secs(10);
+const GRACE: Duration = Duration::from_secs(5);
+const TRANSPORT_OUTPUT_LIMIT: usize = 128 * 1024 * 1024;
 
 /// Distinguishes concurrent provisions within one process.
 static STAGING: AtomicU64 = AtomicU64::new(0);
@@ -129,11 +136,14 @@ fn visible_oras<T>(
         operation,
         stdout,
         || {
-            let mut command = oras_command(arguments)?;
-            if let Some(directory) = directory {
-                command.current_dir(directory);
-            }
-            command.output().map_err(PreparedArtifactError::Launch)
+            let command = exact_oras_command()?;
+            bounded_output(
+                operation,
+                command.get_program().to_owned(),
+                arguments,
+                directory,
+                true,
+            )
         },
         finish,
     )
@@ -206,10 +216,111 @@ fn admitted_oras_output(
     }
 }
 
-fn oras_command(arguments: &[OsString]) -> Result<Command, PreparedArtifactError> {
-    let mut command = exact_oras_command()?;
-    command.args(arguments);
-    Ok(command)
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this registry process-launch boundary preserves the invoking tool environment"
+)]
+fn transport_environment() -> BTreeMap<OsString, OsString> {
+    std::env::vars_os().collect()
+}
+
+fn bounded_output(
+    operation: &str,
+    program: OsString,
+    arguments: &[OsString],
+    directory: Option<&Path>,
+    remove_oras_cache: bool,
+) -> Result<Output, PreparedArtifactError> {
+    let command = std::iter::once(program.clone())
+        .chain(arguments.iter().cloned())
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut environment = transport_environment();
+    environment.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
+    environment.insert("GH_PROMPT_DISABLED".into(), "1".into());
+    if remove_oras_cache {
+        environment.remove(std::ffi::OsStr::new("ORAS_CACHE"));
+    }
+    let configure = |detail: &dyn std::fmt::Display| {
+        PreparedArtifactError::Provision(format!(
+            "cannot configure {operation} command {command:?}: {detail}"
+        ))
+    };
+    let cwd = match directory {
+        Some(directory) => directory.to_path_buf(),
+        None => std::env::current_dir().map_err(|source| PreparedArtifactError::Io {
+            path: PathBuf::from("."),
+            source,
+        })?,
+    };
+    let spec = sill::Spec {
+        argv: sill::Argv::new(program, arguments.iter().cloned())
+            .map_err(|error| configure(&error))?,
+        cwd,
+        environment: sill::Environment::new(environment).map_err(|error| configure(&error))?,
+        group: sill::ProcessGroup::New,
+        deadlines: sill::Deadlines::new(TRANSPORT_RUNTIME, OUTPUT_DRAIN, REAP)
+            .map_err(|error| configure(&error))?,
+        wait: sill::WaitPolicy::new(
+            operation,
+            sill::Cancellation::Never,
+            sill::RestartDisposition::Never,
+        )
+        .map_err(|error| configure(&error))?,
+        output: sill::Output::new(
+            sill::StdinPolicy::Null,
+            sill::StreamPolicy::CaptureBounded {
+                limit: TRANSPORT_OUTPUT_LIMIT,
+            },
+            sill::StreamPolicy::CaptureBounded {
+                limit: TRANSPORT_OUTPUT_LIMIT,
+            },
+        ),
+        redaction: sill::Redaction::None,
+        grace: GRACE,
+    };
+    let running = sill::spawn(spec).map_err(PreparedArtifactError::Launch)?;
+    let outcome = running.wait().map_err(|error| {
+        PreparedArtifactError::Provision(format!(
+            "cannot wait for {operation} command {command:?}: {error}"
+        ))
+    })?;
+    if outcome
+        .stdout()
+        .is_some_and(sill::CapturedOutput::truncated)
+        || outcome
+            .stderr()
+            .is_some_and(sill::CapturedOutput::truncated)
+    {
+        return Err(PreparedArtifactError::Provision(format!(
+            "{operation} command {command:?} exceeded its {TRANSPORT_OUTPUT_LIMIT} byte output bound"
+        )));
+    }
+    let status = outcome.completion().status();
+    let stdout = outcome
+        .stdout()
+        .map(|output| output.bytes().to_vec())
+        .unwrap_or_default();
+    let stderr = outcome
+        .stderr()
+        .map(|output| output.bytes().to_vec())
+        .unwrap_or_default();
+    match outcome.completion() {
+        sill::Completion::Exited(_) => Ok(Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        sill::Completion::TimedOut(_) => Err(PreparedArtifactError::Deadline {
+            operation: operation.to_owned(),
+            command,
+            seconds: TRANSPORT_RUNTIME.as_secs(),
+        }),
+        sill::Completion::Cancelled(_) => Err(PreparedArtifactError::Provision(format!(
+            "{operation} command {command:?} was cancelled unexpectedly"
+        ))),
+    }
 }
 
 /// Build a command for the exact repository-pinned ORAS executable.
@@ -299,36 +410,38 @@ fn provision_oras(path: &Path, asset: &OrasAsset) -> Result<(), PreparedArtifact
 }
 
 fn download_oras_asset(path: &Path, asset: &OrasAsset) -> Result<(), PreparedArtifactError> {
-    let output = File::create(path).map_err(|source| PreparedArtifactError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
     let endpoint = format!("repos/oras-project/oras/releases/assets/{}", asset.asset);
+    let arguments = [
+        OsString::from("api"),
+        OsString::from("-H"),
+        OsString::from("Accept: application/octet-stream"),
+        OsString::from(endpoint),
+    ];
     visible_transport(
         "ORAS provision download",
         CapturedStdout::Protocol,
         || {
-            Command::new("gh")
-                .args(["api", "-H", "Accept: application/octet-stream", &endpoint])
-                .stdout(Stdio::from(output))
-                .output()
-                .map_err(|error| {
-                    PreparedArtifactError::Provision(format!(
-                        "could not launch gh to fetch ORAS {ORAS_VERSION}: {error}"
-                    ))
-                })
+            bounded_output(
+                "ORAS provision download",
+                OsString::from("gh"),
+                &arguments,
+                None,
+                false,
+            )
         },
         |result| {
-            if result.status.success() {
-                Ok(())
-            } else {
-                Err(PreparedArtifactError::Provision(format!(
+            if !result.status.success() {
+                return Err(PreparedArtifactError::Provision(format!(
                     "gh refused ORAS {ORAS_VERSION} asset {} with {}: {}",
                     asset.asset,
                     result.status,
                     String::from_utf8_lossy(&result.stderr).trim()
-                )))
+                )));
             }
+            fs::write(path, &result.stdout).map_err(|source| PreparedArtifactError::Io {
+                path: path.to_path_buf(),
+                source,
+            })
         },
     )
 }

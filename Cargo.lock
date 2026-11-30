@@ -3876,6 +3876,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sill",
  "supply",
  "tar",
  "wire",
