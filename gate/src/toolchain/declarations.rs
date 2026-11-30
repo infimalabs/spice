@@ -171,14 +171,14 @@ const FORMATTER_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "rustfmt",
     program: "rustfmt",
     version_argv: &["--version"],
-    exact_version: "rustfmt 1.9.0-stable (8bab26f4f6 2026-07-14)",
+    exact_version: None,
     role: "Rust formatter",
 }];
 const RUST_TYPECHECK_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "cargo",
     program: "cargo",
     version_argv: &["--version"],
-    exact_version: "cargo 1.97.1 (c980f4866 2026-06-30)",
+    exact_version: None,
     role: "native typecheck vendor",
 }];
 const APP_TOOLS: &[ToolRequirement] = &[
@@ -186,14 +186,14 @@ const APP_TOOLS: &[ToolRequirement] = &[
         name: "cargo",
         program: "cargo",
         version_argv: &["--version"],
-        exact_version: "cargo 1.97.1 (c980f4866 2026-06-30)",
+        exact_version: None,
         role: "wasm32 typecheck vendor",
     },
     ToolRequirement {
         name: "trunk",
         program: "trunk",
         version_argv: &["--version"],
-        exact_version: "trunk 0.22.1",
+        exact_version: Some("trunk 0.22.1"),
         role: "app asset graph validator",
     },
 ];
@@ -201,7 +201,7 @@ const PYRIGHT_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "pyright",
     program: "pyright",
     version_argv: &["--version"],
-    exact_version: "pyright 1.1.411",
+    exact_version: Some("pyright 1.1.411"),
     role: "Python type analyzer",
 }];
 

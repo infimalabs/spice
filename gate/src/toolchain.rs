@@ -136,13 +136,13 @@ pub enum MeasurementEngine {
     ToolchainV1,
 }
 
-/// One external executable whose identity is fixed by a declaration.
+/// One external executable whose identity and optional fixed version are declared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ToolRequirement {
     name: &'static str,
     program: &'static str,
     version_argv: &'static [&'static str],
-    exact_version: &'static str,
+    exact_version: Option<&'static str>,
     role: &'static str,
 }
 
@@ -165,9 +165,9 @@ impl ToolRequirement {
         self.version_argv
     }
 
-    /// Exact admitted probe output.
+    /// Exact admitted probe output, when policy rather than the selected tree owns it.
     #[must_use]
-    pub const fn exact_version(self) -> &'static str {
+    pub const fn exact_version(self) -> Option<&'static str> {
         self.exact_version
     }
 
@@ -1206,17 +1206,18 @@ fn validate_external_tool_outcome(
             let unusable = evidence
                 .iter()
                 .any(|item| !matches!(item, ToolEvidence::Identified { .. }));
-            let identified_are_exact = evidence.iter().zip(declared).all(|(item, tool)| {
-                identified_version(item).is_none_or(|version| version == tool.exact_version)
-            });
-            if unusable && identified_are_exact {
+            let identified_are_admitted = evidence
+                .iter()
+                .zip(declared)
+                .all(|(item, tool)| identified_version_matches(item, tool));
+            if unusable && identified_are_admitted {
                 Ok(())
             } else {
                 Err(ToolchainError::InvalidToolEvidence {
                     gate,
                     evidence: concat!(
-                        "tool-unavailable result requires an unusable program and exact versions ",
-                        "for every identified program"
+                        "tool-unavailable result requires an unusable program and admitted ",
+                        "versions for every identified program"
                     )
                     .to_owned(),
                 })
@@ -1224,11 +1225,10 @@ fn validate_external_tool_outcome(
         }
         ArmOutcome::UnsupportedVersion => {
             require_all_identified(gate, declared, evidence)?;
-            if evidence
-                .iter()
-                .zip(declared)
-                .any(|(item, tool)| identified_version(item) != Some(tool.exact_version))
-            {
+            if evidence.iter().zip(declared).any(|(item, tool)| {
+                tool.exact_version
+                    .is_some_and(|exact| identified_version(item) != Some(exact))
+            }) {
                 Ok(())
             } else {
                 Err(ToolchainError::InvalidToolEvidence {
@@ -1248,13 +1248,14 @@ fn validate_external_tool_outcome(
             if evidence
                 .iter()
                 .zip(declared)
-                .all(|(item, tool)| identified_version(item) == Some(tool.exact_version))
+                .all(|(item, tool)| identified_version_matches(item, tool))
             {
                 Ok(())
             } else {
                 Err(ToolchainError::InvalidToolEvidence {
                     gate,
-                    evidence: "operational result did not use every exact tool version".to_owned(),
+                    evidence: "operational result did not use every admitted tool version"
+                        .to_owned(),
                 })
             }
         }
@@ -1308,13 +1309,26 @@ fn identified_version(evidence: &ToolEvidence) -> Option<&str> {
     }
 }
 
+/// Whether identified evidence satisfies the declaration's version authority.
+///
+/// A declaration with no fixed version delegates selection to the repository
+/// configuration that the program proxy reads from the selected tree. Missing
+/// and unprobed evidence is handled separately by the outcome validator.
+fn identified_version_matches(evidence: &ToolEvidence, requirement: &ToolRequirement) -> bool {
+    identified_version(evidence).is_none_or(|version| {
+        requirement
+            .exact_version
+            .is_none_or(|exact| version == exact)
+    })
+}
+
 /// One printed version with exactly one trailing line terminator removed.
 ///
 /// Evidence retains exactly what the probe printed, because the printed bytes
-/// are the identity. The exact-version contracts are written without a
-/// terminator, so the single normalization they imply happens here, at the only
-/// place a version is ever compared, and never in the record. Removing exactly
-/// one terminator keeps a version that really does end in a blank line
+/// are the identity. Fixed-version contracts are written without a terminator,
+/// so the single normalization they imply happens here, at the only place a
+/// version is ever compared, and never in the record. Removing exactly one
+/// terminator keeps a version that really does end in a blank line
 /// distinguishable from one that merely ends its line.
 fn contracted_version(version: &str) -> &str {
     let line = version.strip_suffix('\n').unwrap_or(version);

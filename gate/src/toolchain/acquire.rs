@@ -816,18 +816,21 @@ fn refusal_for(
     let drifted: Vec<String> = declared
         .iter()
         .zip(tools)
-        .filter_map(|(requirement, evidence)| match evidence {
-            ToolEvidence::Identified { version, .. }
-                if contracted_version(version) != requirement.exact_version =>
-            {
-                Some(format!(
-                    "{} is {:?} and not {:?}",
-                    requirement.name,
-                    contracted_version(version),
-                    requirement.exact_version
-                ))
+        .filter_map(|(requirement, evidence)| {
+            let exact = requirement.exact_version?;
+            match evidence {
+                ToolEvidence::Identified { version, .. }
+                    if contracted_version(version) != exact =>
+                {
+                    Some(format!(
+                        "{} is {:?} and not {:?}",
+                        requirement.name,
+                        contracted_version(version),
+                        exact
+                    ))
+                }
+                _ => None,
             }
-            _ => None,
         })
         .collect();
     if !drifted.is_empty() {
@@ -1041,7 +1044,7 @@ fn resolve(program: &str, rim: &Path, search_path: Option<&OsStr>) -> Option<Pat
 /// Run the declared version probe and retain exactly what it printed.
 ///
 /// Nothing is removed. The printed bytes are the identity evidence, and the one
-/// normalization the exact-version contracts imply belongs to the comparison
+/// normalization a fixed-version contract implies belongs to the comparison
 /// that reads them, not to the record that carries them. Output that is not
 /// text identifies nothing, and neither does output with no version in it, so
 /// both say so rather than being reported as an identity.
