@@ -162,9 +162,11 @@ fn a_first_pass_waits_for_steeped_maturity() {
     assert_eq!(wait_of(&deferred, "FIRST-design"), None);
 }
 
-/// Cycle evidence after selected work settled at seq 20, past the pass.
+/// Cycle evidence after selected work settled at seq 20, past the pass, and
+/// charges since the pass steeped the Design again.
 fn settled_since() -> DesignCycleFacts {
     DesignCycleFacts {
+        steeped: true,
         settled: Some(seq(20)),
         ..passed()
     }
@@ -210,10 +212,10 @@ fn an_open_design_waits_while_its_released_work_is_in_progress() {
             ],
         ),
         (
-            "counted input arrived while its selected output is still in progress",
+            "steeping recorded while its selected output is still in progress",
             vec![
                 design(DesignCycleFacts {
-                    input: Some(seq(20)),
+                    steeped: true,
                     ..passed()
                 }),
                 selected("WAIT-selected", workflow("todo")),
@@ -312,8 +314,8 @@ fn an_open_design_is_assignable_once_its_released_work_settles() {
 
 #[test]
 fn only_an_undecided_pass_holds_the_design_for_selection() {
-    let input_since = DesignCycleFacts {
-        input: Some(seq(20)),
+    let steeped_since = DesignCycleFacts {
+        steeped: true,
         ..passed()
     };
     let undecided = [
@@ -321,7 +323,7 @@ fn only_an_undecided_pass_holds_the_design_for_selection() {
             "WAIT-design",
             DesignCycleFacts {
                 pass: Some(seq(12)),
-                ..input_since
+                ..steeped_since
             },
         ),
         released_output(
@@ -335,7 +337,7 @@ fn only_an_undecided_pass_holds_the_design_for_selection() {
     assert_eq!(
         wait_of(&undecided, "WAIT-design"),
         Some(board::WorkWait::Selection),
-        "an undecided pass names the operator's action before input or running work"
+        "an undecided pass names the operator's action before steeping or running work"
     );
 
     // A pass that constructed an output, then freed or lapsed before its round completed.
@@ -359,17 +361,17 @@ fn only_an_undecided_pass_holds_the_design_for_selection() {
     );
     assert!(
         first_eligible(&constructed(DesignCycleFacts {
-            input: Some(seq(20)),
+            steeped: true,
             ..abandoned
         })),
-        "counted input readies the next pass"
+        "steeping since the abandoned pass readies the next"
     );
 }
 
 #[test]
 fn decided_rejections_grant_no_authority_and_released_work_outranks_input() {
-    let feedback = DesignCycleFacts {
-        input: Some(seq(11)),
+    let steeped = DesignCycleFacts {
+        steeped: true,
         ..passed()
     };
     let design = |cycle| design_with("DECIDE-design", cycle);
@@ -384,7 +386,7 @@ fn decided_rejections_grant_no_authority_and_released_work_outranks_input() {
     };
 
     let all_rejected = vec![
-        design(feedback),
+        design(steeped),
         rejected("DECIDE-first"),
         rejected("DECIDE-second"),
     ];
@@ -402,10 +404,10 @@ fn decided_rejections_grant_no_authority_and_released_work_outranks_input() {
         );
     }
 
-    let mixed = vec![design(feedback), accepted(), rejected("DECIDE-rejected")];
+    let mixed = vec![design(steeped), accepted(), rejected("DECIDE-rejected")];
     assert!(
         !first_eligible(&mixed),
-        "rejection feedback is counted input, which never reopens a Design whose accepted work runs"
+        "steeping never reopens a Design whose accepted work runs"
     );
     assert_eq!(
         wait_of(&mixed, "DECIDE-design"),

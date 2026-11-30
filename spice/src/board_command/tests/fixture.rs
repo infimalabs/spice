@@ -446,6 +446,20 @@ pub(super) fn open_awaiting_selection(bus: &Bus, epoch: CanonicalUuid) -> BTreeS
     awaiting
 }
 
+/// The cycle an Open read reports for `design`.
+pub(super) fn open_design_cycle(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    design: &TaskStamp,
+) -> Option<wire::rooms::DesignCycle> {
+    open_and_full(bus, epoch)
+        .0
+        .design_cycles
+        .into_iter()
+        .find(|(task, _)| task == design)
+        .map(|(_, cycle)| cycle)
+}
+
 fn open_and_full(bus: &Bus, epoch: CanonicalUuid) -> (BoardAnswer, Vec<Entry>) {
     let outcome = issue(
         bus,

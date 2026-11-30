@@ -1,18 +1,19 @@
 //! Design pass cycle.
 //!
-//! An open Design alternates between passes and the input those passes need.
-//! A pass is a claim won in the design phase; releasing an intake claim ends
-//! none. A pass ends at its boundary: the round its final participant
-//! completed with `task done`, or a free or lapse that abandoned it. Before
-//! any boundary the Design is ready only when its maturity is `Steeped`. A
-//! completed round awaits the operator's decision. After a boundary only
-//! counted input recorded later refills it: a typed contribution, an
-//! operator-authored room post, decision feedback that returned or rejected
-//! work, or the final settlement of released work. While work the Design
-//! released is still running, the Design waits on it whatever input arrives:
-//! accepted work is worked whole before another pass opens, and the released
-//! work is the Design's prerequisite set. Requests, notices, asks, leaves,
-//! group membership, and unrelated facts are inert.
+//! An open Design alternates between passes and the steeping those passes
+//! need. A pass is a claim won in the design phase; releasing an intake claim
+//! ends none. A pass ends at its boundary: the round its final participant
+//! completed with `task done`, or a free or lapse that abandoned it. Every
+//! pass, the first included, is ready exactly while the charges recorded
+//! since the latest boundary (since creation before any) steep the current
+//! statement; readiness is never latched, so a Design that drops under that
+//! threshold gathers input again. A completed round awaits the operator's
+//! decision. While work the Design released is still running, the Design
+//! waits on it whatever input arrives: accepted work is worked whole before
+//! another pass opens, and the released work is the Design's prerequisite
+//! set. Operator posts, decisions, settlements, requests, notices, asks,
+//! leaves, and group membership never ready a pass on their own; a lane may
+//! still claim a gathering Design by name.
 //!
 //! [`DesignCycles`] folds those authorities in journal order, one fact at a
 //! time, so replay is bounded by the facts it reads and never rescans a room.
@@ -22,23 +23,22 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DecisionOutcome, DesignItems, ExecutionAuthorized, OutputControlled, OutputVerdict,
-    PreparationDecided, RoomContributed, RoomDestination, RoomPosted, RoomPublicationContent,
-    RoomPublished,
+    DesignItems, ExecutionAuthorized, OutputControlled, PreparationDecided, RoomContributed,
 };
 use crate::body::{
     ClaimFreed, ClaimLapsed, ClaimWon, TaskAdded, TaskClosed, TaskCompletionStatus, TaskConcluded,
     TaskDeleted, TaskDone, TaskReviewed, TaskRoundCompleted,
 };
-use crate::{Actor, AnyFact, FactKind, Seq, SequenceCode, TaskHandle, TaskStamp};
+use crate::{AnyFact, FactKind, Seq, SequenceCode, TaskHandle, TaskStamp};
 
 /// What one open Design's pass cycle waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DesignCycle {
-    /// No counted input has arrived since the last pass boundary.
+    /// Charges since the last pass boundary do not steep the statement.
     GatheringInput,
-    /// Counted input arrived; a lane may claim the Design for a research pass.
+    /// Charges since the last pass boundary steep the statement; a lane may
+    /// claim the Design for a research pass.
     ReadyForPass,
     /// A completed pass the operator has not decided.
     AwaitingDecision,
@@ -122,8 +122,8 @@ impl DesignCycle {
     pub fn next_action(self, design: &TaskHandle, facts: DesignCycleFacts) -> String {
         match self {
             Self::GatheringInput => format!(
-                "contribute with `spice room contribute {design}`, post in its room, or have \
-                 a lane claim it now with `spice task capture {design}`"
+                "steep it with `spice room contribute {design}` charges, or have a lane claim \
+                 it now with `spice task capture {design}`"
             ),
             Self::ReadyForPass => format!(
                 "a lane claims {design} through `spice task next` for a research pass, \
@@ -373,7 +373,8 @@ impl DesignPassEnd {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignCycleFacts {
-    /// The Design's maturity is `Steeped` at its current statement.
+    /// The charges recorded since the latest pass boundary, or since
+    /// creation before any, steep the current statement.
     #[serde(default)]
     pub steeped: bool,
     /// Latest pass boundary: a completed round or a claim release.
@@ -382,9 +383,6 @@ pub struct DesignCycleFacts {
     /// How the latest claim release ended its pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<DesignPassEnd>,
-    /// Latest counted input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<Seq>,
     /// Latest settlement of work this Design released.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled: Option<Seq>,
@@ -410,7 +408,7 @@ impl DesignCycleFacts {
 
     /// The cycle state, given whether work this Design released is still
     /// running, released or deferred. Released work holds the Design until
-    /// it settles: accepted work is worked whole before input can open
+    /// it settles: accepted work is worked whole before steeping can open
     /// another pass.
     #[must_use]
     pub fn cycle(self, working: bool) -> DesignCycle {
@@ -418,19 +416,11 @@ impl DesignCycleFacts {
             DesignCycle::AwaitingDecision
         } else if working {
             DesignCycle::WaitingOnSelectedWork
-        } else if self.counted() {
+        } else if self.steeped {
             DesignCycle::ReadyForPass
         } else {
             DesignCycle::GatheringInput
         }
-    }
-
-    fn counted(self) -> bool {
-        let Some(horizon) = self.horizon else {
-            return self.steeped;
-        };
-        self.input.is_some_and(|input| input > horizon)
-            || self.settled.is_some_and(|settled| settled > horizon)
     }
 }
 
@@ -440,23 +430,30 @@ struct DesignCycleFold {
     /// Each charged question item's series; steeping is judged against the
     /// current statement when the facts are read.
     items: DesignItems,
+    /// The series of charges recorded since the latest pass boundary; absent
+    /// before any boundary, when `items` already holds exactly those charges.
+    since: Option<DesignItems>,
     /// The current pass's round completed since the latest claim release.
     completed: bool,
     facts: DesignCycleFacts,
 }
 
 impl DesignCycleFold {
-    fn input(&mut self, seq: Seq) {
-        self.facts.input = Some(seq);
-    }
-
     fn boundary(&mut self, seq: Seq) {
         self.facts.horizon = Some(self.facts.horizon.map_or(seq, |horizon| horizon.max(seq)));
+        self.since = Some(DesignItems::default());
     }
 
-    fn contributed(&mut self, seq: Seq, contribution: &RoomContributed) {
-        self.input(seq);
+    fn contributed(&mut self, contribution: &RoomContributed) {
         self.items.observe(contribution);
+        if let Some(since) = &mut self.since {
+            since.observe(contribution);
+        }
+    }
+
+    /// Whether the charges since the latest boundary steep `term`.
+    fn steeped(&self, term: &[String]) -> bool {
+        self.since.as_ref().unwrap_or(&self.items).steeped(term)
     }
 
     fn completed(&mut self, seq: Seq) {
@@ -468,20 +465,10 @@ impl DesignCycleFold {
         self.completed = true;
     }
 
-    fn decided(&mut self, seq: Seq, outcome: &DecisionOutcome) {
+    fn decided(&mut self, seq: Seq) {
         self.facts.pass = None;
         self.facts.opened = None;
         self.facts.decision = Some(seq);
-        let feedback = match outcome {
-            DecisionOutcome::Returned { .. } => true,
-            DecisionOutcome::Resolved { outputs, .. } => outputs
-                .iter()
-                .any(|output| output.verdict == OutputVerdict::Rejected),
-            DecisionOutcome::Concluded {} | DecisionOutcome::Collapsed { .. } => false,
-        };
-        if feedback {
-            self.input(seq);
-        }
     }
 
     fn released(&mut self, seq: Seq) {
@@ -520,8 +507,6 @@ impl DesignCycles {
         matches!(
             kind,
             FactKind::RoomContributed
-                | FactKind::RoomPublished
-                | FactKind::RoomPosted
                 | FactKind::TaskRoundCompleted
                 | FactKind::PreparationDecided
                 | FactKind::ExecutionAuthorized
@@ -546,7 +531,7 @@ impl DesignCycles {
         self.designs
             .get(design)
             .map(|fold| DesignCycleFacts {
-                steeped: fold.items.steeped(term),
+                steeped: fold.steeped(term),
                 ..fold.facts
             })
             .unwrap_or_default()
@@ -573,10 +558,6 @@ impl DesignCycles {
     fn borrowed_subjects(fact: &AnyFact) -> Vec<&TaskStamp> {
         if let Some(contribution) = fact.as_body::<RoomContributed>() {
             vec![&contribution.room]
-        } else if let Some(published) = fact.as_body::<RoomPublished>() {
-            vec![&published.room]
-        } else if let Some(posted) = fact.as_body::<RoomPosted>() {
-            posted_rooms(posted)
         } else if let Some(decided) = fact.as_body::<PreparationDecided>() {
             vec![&decided.decision.decision.controller]
         } else if let Some(added) = fact.as_body::<TaskAdded>() {
@@ -590,11 +571,13 @@ impl DesignCycles {
         }
     }
 
-    /// Fold one fact at journal position `seq` authored by `actor`.
-    pub fn observe(&mut self, seq: Seq, actor: &Actor, fact: &AnyFact) {
+    /// Fold one fact at journal position `seq`.
+    pub fn observe(&mut self, seq: Seq, fact: &AnyFact) {
         match fact.kind() {
-            FactKind::RoomContributed | FactKind::RoomPublished | FactKind::RoomPosted => {
-                self.observe_input(seq, actor, fact)
+            FactKind::RoomContributed => {
+                if let Some(contribution) = fact.as_body::<RoomContributed>() {
+                    self.design(&contribution.room).contributed(contribution);
+                }
             }
             FactKind::TaskRoundCompleted
             | FactKind::PreparationDecided
@@ -618,37 +601,14 @@ impl DesignCycles {
         self.designs.entry(design.clone()).or_default()
     }
 
-    fn observe_input(&mut self, seq: Seq, actor: &Actor, fact: &AnyFact) {
-        if let Some(contribution) = fact.as_body::<RoomContributed>() {
-            self.design(&contribution.room)
-                .contributed(seq, contribution);
-        } else if matches!(actor, Actor::Principal(_)) {
-            self.observe_operator_post(seq, fact);
-        }
-    }
-
-    /// An operator's authored room post or message counts as input.
-    fn observe_operator_post(&mut self, seq: Seq, fact: &AnyFact) {
-        if let Some(published) = fact.as_body::<RoomPublished>() {
-            if matches!(published.content, RoomPublicationContent::Authored { .. }) {
-                self.design(&published.room).input(seq);
-            }
-        } else if let Some(posted) = fact.as_body::<RoomPosted>() {
-            for room in posted_rooms(posted) {
-                self.design(room).input(seq);
-            }
-        }
-    }
-
     fn observe_pass(&mut self, seq: Seq, fact: &AnyFact) {
         if let Some(completed) = fact.as_body::<TaskRoundCompleted>() {
             if completed.phase.as_str() == "design" {
                 self.design(&completed.task).completed(seq);
             }
         } else if let Some(decided) = fact.as_body::<PreparationDecided>() {
-            let decision = &decided.decision;
-            self.design(&decision.decision.controller)
-                .decided(seq, &decision.outcome);
+            self.design(&decided.decision.decision.controller)
+                .decided(seq);
         } else if let Some(authorized) = fact.as_body::<ExecutionAuthorized>() {
             let controller = &authorized.authorization.decision.controller;
             for output in &authorized.authorization.selected_outputs {
@@ -750,25 +710,6 @@ impl DesignCycles {
             design.facts.settled = Some(seq);
         }
     }
-}
-
-/// Each distinct room an operator post addresses: task routes and route
-/// contexts.
-fn posted_rooms(posted: &RoomPosted) -> Vec<&TaskStamp> {
-    let mut rooms = posted
-        .routes
-        .iter()
-        .flat_map(|route| {
-            let destination = match &route.destination {
-                RoomDestination::Task { task } => Some(task),
-                RoomDestination::Principal { .. } | RoomDestination::Lane { .. } => None,
-            };
-            destination.into_iter().chain(route.context.as_ref())
-        })
-        .collect::<Vec<_>>();
-    rooms.sort_unstable();
-    rooms.dedup();
-    rooms
 }
 
 #[cfg(test)]
