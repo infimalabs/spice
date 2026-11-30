@@ -1,5 +1,5 @@
-name: Proof image preparation
-run-name: Proof image preparation ${{ inputs.source_commit }}
+name: Release / Support / Proof image
+run-name: Release / Support / Proof image · ${{ inputs.source_commit }}
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   publish:
-    name: Publish proof image
+    name: Build and retain proof image
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

@@ -25,7 +25,7 @@ use super::{
 };
 
 pub(super) const WORKFLOW_PATH: &str = ".github/workflows/linux.yml";
-const RUN_TITLE_PREFIX: &str = "Linux staging ";
+const RUN_TITLE_PREFIX: &str = "Release / Platform staging / Linux · ";
 const IMAGE_OS: &str = "ubuntu24";
 const ARCHITECTURE: &str = "X64";
 const TARGET: &str = "x86_64-unknown-linux-musl";

@@ -11,6 +11,20 @@ repository installation must preserve state the operator already owns. Exact
 plans, durable receipts, convergence, and identity-aware reversal answer those
 boundaries.
 
+### Workflow families name authority, not implementation
+
+GitHub Actions display names share the `Release /` family and then state the
+authority they exercise. `Platform staging` contains equal Linux, macOS, and
+Windows siblings. `Orchestration` prepares or publishes a release. `Support`
+produces release inputs and the proof image, while `Verification` and
+`Maintenance` identify detached-symbol and prepared-artifact work. A runner
+operating system, container, hosted executor, or package store remains an
+implementation detail even when it happens to match a product platform.
+
+The workflow file paths remain stable because signer-workflow attestations,
+provider admission, and retained prepared objects bind those paths. UI names
+may become clearer without invalidating reusable release authority.
+
 ### Preparation and publication are separate authorities
 
 **Invariant —** `spice dev xtask -- prepare-hosted-release` is
@@ -22,7 +36,7 @@ stage — provider payloads, proof receipts, release-input identity, and release
 manifest — remains together under the pinned Git-common release-operation
 directory.
 
-**Invariant —** Only the `Publish prepared release` workflow crosses the
+**Invariant —** Only the `Release / Orchestration / Publish` workflow crosses the
 public boundary. A successful preparation dispatches it with that exact run,
 downloads its exact retained authority, and re-admits its source, notes, plan
 and assets. The publisher itself is built from the workflow dispatch's pinned

@@ -461,7 +461,7 @@ mod tests {
     use crate::hosted::client::transport::Transport;
 
     const WORKFLOW: &str = ".github/workflows/linux.yml";
-    const RUN_TITLE_PREFIX: &str = "Linux staging ";
+    const RUN_TITLE_PREFIX: &str = "Release / Platform staging / Linux · ";
     const BRANCH: &str = "main";
     const CHALLENGE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 

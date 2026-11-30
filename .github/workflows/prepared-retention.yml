@@ -1,4 +1,7 @@
-name: Prepared package retention
+name: Release / Maintenance / Prepared artifacts
+run-name: >-
+  Release / Maintenance / Prepared artifacts ·
+  ${{ inputs.delete && 'prune' || 'inventory' }}
 
 on:
   schedule:
@@ -21,7 +24,7 @@ concurrency:
 
 jobs:
   retain:
-    name: Inventory and retain prepared versions
+    name: Maintain prepared artifacts
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
