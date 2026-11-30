@@ -559,7 +559,9 @@ current-locator authority. Before classification, the workflow also derives
 the current `proof-KEY` image tag from the checked-out tree through the same
 repository-owned input derivation and layered-image admission used by
 proof-image publication and release-input resolution; derivation failure
-refuses the plan. Live-release references and current locators always win.
+refuses the plan. When that exact image exists, its tag joins the current
+locators; an image not built yet contributes no package authority. Live-release
+references and declared current locators always win.
 Unreferenced proof images remain only while among the newest three proof
 images or updated within seven days; every retained image manifest keeps all
 of its registry layers reachable. Other prepared versions retain the newest
