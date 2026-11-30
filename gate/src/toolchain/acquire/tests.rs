@@ -85,6 +85,7 @@ impl Fixture {
             reached_paths: None,
             baselines: None,
             compiler_environment: &[],
+            rust_programs: Mutex::default(),
         }
     }
 }
@@ -128,12 +129,21 @@ fn column(line: &str, needle: &str) -> u32 {
     u32::try_from(line[..start].chars().count() + 1).expect("a fixture column fits")
 }
 
-fn cargo_requirement() -> &'static ToolRequirement {
+fn requirement_for(program: &str) -> &'static ToolRequirement {
     TOOLCHAIN_ARMS
         .iter()
         .flat_map(|declaration| declaration.tools)
-        .find(|requirement| requirement.program == "cargo")
-        .expect("a declaration requires cargo")
+        .find(|requirement| requirement.program == program)
+        .expect("a declaration requires the program")
+}
+
+/// One declared program resolved on the rim search path at a fixed version.
+fn exact_requirement() -> &'static ToolRequirement {
+    requirement_for("trunk")
+}
+
+fn bounds() -> Bounds {
+    crate::input::current_bounds().expect("compiled bounds are valid")
 }
 
 fn whole(bytes: &[u8]) -> Option<Stream<'_>> {
@@ -147,13 +157,49 @@ fn whole(bytes: &[u8]) -> Option<Stream<'_>> {
 #[test]
 fn executable_authority_moves_with_exact_bytes_without_launching() {
     let fixture = Fixture::new("gate-tool-byte-authority");
-    fixture.program("rustfmt", b"first executable authority");
+    fixture.program("trunk", b"first executable authority");
     let source = fixture.source(&[]);
-    let before = toolchain_executable_authority(&source).unwrap();
-    fixture.program("rustfmt", b"second and longer executable authority");
-    let after = toolchain_executable_authority(&source).unwrap();
+    let before = toolchain_executable_authority(&source, &bounds()).unwrap();
+    fixture.program("trunk", b"second and longer executable authority");
+    let after = toolchain_executable_authority(&source, &bounds()).unwrap();
 
     assert_ne!(before, after);
+}
+
+/// A Rust tree that declares no toolchain refuses its Rust arms with the exact
+/// reason, rather than measuring whatever proxy or default the host supplies.
+#[test]
+fn a_rust_tree_without_a_declared_toolchain_refuses_instead_of_using_the_host_default() {
+    let mut fixture = Fixture::new("gate-tool-undeclared-toolchain");
+    fixture.program("rustfmt", b"host rustup proxy");
+    fixture.write("src/lib.rs", "pub fn declared() {}\n");
+    let source = fixture.source(&[]);
+    let declaration = TOOLCHAIN_ARMS
+        .into_iter()
+        .find(|declaration| declaration.id == GateId::Formatters)
+        .expect("the formatter arm is declared");
+
+    let observation = observe(
+        scoped_declaration(declaration, &source),
+        &source,
+        &bounds(),
+        &[],
+    );
+
+    assert_eq!(observation.outcome, ArmOutcome::ToolUnavailable);
+    assert!(
+        observation.reason.contains("rust-toolchain.toml"),
+        "{}",
+        observation.reason
+    );
+    assert_eq!(
+        observation.tools,
+        [ToolEvidence::Missing {
+            name: "rustfmt".to_owned(),
+            requested_program: "rustfmt".to_owned(),
+        }]
+    );
+    measure_toolchain_arm(observation).expect("the refusal is admitted evidence");
 }
 
 /// The bytes hashed are the bytes of the file that answered, and what it
@@ -161,10 +207,13 @@ fn executable_authority_moves_with_exact_bytes_without_launching() {
 #[test]
 fn an_identified_program_carries_its_resolved_bytes_and_exact_printed_version() {
     let fixture = Fixture::new("gate-tool-identity");
-    let requirement = cargo_requirement();
-    let bytes = b"fixture cargo executable";
+    let requirement = exact_requirement();
+    let bytes = b"fixture trunk executable";
     let resolved = fixture.program(requirement.program, bytes);
-    let printed = "cargo selected by the repository toolchain\n".to_owned();
+    let printed = format!(
+        "{} \n",
+        requirement.exact_version().expect("trunk is pinned")
+    );
     let asked = std::cell::RefCell::new(Vec::new());
 
     let evidence = probe_with(
@@ -192,8 +241,11 @@ fn an_identified_program_carries_its_resolved_bytes_and_exact_printed_version() 
 
 #[test]
 fn repository_owned_rust_tool_versions_are_not_compared_to_the_spice_toolchain() {
-    let requirement = cargo_requirement();
-    assert_eq!(requirement.exact_version, None);
+    let requirement = requirement_for("cargo");
+    assert_eq!(
+        requirement.selection,
+        ToolSelection::RepositoryRustToolchain
+    );
     let evidence = ToolEvidence::Identified {
         name: requirement.name.to_owned(),
         requested_program: requirement.program.to_owned(),
@@ -225,7 +277,7 @@ fn repository_owned_rust_tool_versions_are_not_compared_to_the_spice_toolchain()
 #[test]
 fn an_unresolved_program_is_missing_and_an_unusable_one_keeps_its_resolution() {
     let fixture = Fixture::new("gate-tool-unusable");
-    let requirement = cargo_requirement();
+    let requirement = exact_requirement();
     let never: VersionProbe<'_> =
         &|program, _| panic!("{} was probed without being launchable", program.display());
 

@@ -1,6 +1,6 @@
 use super::{
-    ConfigurationSource, MeasurementEngine, ToolRequirement, ToolchainDeclaration, TreeInput,
-    TreeJurisdiction,
+    ConfigurationSource, MeasurementEngine, ToolRequirement, ToolSelection, ToolchainDeclaration,
+    TreeInput, TreeJurisdiction,
 };
 use crate::manifest::GateId;
 
@@ -171,14 +171,14 @@ const FORMATTER_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "rustfmt",
     program: "rustfmt",
     version_argv: &["--version"],
-    exact_version: None,
+    selection: ToolSelection::RepositoryRustToolchain,
     role: "Rust formatter",
 }];
 const RUST_TYPECHECK_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "cargo",
     program: "cargo",
     version_argv: &["--version"],
-    exact_version: None,
+    selection: ToolSelection::RepositoryRustToolchain,
     role: "native typecheck vendor",
 }];
 const APP_TOOLS: &[ToolRequirement] = &[
@@ -186,14 +186,14 @@ const APP_TOOLS: &[ToolRequirement] = &[
         name: "cargo",
         program: "cargo",
         version_argv: &["--version"],
-        exact_version: None,
+        selection: ToolSelection::RepositoryRustToolchain,
         role: "wasm32 typecheck vendor",
     },
     ToolRequirement {
         name: "trunk",
         program: "trunk",
         version_argv: &["--version"],
-        exact_version: Some("trunk 0.22.1"),
+        selection: ToolSelection::Exact("trunk 0.22.1"),
         role: "app asset graph validator",
     },
 ];
@@ -201,7 +201,7 @@ const PYRIGHT_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "pyright",
     program: "pyright",
     version_argv: &["--version"],
-    exact_version: Some("pyright 1.1.411"),
+    selection: ToolSelection::Exact("pyright 1.1.411"),
     role: "Python type analyzer",
 }];
 

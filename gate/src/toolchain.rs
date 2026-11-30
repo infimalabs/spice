@@ -136,13 +136,23 @@ pub enum MeasurementEngine {
     ToolchainV1,
 }
 
-/// One external executable whose identity and optional fixed version are declared.
+/// Where one declared executable's identity comes from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToolSelection {
+    /// Resolved on the rim search path and admitted only at this exact probe output.
+    Exact(&'static str),
+    /// The toolchain-owned executable that `rustup which --toolchain` names for
+    /// the channel the selected tree's `rust-toolchain.toml` declares.
+    RepositoryRustToolchain,
+}
+
+/// One external executable whose identity and selection authority are declared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ToolRequirement {
     name: &'static str,
     program: &'static str,
     version_argv: &'static [&'static str],
-    exact_version: Option<&'static str>,
+    selection: ToolSelection,
     role: &'static str,
 }
 
@@ -165,10 +175,19 @@ impl ToolRequirement {
         self.version_argv
     }
 
+    /// Where this executable is resolved from and what version it must report.
+    #[must_use]
+    pub const fn selection(self) -> ToolSelection {
+        self.selection
+    }
+
     /// Exact admitted probe output, when policy rather than the selected tree owns it.
     #[must_use]
     pub const fn exact_version(self) -> Option<&'static str> {
-        self.exact_version
+        match self.selection {
+            ToolSelection::Exact(version) => Some(version),
+            ToolSelection::RepositoryRustToolchain => None,
+        }
     }
 
     /// Why this executable participates in the arm.
@@ -1226,7 +1245,7 @@ fn validate_external_tool_outcome(
         ArmOutcome::UnsupportedVersion => {
             require_all_identified(gate, declared, evidence)?;
             if evidence.iter().zip(declared).any(|(item, tool)| {
-                tool.exact_version
+                tool.exact_version()
                     .is_some_and(|exact| identified_version(item) != Some(exact))
             }) {
                 Ok(())
@@ -1311,13 +1330,14 @@ fn identified_version(evidence: &ToolEvidence) -> Option<&str> {
 
 /// Whether identified evidence satisfies the declaration's version authority.
 ///
-/// A declaration with no fixed version delegates selection to the repository
-/// configuration that the program proxy reads from the selected tree. Missing
-/// and unprobed evidence is handled separately by the outcome validator.
+/// A repository Rust toolchain declaration admits whatever version the
+/// toolchain-owned executable printed, because the selected tree's
+/// `rust-toolchain.toml` chose that executable. Missing and unprobed evidence
+/// is handled separately by the outcome validator.
 fn identified_version_matches(evidence: &ToolEvidence, requirement: &ToolRequirement) -> bool {
     identified_version(evidence).is_none_or(|version| {
         requirement
-            .exact_version
+            .exact_version()
             .is_none_or(|exact| version == exact)
     })
 }

@@ -40,7 +40,8 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use std::sync::Mutex;
 use std::thread;
 
 use crate::measure::spawn;
@@ -51,13 +52,15 @@ use super::analyze::{self, Analysis};
 use super::captured::{Captured, Stream};
 use super::{
     ArmObservation, ArmOutcome, ProbeFailure, TOOLCHAIN_ARMS, ToolEvidence, ToolRequirement,
-    ToolchainDeclaration, ToolchainError, TreeInput, contracted_version,
+    ToolSelection, ToolchainDeclaration, ToolchainError, TreeInput, contracted_version,
 };
 use crate::GateId;
 use crate::input::Contract;
 use crate::measure::Bounds;
 use crate::metrics::BaselineCapture;
 use crate::tree::SelectedTree;
+
+mod rustup;
 
 type ProgramReader = fn(&Path) -> std::io::Result<Vec<u8>>;
 type VersionProbe<'a> = &'a dyn Fn(&Path, &[&str]) -> Result<String, ProbeFailure>;
@@ -201,6 +204,7 @@ pub struct ToolchainSource<'a> {
     reached_paths: Option<Vec<String>>,
     baselines: Option<&'a BaselineCapture>,
     compiler_environment: &'a [(OsString, OsString)],
+    rust_programs: Mutex<BTreeMap<&'static str, Result<PathBuf, String>>>,
 }
 
 impl<'a> ToolchainSource<'a> {
@@ -220,6 +224,7 @@ impl<'a> ToolchainSource<'a> {
             reached_paths: None,
             baselines: None,
             compiler_environment: &[],
+            rust_programs: Mutex::default(),
         }
     }
 
@@ -241,6 +246,7 @@ impl<'a> ToolchainSource<'a> {
             reached_paths: reached_paths.map(<[String]>::to_vec),
             baselines: Some(baselines),
             compiler_environment,
+            rust_programs: Mutex::default(),
         }
     }
 
@@ -265,6 +271,19 @@ impl<'a> ToolchainSource<'a> {
     /// Ambient compiler environment captured by the command rim.
     pub(super) const fn compiler_environment(&self) -> &[(OsString, OsString)] {
         self.compiler_environment
+    }
+
+    /// The toolchain-owned program the selected tree's Rust toolchain supplies.
+    ///
+    /// Located once per capture, so every arm and the executable authority read
+    /// one answer and the refusal that names a failure repeats the same one.
+    fn rust_program(&self, program: &'static str, bounds: &Bounds) -> Result<PathBuf, String> {
+        self.rust_programs
+            .lock()
+            .expect("repository Rust program cache is not poisoned")
+            .entry(program)
+            .or_insert_with(|| rustup::locate(program, self, bounds))
+            .clone()
     }
 
     /// Selected-tree-relative paths the rim captured as changed.
@@ -410,21 +429,36 @@ pub(crate) fn acquire_toolchain_arm_tools(
 
 /// Digest the complete executable-file closure used by reusable toolchain arms.
 ///
-/// Unlike the arm probe this starts no subprocess, so a warm fingerprint lookup
-/// can reject stale tool bytes without paying action-planning cost.
+/// Unlike the arm probe this runs no version probe, so a warm fingerprint lookup
+/// can reject stale tool bytes without paying action-planning cost. Repository
+/// Rust programs are the toolchain-owned files rustup names for the selected
+/// tree's channel, so an in-place toolchain update moves this authority even
+/// though the rustup proxies on the search path did not change.
 pub(crate) fn toolchain_executable_authority(
     source: &ToolchainSource<'_>,
+    bounds: &Bounds,
 ) -> Result<Digest, String> {
     let mut requirements = TOOLCHAIN_ARMS
         .into_iter()
         .flat_map(|declaration| declaration.tools)
-        .map(|requirement| (requirement.name, requirement.program))
         .collect::<Vec<_>>();
-    requirements.sort_unstable();
-    requirements.dedup();
+    requirements.sort_unstable_by_key(|requirement| (requirement.name, requirement.program));
+    requirements.dedup_by_key(|requirement| (requirement.name, requirement.program));
     let records = requirements
         .into_iter()
-        .map(|(name, program)| executable_authority_record(source, name, program))
+        .map(|requirement| {
+            let resolved = match requirement.selection {
+                ToolSelection::Exact(_) => resolve(
+                    requirement.program,
+                    source.rim().directory(),
+                    source.rim().search_path(),
+                ),
+                ToolSelection::RepositoryRustToolchain => {
+                    source.rust_program(requirement.program, bounds).ok()
+                }
+            };
+            executable_authority_record(requirement.name, requirement.program, resolved)
+        })
         .collect::<Result<Vec<_>, String>>()?;
     let git =
         crate::git::executable_authority(source.rim().directory(), source.rim().search_path())?;
@@ -466,15 +500,11 @@ static EXECUTABLE_DIGEST_CACHE: LazyLock<Mutex<ExecutableDigestCache>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 fn executable_authority_record<'a>(
-    source: &ToolchainSource<'_>,
     name: &'a str,
     program: &'a str,
+    resolved: Option<PathBuf>,
 ) -> Result<ExecutableAuthorityRecord<'a>, String> {
-    let Some(resolved) = resolve(
-        program,
-        source.rim().directory(),
-        source.rim().search_path(),
-    ) else {
+    let Some(resolved) = resolved else {
         return Ok((name, program, None));
     };
     let metadata = fs::metadata(&resolved)
@@ -632,6 +662,9 @@ fn examine(
     environment_names: &[String],
     tools: &[ToolEvidence],
 ) -> Analysis {
+    if let Some(refusal) = rust_toolchain_refusal(declaration, source, bounds, tools) {
+        return refusal;
+    }
     if let Some(refusal) = analyzer_refusal(declaration, tools) {
         return refusal;
     }
@@ -749,7 +782,7 @@ fn cargo_base(source: &ToolchainSource<'_>) -> Result<Option<SelectedTree>, Stri
 
 /// The refusal this arm's probed evidence earns before any analysis runs.
 ///
-/// `None` means every declared program resolved at its exact version. Neither
+/// `None` means every declared program resolved at an admitted version. Neither
 /// `NotApplicable` nor `Excluded` is ever produced here, because both are skips
 /// that admit the battery and evidence alone has measured nothing to earn one.
 ///
@@ -817,7 +850,7 @@ fn refusal_for(
         .iter()
         .zip(tools)
         .filter_map(|(requirement, evidence)| {
-            let exact = requirement.exact_version?;
+            let exact = requirement.exact_version()?;
             match evidence {
                 ToolEvidence::Identified { version, .. }
                     if contracted_version(version) != exact =>
@@ -915,14 +948,70 @@ pub(super) const fn owed_analyzer(id: GateId) -> Option<&'static str> {
 /// sent looking for a program that is already installed.
 ///
 /// The resolved path is computed once and used for the digest and the probe
-/// both, so the bytes that were hashed are the bytes that answered.
+/// both, so the bytes that were hashed are the bytes that answered. A
+/// repository Rust program resolves to its toolchain-owned file rather than to
+/// the rustup proxy on the search path, so the analysis that later runs that
+/// same file is the one this evidence identifies.
 fn probe(
     requirement: &ToolRequirement,
     source: &ToolchainSource<'_>,
     bounds: &Bounds,
 ) -> ToolEvidence {
-    probe_with(requirement, source, read_program, &|program, arguments| {
-        version_output(program, arguments, source.root, bounds)
+    let version: VersionProbe<'_> =
+        &|program, arguments| version_output(program, arguments, source.root, bounds);
+    match requirement.selection {
+        ToolSelection::Exact(_) => probe_with(requirement, source, read_program, version),
+        ToolSelection::RepositoryRustToolchain => {
+            match source.rust_program(requirement.program, bounds) {
+                Ok(resolved) => probe_resolved_with(
+                    requirement.name,
+                    requirement.program,
+                    requirement.version_argv,
+                    resolved,
+                    read_program,
+                    version,
+                ),
+                Err(_) => ToolEvidence::Missing {
+                    name: requirement.name.to_owned(),
+                    requested_program: requirement.program.to_owned(),
+                },
+            }
+        }
+    }
+}
+
+/// The refusal a repository Rust program earns when its toolchain could not
+/// supply it, naming the exact reason rather than a bare missing program.
+fn rust_toolchain_refusal(
+    declaration: ToolchainDeclaration,
+    source: &ToolchainSource<'_>,
+    bounds: &Bounds,
+    tools: &[ToolEvidence],
+) -> Option<Analysis> {
+    let reasons = declaration
+        .tools
+        .iter()
+        .zip(tools)
+        .filter(|(requirement, evidence)| {
+            requirement.selection == ToolSelection::RepositoryRustToolchain
+                && matches!(evidence, ToolEvidence::Missing { .. })
+        })
+        .filter_map(|(requirement, _)| {
+            source
+                .rust_program(requirement.program, bounds)
+                .err()
+                .map(|reason| format!("{}: {reason}", requirement.name))
+        })
+        .collect::<Vec<_>>();
+    (!reasons.is_empty()).then(|| {
+        Analysis::terminal(
+            ArmOutcome::ToolUnavailable,
+            format!(
+                "{} has no usable repository Rust toolchain program: {}",
+                declaration.id.as_str(),
+                reasons.join("; ")
+            ),
+        )
     })
 }
 

@@ -306,6 +306,15 @@ Checks use Gate's admitted Cargo home and pinned toolchain without linking or
 guest execution; proof inputs are `dist/windows/msvc.toml`, the package closure,
 and the changed paths that selected each package.
 
+Gate's formatter, native, and app Rust arms take their channel from the
+selected tree's `rust-toolchain.toml` and run the toolchain-owned `rustfmt` and
+`cargo` that `rustup which --toolchain` names for it, with that toolchain's
+`bin` directory first on the analysis search path. Tool evidence and the reuse
+fingerprint digest those files rather than the rustup proxy, so no directory
+override, default toolchain, or analysis directory selects another compiler. A
+missing declaration, toolchain, or component refuses the arm with its exact
+reason, and rustup is never allowed to install during observation.
+
 Development and release builds place the staged canvas object at one
 profile-stable path and pass it only to the final `cargo rustc` unit. A native
 release stage also requires the adjacent `spice.pdb`. Stable

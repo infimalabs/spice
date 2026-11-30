@@ -204,8 +204,8 @@ pub use toolchain::{
     PACKAGED_ENV_PROFILE, PACKAGED_JAVASCRIPT_EXEMPTIONS, PACKAGED_SCANNER_EXCLUDES,
     PACKAGED_TASTE_WORDS, PACKAGED_TEST_PATHS, PackagedEnvironmentProfile, ProbeFailure,
     SourceLocus, TOOLCHAIN_ARMS, TOOLCHAIN_REPORT_VERSION, ToolEvidence, ToolRequirement,
-    ToolchainDeclaration, ToolchainError, ToolchainReport, TreeInput, TreeJurisdiction,
-    measure_toolchain,
+    ToolSelection, ToolchainDeclaration, ToolchainError, ToolchainReport, TreeInput,
+    TreeJurisdiction, measure_toolchain,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use toolchain::{
