@@ -400,7 +400,7 @@ pub struct DesignCycleFacts {
 }
 
 impl DesignCycleFacts {
-    /// Whether no cycle authority has touched this task.
+    /// Whether this projection carries only default cycle facts.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
