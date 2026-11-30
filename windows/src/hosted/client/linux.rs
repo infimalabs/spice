@@ -201,7 +201,7 @@ fn complete_run(
         destination,
         source_archive,
     } = completion;
-    watch_run(run.root, run.repository, authority, cancellation)?;
+    watch_run(run, authority, cancellation)?;
     let run_id = authority.run_id();
     let layout = StageLayout::new(download_artifact(
         run,

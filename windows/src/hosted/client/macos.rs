@@ -227,7 +227,7 @@ impl MacosCompletion<'_> {
         authority: &RunAuthority,
         cancellation: &Cancellation,
     ) -> Result<MacosHostedStage, WindowsHostedError> {
-        watch_run(self.run.root, self.run.repository, authority, cancellation)?;
+        watch_run(self.run, authority, cancellation)?;
         let run_id = authority.run_id();
         let attempt = super::prepared::published_attempt(self.run, run_id, FINALIZE_JOB)?;
         let artifact = self.scratch.join("artifact");
