@@ -1,5 +1,7 @@
 use super::*;
-use crate::toolchain::{ArmMeasurement, exit_status, measure_toolchain_arm};
+use crate::toolchain::{
+    ArmMeasurement, exit_status, measure_toolchain_arm, validate_external_tool_outcome,
+};
 
 mod environment;
 mod scanners;
@@ -162,7 +164,7 @@ fn an_identified_program_carries_its_resolved_bytes_and_exact_printed_version() 
     let requirement = cargo_requirement();
     let bytes = b"fixture cargo executable";
     let resolved = fixture.program(requirement.program, bytes);
-    let printed = format!("{} \n", requirement.exact_version);
+    let printed = "cargo selected by the repository toolchain\n".to_owned();
     let asked = std::cell::RefCell::new(Vec::new());
 
     let evidence = probe_with(
@@ -186,6 +188,35 @@ fn an_identified_program_carries_its_resolved_bytes_and_exact_printed_version() 
             digest: Digest::compute(Domain::GateTool, bytes).as_str().to_owned(),
         }
     );
+}
+
+#[test]
+fn repository_owned_rust_tool_versions_are_not_compared_to_the_spice_toolchain() {
+    let requirement = cargo_requirement();
+    assert_eq!(requirement.exact_version, None);
+    let evidence = ToolEvidence::Identified {
+        name: requirement.name.to_owned(),
+        requested_program: requirement.program.to_owned(),
+        resolved_program: "/repository/toolchain/bin/cargo".to_owned(),
+        version: "cargo selected by the repository toolchain\n".to_owned(),
+        digest: "repository-tool-digest".to_owned(),
+    };
+
+    assert!(
+        refusal_for(
+            GateId::RustTypecheck,
+            std::slice::from_ref(requirement),
+            std::slice::from_ref(&evidence),
+        )
+        .is_none()
+    );
+    validate_external_tool_outcome(
+        GateId::RustTypecheck,
+        std::slice::from_ref(requirement),
+        &ArmOutcome::Passed,
+        std::slice::from_ref(&evidence),
+    )
+    .expect("repository-selected Cargo is admitted");
 }
 
 /// An absent program and an unusable one are different facts about the
