@@ -11,8 +11,8 @@ use super::{
     download_attested_artifact, verify_attestation,
 };
 
-/// The job that publishes a Windows release request's finalized bundle.
-const PUBLISH_JOB: &str = "Publish Windows release bundle";
+/// The job that retains a Windows release request's finalized bundle.
+const PUBLISH_JOB: &str = "Retain staged Windows bundle";
 const TARGET: &str = "x86_64-pc-windows-msvc";
 
 pub(super) fn admitted_artifact(
@@ -181,6 +181,11 @@ mod tests {
             .collect();
         assert_eq!(publishers.len(), 1, "one job holds package-write authority");
         let (_, publisher) = publishers[0];
+        assert_eq!(
+            value(publisher, "name:"),
+            Some(super::PUBLISH_JOB),
+            "the provider observer must name the package-writing job"
+        );
         assert_eq!(
             value(publisher, "if:"),
             Some("needs.stage.outputs.release_inputs_run != ''"),
