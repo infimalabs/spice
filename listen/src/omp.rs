@@ -533,6 +533,10 @@ fn assistant(message: &Object, locus: Locus) -> Events {
                 content: ReasoningContent::Plain(vec![string(block, "thinking")?.to_owned()]),
                 locus,
             })),
+            // Opaque reasoning has no agent-visible text. Admit the safe blocks
+            // beside it without retaining its provider signature or redacted
+            // payload.
+            "redactedThinking" | "redacted_thinking" => {}
             "toolCall" => events.push(Event::Tool(Tool {
                 call_id: string(block, "id")?.to_owned(),
                 moment: ToolMoment::Call {
