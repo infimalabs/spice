@@ -1002,7 +1002,9 @@ state, never the watcher exit, decides success or failure; an unfinished run
 starts a fresh watcher under the same attachment. A live or stuck local watcher
 therefore cannot own the coordinator lifetime. Target-prefixed phase, progress,
 completion, and failure lines preserve the observation boundary even when the
-provider CLI emits nothing. Spent quota waits for its announced reset.
+provider CLI emits nothing. Transport commands retain protocol stdout for
+admission while forwarding every other stdout byte and all stderr into that
+coordinator log. Spent quota waits for its announced reset.
 
 Every provider preflight and native stage re-enters without redispatch through
 an explicit run ID. Native attachment also names the pinned preflight run, so

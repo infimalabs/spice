@@ -8,7 +8,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::source::PreparedSource;
-use super::{WindowsHostedError, command, command_with_input, successful, successful_text};
+use super::{
+    CapturedStdout, RUN_TITLE_PREFIX, VisibleOperation, WindowsHostedError, successful,
+    successful_text, visible_command, visible_command_with_input,
+};
 
 const RELEASE_PREFIX: &str = "hosted-archive-";
 const ASSET_NAME: &str = "source.tar";
@@ -59,7 +62,7 @@ pub(super) fn create(
     source: &PreparedSource,
 ) -> Result<Transport, WindowsHostedError> {
     let name = release_name(challenge);
-    let release = match command_with_input(
+    let release = match visible_command_with_input(
         root,
         "gh",
         [
@@ -76,9 +79,13 @@ pub(super) fn create(
             generate_release_notes: false,
         })
         .map_err(WindowsHostedError::Encode)?,
-    )
-    .and_then(|output| decode::<Release>("source transport creation", output))
-    {
+        VisibleOperation::new(
+            RUN_TITLE_PREFIX,
+            "source transport creation",
+            CapturedStdout::Protocol,
+        ),
+        |output| decode::<Release>("source transport creation", output),
+    ) {
         Ok(release) => release,
         Err(operation) => {
             return cleanup_named_failure(root, repository, &name, operation);
@@ -94,7 +101,7 @@ pub(super) fn create(
             ),
         );
     }
-    let upload = command(
+    let upload = visible_command(
         root,
         "gh",
         [
@@ -108,8 +115,13 @@ pub(super) fn create(
             OsString::from("--input"),
             source.archive_path.as_os_str().to_owned(),
         ],
-    )
-    .and_then(|output| decode::<Asset>("source archive upload", output));
+        VisibleOperation::new(
+            RUN_TITLE_PREFIX,
+            "source archive upload",
+            CapturedStdout::Protocol,
+        ),
+        |output| decode::<Asset>("source archive upload", output),
+    );
     let asset = match upload {
         Ok(asset) => asset,
         Err(operation) => {
@@ -179,18 +191,21 @@ pub(super) fn find(
 }
 
 pub(super) fn releases(root: &Path, repository: &str) -> Result<Vec<Release>, WindowsHostedError> {
-    let pages: Vec<Vec<Release>> = decode(
-        "source transport inventory",
-        command(
-            root,
-            "gh",
-            [
-                OsString::from("api"),
-                OsString::from("--paginate"),
-                OsString::from("--slurp"),
-                OsString::from(format!("repos/{repository}/releases?per_page=100")),
-            ],
-        )?,
+    let pages: Vec<Vec<Release>> = visible_command(
+        root,
+        "gh",
+        [
+            OsString::from("api"),
+            OsString::from("--paginate"),
+            OsString::from("--slurp"),
+            OsString::from(format!("repos/{repository}/releases?per_page=100")),
+        ],
+        VisibleOperation::new(
+            RUN_TITLE_PREFIX,
+            "source transport inventory",
+            CapturedStdout::Protocol,
+        ),
+        |output| decode("source transport inventory", output),
     )?;
     Ok(pages.into_iter().flatten().collect())
 }
@@ -226,7 +241,7 @@ pub(super) fn delete(
     repository: &str,
     release_id: u64,
 ) -> Result<(), WindowsHostedError> {
-    let deletion = command(
+    let deletion = visible_command(
         root,
         "gh",
         [
@@ -234,17 +249,24 @@ pub(super) fn delete(
             OsString::from("--method=DELETE"),
             OsString::from(format!("repos/{repository}/releases/{release_id}")),
         ],
-    )?;
-    if deletion.status.success() {
-        return Ok(());
+        VisibleOperation::new(
+            RUN_TITLE_PREFIX,
+            "source transport retirement",
+            CapturedStdout::Diagnostic,
+        ),
+        |output| successful("source transport retirement", output),
+    );
+    match deletion {
+        Ok(_) => Ok(()),
+        Err(WindowsHostedError::Command { .. })
+            if releases(root, repository)?
+                .iter()
+                .all(|release| release.id != release_id) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
-    if releases(root, repository)?
-        .iter()
-        .all(|release| release.id != release_id)
-    {
-        return Ok(());
-    }
-    successful("source transport retirement", deletion).map(|_| ())
 }
 
 fn admit_asset(source: &PreparedSource, asset: &Asset) -> Result<(), WindowsHostedError> {

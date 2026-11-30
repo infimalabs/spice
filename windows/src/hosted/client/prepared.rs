@@ -8,7 +8,7 @@ use crate::hosted::stage_layout::{NativeStageContract, StageLayout};
 
 use super::{
     DeclaredSubjects, HostedRun, PreparedBundleTransport, WindowsHostedError,
-    download_attested_artifact, verify_attestation,
+    download_attested_artifact, verify_attestation, visible_transport_phase,
 };
 
 /// The job that retains a Windows release request's finalized bundle.
@@ -31,14 +31,16 @@ pub(super) fn admitted_artifact(
     })?;
     let artifact = run.scratch.join("artifact");
     let attempt = published_attempt(run, run_id, PUBLISH_JOB)?;
-    transport
-        .fetch(
-            run.repository,
-            &request.prepared_bundle.attempt_tag(attempt),
-            &request.prepared_bundle.build_key,
-            &artifact,
-        )
-        .map_err(WindowsHostedError::ProviderResponse)?;
+    visible_transport_phase(run, "prepared bundle transport", || {
+        transport
+            .fetch(
+                run.repository,
+                &request.prepared_bundle.attempt_tag(attempt),
+                &request.prepared_bundle.build_key,
+                &artifact,
+            )
+            .map_err(WindowsHostedError::ProviderResponse)
+    })?;
     let layout = StageLayout::new(artifact);
     let declared = DeclaredSubjects::load(run, super::WORKFLOW, run_id, &layout)?;
     declared.require_contract(

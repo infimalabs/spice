@@ -3,8 +3,8 @@ use super::observation::{
     watch_action, watch_recovery,
 };
 use super::{
-    WindowsHostedError, admit_public_attestation_visibility, finish_run_cleanup,
-    retains_provider_state,
+    CapturedStdout, WindowsHostedError, admit_public_attestation_visibility, captured_diagnostics,
+    finish_run_cleanup, retains_provider_state,
 };
 
 #[test]
@@ -61,6 +61,21 @@ fn release_attestation_requires_public_repository_visibility() {
             visibility,
         }) if repository == "owner/repo" && visibility == "private"
     ));
+}
+
+#[test]
+fn transport_diagnostics_preserve_protocol_stdout_and_forward_every_stderr() {
+    let stdout = b"{\"id\":42}";
+    let stderr = b"provider warning\n";
+    let (protocol_stdout, protocol_stderr) =
+        captured_diagnostics(stdout, stderr, CapturedStdout::Protocol);
+    assert_eq!(protocol_stdout, None);
+    assert_eq!(protocol_stderr, stderr);
+
+    let (diagnostic_stdout, diagnostic_stderr) =
+        captured_diagnostics(stdout, stderr, CapturedStdout::Diagnostic);
+    assert_eq!(diagnostic_stdout, Some(stdout.as_slice()));
+    assert_eq!(diagnostic_stderr, stderr);
 }
 
 #[test]
