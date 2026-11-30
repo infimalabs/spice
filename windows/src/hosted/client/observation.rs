@@ -1,6 +1,7 @@
 //! Bounded provider watcher recovery.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::io;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -12,7 +13,8 @@ use serde::Deserialize;
 
 use super::{
     Cancellation, CapturedStdout, HostedRun, RunAuthority, VisibleOperation, WatchEvent,
-    WindowsHostedError, ownership, provider_command, quota, successful_text, visible_command,
+    WindowsHostedError, attach, ownership, provider_command, quota, successful_text,
+    visible_command,
 };
 
 /// Watcher restarts admitted while the provider reports the run unfinished.
@@ -178,18 +180,13 @@ pub(super) fn watch_run(
                 return Ok(());
             }
             Resume::Failed => {
-                let code = match end {
-                    WatchEnd::Exited(code) => code,
-                    WatchEnd::Refresh => None,
-                };
                 eprintln!(
                     "{phase}: provider run {run_id} completed with conclusion {conclusion:?}"
                 );
-                return Err(WindowsHostedError::Command {
-                    operation: "workflow execution",
-                    code,
-                    stdout: String::new(),
-                    stderr: format!("provider run concluded {conclusion:?}"),
+                return Err(WindowsHostedError::Concluded {
+                    run_id,
+                    conclusion: conclusion.to_owned(),
+                    jobs: failed_jobs(run.root, run.repository, run_id, phase).map_err(Box::new),
                 });
             }
             Resume::Detach => {
@@ -227,6 +224,120 @@ fn run_state(
         |output| successful_text("workflow state", output),
     )?;
     serde_json::from_str(&state).map_err(WindowsHostedError::Decode)
+}
+
+/// One job of a concluded provider run that did not succeed, with the
+/// provider's check-run annotations for it as `level: message`.
+#[derive(Debug)]
+pub struct FailedJob {
+    pub id: u64,
+    pub name: String,
+    pub conclusion: String,
+    pub annotations: Vec<String>,
+}
+
+pub(super) fn display_concluded(
+    formatter: &mut fmt::Formatter<'_>,
+    run_id: u64,
+    conclusion: &str,
+    jobs: &Result<Vec<FailedJob>, Box<WindowsHostedError>>,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "hosted provider run {run_id} concluded {conclusion:?}"
+    )?;
+    let jobs = match jobs {
+        Ok(jobs) => jobs,
+        Err(error) => return write!(formatter, "; its job evidence is unreadable: {error}"),
+    };
+    for job in jobs {
+        write!(
+            formatter,
+            "; job {} {:?} concluded {:?}",
+            job.id, job.name, job.conclusion
+        )?;
+        if job.annotations.is_empty() {
+            formatter.write_str(" with no annotations")?;
+        } else {
+            write!(formatter, ": {}", job.annotations.join(" | "))?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub(super) struct RunJobs {
+    jobs: Vec<RunJob>,
+}
+
+#[derive(Deserialize)]
+struct RunJob {
+    id: u64,
+    name: String,
+    conclusion: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Annotation {
+    annotation_level: String,
+    message: String,
+}
+
+/// Each job of a concluded run that did not succeed, with the provider's
+/// check-run annotations for it: the provider's own account of why.
+fn failed_jobs(
+    root: &Path,
+    repository: &str,
+    run_id: u64,
+    phase: &str,
+) -> Result<Vec<FailedJob>, WindowsHostedError> {
+    let jobs = attach::api(
+        root,
+        phase,
+        Some(run_id),
+        format!("repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"),
+    )?;
+    job_evidence(jobs, |job_id| {
+        attach::api(
+            root,
+            phase,
+            Some(run_id),
+            format!("repos/{repository}/check-runs/{job_id}/annotations?per_page=100"),
+        )
+    })
+}
+
+/// Select the jobs that did not succeed and attach each one's annotations.
+/// Unfinished, successful, skipped, and neutral jobs carry no failure.
+pub(super) fn job_evidence(
+    jobs: RunJobs,
+    mut annotations: impl FnMut(u64) -> Result<Vec<Annotation>, WindowsHostedError>,
+) -> Result<Vec<FailedJob>, WindowsHostedError> {
+    jobs.jobs
+        .into_iter()
+        .filter_map(|job| match job.conclusion {
+            Some(conclusion)
+                if !matches!(conclusion.as_str(), "success" | "skipped" | "neutral") =>
+            {
+                Some((job.id, job.name, conclusion))
+            }
+            _ => None,
+        })
+        .map(|(id, name, conclusion)| {
+            let annotations = annotations(id)?
+                .into_iter()
+                .map(|annotation| {
+                    format!("{}: {}", annotation.annotation_level, annotation.message)
+                })
+                .collect();
+            Ok(FailedJob {
+                id,
+                name,
+                conclusion,
+                annotations,
+            })
+        })
+        .collect()
 }
 
 /// Run one provider watcher until it exits or cancellation arrives. An

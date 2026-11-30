@@ -180,10 +180,13 @@ fn settle<T>(
     match complete(authority) {
         Err(error) if retains_provider_state(&error) => Err(error),
         Err(error @ WindowsHostedError::Cancelled { .. }) => Err(error),
-        // An undecodable or out-of-contract attested result comes from a
-        // finished, authentic run; nothing remains to cancel or observe.
+        // A concluded run, or an undecodable or out-of-contract attested result,
+        // comes from a finished, authentic run; nothing remains to cancel or
+        // observe.
         Err(
-            error @ (WindowsHostedError::ResultSchema(_) | WindowsHostedError::OutputContract(_)),
+            error @ (WindowsHostedError::Concluded { .. }
+            | WindowsHostedError::ResultSchema(_)
+            | WindowsHostedError::OutputContract(_)),
         ) => Err(error),
         Err(error) => {
             match quota::spent_until(run.root, Some(authority.run_id()), run.run_title_prefix) {
