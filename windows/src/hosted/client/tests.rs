@@ -3,8 +3,8 @@ use super::observation::{
     watch_action, watch_recovery,
 };
 use super::{
-    CapturedStdout, WindowsHostedError, admit_public_attestation_visibility, captured_diagnostics,
-    finish_run_cleanup, retains_provider_state,
+    CapturedStdout, PreparedBundleError, WindowsHostedError, admit_public_attestation_visibility,
+    captured_diagnostics, finish_run_cleanup, prepared_bundle_error, retains_provider_state,
 };
 
 #[test]
@@ -25,7 +25,7 @@ fn watcher_exit_defers_to_the_provider_run_state() {
 }
 
 #[test]
-fn only_lost_observation_retains_provider_state() {
+fn provider_uncertainty_retains_provider_state() {
     let detached = WindowsHostedError::Detached {
         run_id: 42,
         reason: Box::new(WindowsHostedError::ProviderResponse("offline".to_owned())),
@@ -36,8 +36,15 @@ fn only_lost_observation_retains_provider_state() {
         observations: 5,
         reason: Box::new(WindowsHostedError::ProviderResponse("not found".to_owned())),
     };
+    let deadline = WindowsHostedError::Deadline {
+        operation: "workflow state".to_owned(),
+        command: "gh run view 43".to_owned(),
+        run_id: Some(43),
+        seconds: 300,
+    };
     assert!(retains_provider_state(&unreadable));
     assert!(retains_provider_state(&detached));
+    assert!(retains_provider_state(&deadline));
     for retired in [
         WindowsHostedError::Cancelled { run_id: Some(42) },
         WindowsHostedError::Cancelled { run_id: None },
@@ -49,6 +56,26 @@ fn only_lost_observation_retains_provider_state() {
     ] {
         assert!(!retains_provider_state(&retired));
     }
+}
+
+#[test]
+fn prepared_bundle_deadline_keeps_the_provider_run_attachable() {
+    let error = prepared_bundle_error(
+        47,
+        PreparedBundleError::Deadline {
+            operation: "prepared bundle fetch".to_owned(),
+            command: "oras pull".to_owned(),
+            seconds: 300,
+        },
+    );
+    assert!(matches!(
+        error,
+        WindowsHostedError::Deadline {
+            run_id: Some(47),
+            ..
+        }
+    ));
+    assert!(retains_provider_state(&error));
 }
 
 #[test]

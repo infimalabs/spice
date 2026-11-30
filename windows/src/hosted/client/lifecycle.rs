@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::{
     Cancellation, HostedRunBinding, HostedRunControl, RunAuthority, WindowsHostedError,
-    command_with_input, dispatch, ownership, quota, successful_text, transport,
+    command_with_input_named, dispatch, ownership, quota, successful_text, transport,
 };
 
 /// Dispatch a fresh run of `workflow`, or re-enter the attached one; settle it
@@ -101,6 +101,7 @@ pub(super) fn retains_provider_state(error: &WindowsHostedError) -> bool {
         WindowsHostedError::Detached { .. }
             | WindowsHostedError::DispatchUnreadable { .. }
             | WindowsHostedError::Interrupted
+            | WindowsHostedError::Deadline { .. }
     )
 }
 
@@ -120,8 +121,10 @@ fn dispatch_run<T>(
         branch,
         ..
     } = *run;
-    let dispatched = command_with_input(
+    let dispatched = command_with_input_named(
         root,
+        "workflow dispatch",
+        None,
         "gh",
         [
             OsString::from("workflow"),
@@ -178,13 +181,16 @@ fn settle<T>(
         Err(
             error @ (WindowsHostedError::ResultSchema(_) | WindowsHostedError::OutputContract(_)),
         ) => Err(error),
-        // A spent quota fails every provider read without saying anything
-        // about the run; keep it whole for a later attachment.
-        Err(error) if quota::spent_until(run.root).is_some() => Err(WindowsHostedError::Detached {
-            run_id: authority.run_id(),
-            reason: Box::new(error),
-        }),
-        Err(error) => ownership::abandon(run.root, authority, error),
+        Err(error) => match quota::spent_until(run.root, Some(authority.run_id())) {
+            Err(deadline) => Err(deadline),
+            // A spent quota fails every provider read without saying anything
+            // about the run; keep it whole for a later attachment.
+            Ok(Some(_)) => Err(WindowsHostedError::Detached {
+                run_id: authority.run_id(),
+                reason: Box::new(error),
+            }),
+            Ok(None) => ownership::abandon(run.root, authority, error),
+        },
         success => success,
     }
 }

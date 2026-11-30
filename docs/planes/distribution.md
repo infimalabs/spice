@@ -1000,11 +1000,16 @@ target's coordinator log. Independently, the client periodically stops and
 reaps only that local watcher, then reads the exact provider run state. That
 state, never the watcher exit, decides success or failure; an unfinished run
 starts a fresh watcher under the same attachment. A live or stuck local watcher
-therefore cannot own the coordinator lifetime. Target-prefixed phase, progress,
-completion, and failure lines preserve the observation boundary even when the
-provider CLI emits nothing. Transport commands retain protocol stdout for
-admission while forwarding every other stdout byte and all stderr into that
-coordinator log. Spent quota waits for its announced reset.
+therefore cannot own the coordinator lifetime. The provider CLI's upstream HTTP
+client defaults its request timeout to none, so a live child is not evidence of
+provider progress. Every provider and registry child instead runs beneath a
+five-minute process-group deadline; expiry kills and reaps only that child,
+refuses without retry, and leaves any provider run whole for exact attachment.
+Target-prefixed phase, progress, completion, and failure lines preserve the
+observation boundary even when the provider CLI emits nothing. Transport
+commands retain protocol stdout for admission while forwarding every other
+stdout byte and all stderr into that coordinator log. Spent quota waits for its
+announced reset.
 
 Every provider preflight and native stage re-enters without redispatch through
 an explicit run ID. Native attachment also names the pinned preflight run, so

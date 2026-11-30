@@ -12,9 +12,9 @@ use wire::{Digest, Domain};
 
 use super::{
     Attach, Cancellation, DeclaredSubjects, HostedRun, HostedSource, PreparedBundleTransport,
-    ReleaseInputs, RunAuthority, Scratch, WindowsHostedError, drive, publish_artifacts,
-    require_public_attestation_repository, source, verify_attestation, visible_transport_phase,
-    watch_run, workspace_root,
+    ReleaseInputs, RunAuthority, Scratch, WindowsHostedError, drive, prepared_bundle_error,
+    publish_artifacts, require_public_attestation_repository, source, verify_attestation,
+    visible_transport_phase, watch_run, workspace_root,
 };
 
 const POLICY: &str = ::std::include_str!("../../../../dist/darwin/hosted.toml");
@@ -240,7 +240,7 @@ impl MacosCompletion<'_> {
                     &self.prepared_bundle.build_key,
                     &artifact,
                 )
-                .map_err(WindowsHostedError::ProviderResponse)
+                .map_err(|error| prepared_bundle_error(run_id, error))
         })?;
         let layout = StageLayout::new(artifact);
         let declared = DeclaredSubjects::load(self.run, WORKFLOW_PATH, run_id, &layout)?;

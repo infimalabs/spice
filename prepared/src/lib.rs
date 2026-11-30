@@ -1289,6 +1289,15 @@ pub enum PreparedArtifactError {
     Launch(io::Error),
     /// The exact ORAS host asset could not be provisioned.
     Provision(String),
+    /// A supervised registry or provider command exceeded its runtime.
+    Deadline {
+        /// Named transport operation.
+        operation: String,
+        /// Exact command shape without secret input.
+        command: String,
+        /// Configured runtime in seconds.
+        seconds: u64,
+    },
     /// A local path could not be read or written.
     Io {
         /// Affected path.
@@ -1316,6 +1325,14 @@ impl fmt::Display for PreparedArtifactError {
             Self::Oras { command, status, stderr } => write!(formatter, "`{command}` failed with {status:?}: {stderr}"),
             Self::Launch(error) => write!(formatter, "could not launch pinned oras: {error}"),
             Self::Provision(message) => formatter.write_str(message),
+            Self::Deadline {
+                operation,
+                command,
+                seconds,
+            } => write!(
+                formatter,
+                "{operation} command {command:?} exceeded its {seconds} second deadline"
+            ),
             Self::Io { path, source } => write!(formatter, "{}: {source}", path.display()),
             Self::Decode(error) => write!(formatter, "prepared JSON is invalid: {error}"),
             Self::Encode(error) => write!(formatter, "could not encode prepared JSON: {error}"),

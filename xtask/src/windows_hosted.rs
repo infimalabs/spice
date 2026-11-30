@@ -16,7 +16,8 @@ pub use windows_execution::hosted::client::{
     Attach, HostedExecution, ReleaseInputs, WindowsHostedError, landed_commit, windows_hosted,
 };
 use windows_execution::hosted::client::{
-    HostedRunControl, HostedRunObserver, HostedWorkflow, Preflight, PreparedBundleTransport,
+    HostedRunControl, HostedRunObserver, HostedWorkflow, Preflight, PreparedBundleError,
+    PreparedBundleTransport,
 };
 
 mod command;
@@ -44,11 +45,22 @@ impl PreparedBundleTransport for PreparedBundles {
         tag: &str,
         build_key: &str,
         destination: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), PreparedBundleError> {
         let repository = prepared_repository(repository);
         with_ghcr_login(&self.environment, &self.cwd, || {
             crate::prepared_artifact::fetch_bundle(&repository, tag, build_key, destination)
-                .map_err(|error| error.to_string())
+                .map_err(|error| match error {
+                    crate::prepared_artifact::PreparedArtifactError::Deadline {
+                        operation,
+                        command,
+                        seconds,
+                    } => PreparedBundleError::Deadline {
+                        operation,
+                        command,
+                        seconds,
+                    },
+                    error => PreparedBundleError::Other(error.to_string()),
+                })
         })
     }
 }
@@ -88,15 +100,18 @@ impl GhcrHolders {
 /// Run `operation` while Docker and ORAS can read this machine's `gh`
 /// credential for GHCR. Concurrent operations share one credential; the last
 /// holder removes it.
-fn with_ghcr_login<T>(
+fn with_ghcr_login<T, E>(
     environment: &sill::Environment,
     cwd: &Path,
-    operation: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
+    operation: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<String>,
+{
     {
         let mut holders = GHCR_HOLDERS
             .lock()
-            .map_err(|_| "GHCR credential holder lock is poisoned".to_owned())?;
+            .map_err(|_| E::from("GHCR credential holder lock is poisoned".to_owned()))?;
         if holders.acquire() {
             let login = || {
                 let token = command_text(
@@ -126,7 +141,7 @@ fn with_ghcr_login<T>(
             };
             if let Err(error) = login() {
                 holders.active -= 1;
-                return Err(error);
+                return Err(E::from(error));
             }
         }
     }
@@ -135,21 +150,25 @@ fn with_ghcr_login<T>(
     let logout = {
         let mut holders = GHCR_HOLDERS
             .lock()
-            .map_err(|_| "GHCR credential holder lock is poisoned".to_owned())?;
-        holders.release()?.then(|| {
-            command::run(
-                "GHCR logout",
-                REGISTRY_AUTH_RUNTIME,
-                "docker",
-                ["logout", "ghcr.io"],
-                environment,
-                cwd,
-                None,
-            )
-            .map(drop)
-        })
-    }
-    .transpose();
+            .map_err(|_| E::from("GHCR credential holder lock is poisoned".to_owned()))?;
+        holders
+            .release()
+            .map_err(E::from)?
+            .then(|| {
+                command::run(
+                    "GHCR logout",
+                    REGISTRY_AUTH_RUNTIME,
+                    "docker",
+                    ["logout", "ghcr.io"],
+                    environment,
+                    cwd,
+                    None,
+                )
+                .map(drop)
+            })
+            .transpose()
+            .map_err(E::from)
+    };
     match (result, logout) {
         (Ok(value), Ok(_)) => Ok(value),
         (Ok(_), Err(error)) => Err(error),

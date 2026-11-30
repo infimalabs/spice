@@ -28,6 +28,26 @@ where
         self(binding)
     }
 }
+
+/// Failure from the coordinator-owned prepared-bundle transport.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PreparedBundleError {
+    /// A supervised provider command was killed and reaped at deadline.
+    Deadline {
+        operation: String,
+        command: String,
+        seconds: u64,
+    },
+    /// Any non-deadline transport or admission refusal.
+    Other(String),
+}
+
+impl From<String> for PreparedBundleError {
+    fn from(detail: String) -> Self {
+        Self::Other(detail)
+    }
+}
+
 /// Coordinator-owned transport for one finalized prepared platform bundle.
 ///
 /// The hosted client supplies the deterministic discovery tag and expected
@@ -46,7 +66,7 @@ pub trait PreparedBundleTransport: Sync {
         tag: &str,
         build_key: &str,
         destination: &Path,
-    ) -> Result<(), String>;
+    ) -> Result<(), PreparedBundleError>;
 }
 
 /// Which workflow blob a resumable native stage must run.
