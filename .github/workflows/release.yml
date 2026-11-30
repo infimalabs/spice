@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   release:
-    name: Prepare and prove release candidate
+    name: Prepare and prove immutable bytes
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
