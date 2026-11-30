@@ -57,7 +57,8 @@ use lifecycle::retains_provider_state;
 use lifecycle::{HostedRun, drive};
 pub use linux::{LinuxHostedStage, linux_hosted_stage, linux_hosted_stage_controlled};
 pub use macos::{MacosHostedStage, macos_hosted_stage, macos_hosted_stage_controlled};
-use observation::watch_run;
+pub use observation::FailedJob;
+use observation::{display_concluded, watch_run};
 use ownership::RunAuthority;
 use provider_process::{command, command_named, command_with_input_named};
 pub use release_stage::windows_release_commands_into_controlled;
@@ -1260,6 +1261,14 @@ pub enum WindowsHostedError {
         run_id: u64,
         reason: Box<WindowsHostedError>,
     },
+    /// A provider run concluded other than successfully. `jobs` is the
+    /// provider's account of each job that did not succeed, or why that
+    /// account could not be read.
+    Concluded {
+        run_id: u64,
+        conclusion: String,
+        jobs: Result<Vec<FailedJob>, Box<WindowsHostedError>>,
+    },
     /// Observation of a run this client has no authority to cancel was
     /// interrupted.
     Interrupted,
@@ -1427,6 +1436,11 @@ impl fmt::Display for WindowsHostedError {
                 formatter,
                 "lost observation of hosted provider run {run_id}: {reason}; the run, its artifacts, and its archive transport remain for --attach {run_id}"
             ),
+            Self::Concluded {
+                run_id,
+                conclusion,
+                jobs,
+            } => display_concluded(formatter, *run_id, conclusion, jobs),
             Self::OwnershipRefused(detail) => {
                 write!(formatter, "provider run cancellation refused: {detail}")
             }
@@ -1459,7 +1473,11 @@ impl Error for WindowsHostedError {
             | Self::Launch { source, .. }
             | Self::Output(source)
             | Self::Signal(source) => Some(source),
-            Self::Detached { reason, .. } | Self::DispatchUnreadable { reason, .. } => Some(reason),
+            Self::Detached { reason, .. }
+            | Self::DispatchUnreadable { reason, .. }
+            | Self::Concluded {
+                jobs: Err(reason), ..
+            } => Some(reason),
             Self::OperationAndCleanup { operation, .. }
             | Self::RunOperationAndCleanup { operation, .. } => Some(operation),
             _ => None,

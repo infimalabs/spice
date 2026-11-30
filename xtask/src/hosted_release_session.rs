@@ -532,10 +532,8 @@ pub(crate) fn terminal_provider_failure(error: &WindowsHostedError) -> bool {
         WindowsHostedError::Detached { reason, .. } => terminal_provider_failure(reason),
         _ => matches!(
             error,
-            WindowsHostedError::Command {
-                operation: "workflow execution",
-                ..
-            } | WindowsHostedError::Cancelled { run_id: Some(_) }
+            WindowsHostedError::Concluded { .. }
+                | WindowsHostedError::Cancelled { run_id: Some(_) }
                 | WindowsHostedError::ResultSchema(_)
                 | WindowsHostedError::OutputContract(_)
                 | WindowsHostedError::AttestationRefused { .. }
@@ -724,14 +722,10 @@ mod tests {
             "a run merely left unobserved is reattached",
         );
 
-        let concluded = WindowsHostedError::Detached {
+        let concluded = WindowsHostedError::Concluded {
             run_id: 103,
-            reason: Box::new(WindowsHostedError::Command {
-                operation: "workflow execution",
-                code: Some(1),
-                stdout: String::new(),
-                stderr: "provider run concluded \"failure\"".to_owned(),
-            }),
+            conclusion: "failure".to_owned(),
+            jobs: Ok(Vec::new()),
         };
         session
             .targets

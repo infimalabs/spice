@@ -1,6 +1,7 @@
 use super::observation::{
-    Resume, RunState, StateErrorAction, WATCH_RESUMES, WatchAction, WatchEnd, WatchObservation,
-    resume_action, state_error_action, watch_action, watch_recovery,
+    Annotation, Resume, RunJobs, RunState, StateErrorAction, WATCH_RESUMES, WatchAction, WatchEnd,
+    WatchObservation, job_evidence, resume_action, state_error_action, watch_action,
+    watch_recovery,
 };
 use super::provider_process::forward_failure_output_to;
 use super::{
@@ -23,6 +24,82 @@ fn watcher_exit_defers_to_the_provider_run_state() {
     for conclusion in ["failure", "cancelled", "timed_out", ""] {
         assert_eq!(resume_action("completed", conclusion, 0), Resume::Failed);
     }
+}
+
+#[test]
+fn a_concluded_run_names_each_unsuccessful_job_and_its_annotations() {
+    const UNACQUIRED_JOB: u64 = 11;
+    const FAILED_JOB: u64 = 14;
+    const RUN: u64 = 46;
+    let jobs: RunJobs = serde_json::from_str(
+        r#"{"total_count":4,"jobs":[
+            {"id":11,"name":"Stage macOS","status":"completed","conclusion":"cancelled"},
+            {"id":12,"name":"Sign staged macOS","status":"completed","conclusion":"skipped"},
+            {"id":13,"name":"Attest macOS","status":"completed","conclusion":"success"},
+            {"id":14,"name":"Retain staged macOS bundle","status":"completed","conclusion":"failure"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut read = Vec::new();
+    let failed = job_evidence(jobs, |job_id| {
+        read.push(job_id);
+        let annotations = if job_id == UNACQUIRED_JOB {
+            r#"[{"path":".github","annotation_level":"failure","message":"The job was not acquired by Runner of type hosted even after multiple attempts"},
+                {"path":".github","annotation_level":"notice","message":"Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."}]"#
+        } else {
+            "[]"
+        };
+        Ok(serde_json::from_str::<Vec<Annotation>>(annotations).unwrap())
+    });
+    assert_eq!(
+        read,
+        [UNACQUIRED_JOB, FAILED_JOB],
+        "only unsuccessful jobs are read"
+    );
+    let concluded = WindowsHostedError::Concluded {
+        run_id: RUN,
+        conclusion: "failure".to_owned(),
+        jobs: failed.map_err(Box::new),
+    }
+    .to_string();
+    for fact in [
+        "run 46 concluded \"failure\"",
+        "job 11 \"Stage macOS\" concluded \"cancelled\"",
+        "failure: The job was not acquired by Runner of type hosted even after multiple attempts",
+        "notice: Due to capacity constraints",
+        "job 14 \"Retain staged macOS bundle\" concluded \"failure\"",
+    ] {
+        assert!(concluded.contains(fact), "{concluded:?} omits {fact:?}");
+    }
+    for absent in ["job 12", "job 13", "lost observation"] {
+        assert!(
+            !concluded.contains(absent),
+            "{concluded:?} names {absent:?}"
+        );
+    }
+
+    let jobs =
+        serde_json::from_str(r#"{"jobs":[{"id":11,"name":"Stage macOS","conclusion":"failure"}]}"#)
+            .unwrap();
+    let unreadable = WindowsHostedError::Concluded {
+        run_id: RUN,
+        conclusion: "failure".to_owned(),
+        jobs: job_evidence(jobs, |_| {
+            Err(WindowsHostedError::ProviderResponse(
+                "annotations unavailable".to_owned(),
+            ))
+        })
+        .map_err(Box::new),
+    }
+    .to_string();
+    assert!(
+        unreadable.contains("run 46 concluded \"failure\""),
+        "{unreadable:?}"
+    );
+    assert!(
+        unreadable.contains("annotations unavailable"),
+        "{unreadable:?}"
+    );
 }
 
 #[test]
