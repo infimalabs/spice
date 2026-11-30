@@ -466,7 +466,9 @@ records the immutable image manifest and config digests. It never transfers
 the image. The Linux stage and the release coordinator's Windows cross branch
 resolve the recorded manifest again, pull only `repository@sha256:…`, and
 re-admit its platform, labels, and config identity before installing the
-vendor-set tag used by sealed builds. Neither hosted consumer fetches the
+vendor-set tag used by sealed builds. The Windows cross branch, which may run
+under a local containerd image store, also admits the resolved manifest digest
+that store reports as the image ID. Neither hosted consumer fetches the
 local archive form. Registry layer identity therefore deduplicates unchanged
 base, apt, tool, and vendor layers across proof-image versions. Local
 `proof-image build`, `load`, and `verify` retain their archive contract for
