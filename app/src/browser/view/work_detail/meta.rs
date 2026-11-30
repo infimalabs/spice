@@ -162,7 +162,16 @@ fn relationships(
             }
         })
     };
-    let clauses = match task {
+    let mut clauses = vec![clause(
+        "controlled by",
+        statement
+            .preparation
+            .as_ref()
+            .map(|preparation| &preparation.controller)
+            .into_iter()
+            .collect(),
+    )];
+    clauses.extend(match task {
         None => {
             let mut waiting = Vec::new();
             let mut satisfied = Vec::new();
@@ -205,7 +214,7 @@ fn relationships(
                 clause("unblocks", dependents(false)),
             ]
         }
-    };
+    });
     let clauses = clauses.into_iter().flatten().collect::<Vec<_>>();
     if clauses.is_empty() {
         vec![html! { <span class="work-relation">{"no relationships"}</span> }]

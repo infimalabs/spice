@@ -364,15 +364,26 @@ fn DraftEditor(props: &EditorProps) -> Html {
         true,
     );
     let fields = form.borrow();
+    let controlled = props.row.statement.body.preparation.is_some();
+    let guidance = if controlled {
+        "Controlled by the linked Plan or Design. Save revises its statement; it leaves Draft only through that controller's decision or Plan completion."
+    } else {
+        "Private to the operator and its origin thread. Save revises it; Create files it as ordinary work under current policy, or, when something it needs is missing, submits it for triage, after which it can no longer be edited here."
+    };
+    let create = (!controlled).then(|| {
+        html! {
+            <button type="submit" class="app-compact-control" value={FILE_SUBMITTER} disabled={!props.files}>{"Create"}</button>
+        }
+    });
     html! {
         <section class="app-sheet-section" data-draft-editor={props.row.statement.body.handle.to_string()}>
-            <h3>{"Draft"}</h3>
-            <p class="muted">{"Private to the operator and its origin thread. Save revises it; Create files it as ordinary work under current policy, or, when something it needs is missing, submits it for triage, after which it can no longer be edited here."}</p>
+            <h3>{if controlled { "Controlled Draft" } else { "Draft" }}</h3>
+            <p class="muted">{guidance}</p>
             <form class="draft-form" onsubmit={submit}>
                 {content_fields(fields.fields(), &edit, context)}
                 <div class="draft-actions">
                     <button type="submit" class="app-compact-control" disabled={!props.edits}>{"Save Draft"}</button>
-                    <button type="submit" class="app-compact-control" value={FILE_SUBMITTER} disabled={!props.files}>{"Create"}</button>
+                    {create}
                 </div>
             </form>
         </section>
