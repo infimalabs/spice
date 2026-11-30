@@ -159,7 +159,7 @@ jq -r '"summary retained=\(.summary.retained) deletable=\(.summary.deletable)"' 
 # env-policy: allow
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
-    echo '## Prepared package retention'
+    echo '## Prepared artifact maintenance'
     echo
     # env-policy: allow
     jq -r '"Observed `\(.versions | length)` versions: **\(.summary.retained)** retained, **\(.summary.deletable)** deletable."' "$plan"

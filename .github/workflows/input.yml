@@ -1,5 +1,5 @@
-name: Input staging
-run-name: Input staging ${{ inputs.challenge }}
+name: Release / Support / Inputs
+run-name: Release / Support / Inputs · ${{ inputs.challenge }}
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   stage:
-    name: Stage input
+    name: Stage release inputs
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -200,7 +200,7 @@ jobs:
 
 
   attest:
-    name: Attest input
+    name: Attest release inputs
     needs: stage
     runs-on: ubuntu-24.04
     timeout-minutes: 10

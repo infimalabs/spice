@@ -1,5 +1,5 @@
-name: Prepare release
-run-name: Prepare release from ${{ inputs.source_commit }}
+name: Release / Orchestration / Prepare
+run-name: Release / Orchestration / Prepare · ${{ inputs.source_commit }}
 
 on:
   workflow_dispatch:
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   release:
-    name: Prepare and prove immutable release bytes
+    name: Prepare and prove release candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -78,7 +78,7 @@ jobs:
               --raw-field "source_commit=$SOURCE_COMMIT"
           )"
           [[ "$url" == https://github.com/*/actions/runs/* ]]
-          printf '### Proof image preparation\n\n- run: %s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Release support / proof image\n\n- run: %s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore cached release authority
         id: release_state_cache

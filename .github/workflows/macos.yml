@@ -1,5 +1,5 @@
-name: macOS staging
-run-name: macOS staging ${{ inputs.challenge }}
+name: Release / Platform staging / macOS
+run-name: Release / Platform staging / macOS · ${{ inputs.challenge }}
 
 on:
   workflow_dispatch:
@@ -528,7 +528,7 @@ jobs:
             "$RUNNER_TEMP/prepared-artifact-target"
 
   sign:
-    name: Sign macOS
+    name: Sign staged macOS
     needs: stage
     runs-on: macos-15
     timeout-minutes: 45
@@ -667,7 +667,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/signing.keychain-db" "$RUNNER_TEMP/native.zip" "$RUNNER_TEMP/notary.json" "$RUNNER_TEMP/sign"
 
   finalize:
-    name: Finalize macOS
+    name: Retain staged macOS bundle
     needs: sign
     outputs:
       manifest: ${{ steps.publish.outputs.manifest }}
@@ -806,7 +806,7 @@ jobs:
         with:
           version: 1.3.0
 
-      - name: Publish finalized macOS bundle
+      - name: Retain finalized macOS bundle
         id: publish
         shell: bash
         env:

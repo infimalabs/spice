@@ -1,6 +1,6 @@
-name: Detached release symbols
+name: Release / Verification / Detached symbols
 run-name: >-
-  Symbols ${{ inputs.target }} from
+  Release / Verification / Detached symbols / ${{ inputs.target }} ·
   ${{ inputs.prepared_run != '' && format('preparation {0}', inputs.prepared_run) || format('release {0}', inputs.release_run) }}
 
 on:
@@ -47,7 +47,7 @@ permissions: {}
 
 jobs:
   symbols:
-    name: Rebuild ${{ inputs.target }} symbols
+    name: Rebuild ${{ inputs.target }} detached symbols
     runs-on: ${{ inputs.target == 'aarch64-apple-darwin' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:

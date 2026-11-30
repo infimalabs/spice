@@ -220,7 +220,7 @@ mod tests {
             branch: "main",
             challenge: CHALLENGE,
             workflow_blob: BLOB,
-            run_title_prefix: "Input staging ",
+            run_title_prefix: "Release / Support / Inputs · ",
             transport: None,
         };
         RunAuthority::dispatched(&run, WORKFLOW, RUN_ID)
@@ -234,7 +234,7 @@ mod tests {
             },
             path: WORKFLOW.to_owned(),
             event: "workflow_dispatch".to_owned(),
-            display_title: format!("Input staging {CHALLENGE}"),
+            display_title: format!("Release / Support / Inputs · {CHALLENGE}"),
             head_branch: Some("main".to_owned()),
             head_sha: "a".repeat(40),
             status: Some(status.to_owned()),
@@ -302,11 +302,11 @@ mod tests {
                 ..provider("in_progress")
             },
             ProviderRun {
-                display_title: format!("Linux staging {CHALLENGE}"),
+                display_title: format!("Release / Platform staging / Linux · {CHALLENGE}"),
                 ..provider("in_progress")
             },
             ProviderRun {
-                display_title: format!("Input staging {}", "f".repeat(64)),
+                display_title: format!("Release / Support / Inputs · {}", "f".repeat(64)),
                 ..provider("in_progress")
             },
             ProviderRun {

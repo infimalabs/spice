@@ -13,7 +13,7 @@ pub const WORKFLOW: &str = ".github/workflows/input.yml";
 /// Artifact prefix used by the provider workflow.
 pub const ARTIFACT_PREFIX: &str = "input-";
 /// Prefix of the provider run title carrying the release-input challenge.
-pub const RUN_TITLE_PREFIX: &str = "Input staging ";
+pub const RUN_TITLE_PREFIX: &str = "Release / Support / Inputs · ";
 
 /// Provider-produced canonical archive and app canvas identities.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

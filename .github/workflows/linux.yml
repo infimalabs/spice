@@ -1,5 +1,5 @@
-name: Linux staging
-run-name: Linux staging ${{ inputs.challenge }}
+name: Release / Platform staging / Linux
+run-name: Release / Platform staging / Linux · ${{ inputs.challenge }}
 
 on:
   workflow_dispatch:
