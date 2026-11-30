@@ -110,9 +110,10 @@ fn a_named_claim_forces_a_gathering_design_but_not_a_held_one() {
     ));
     assert_eq!(
         offered(&bus, epoch, &seats[1]),
-        Some(design.born().expect("Design stamp")),
-        "the last released output's settlement readies the Design for the input it gathered"
+        None,
+        "settlement alone leaves the Design gathering until fresh charges steep it"
     );
+    assert_committed(win_named(&bus, epoch, &seats[1], &design, "capture"));
     clean(&root, bus);
 }
 
@@ -205,13 +206,15 @@ fn each_completed_pass_owes_one_decision() {
             .is_pending(),
         "a veto closes the output, so no later pass offers it"
     );
-    assert!(
-        !open_workflow_waiting(&bus, epoch).contains(&design_stamp),
-        "a pass that released nothing leaves the Design ready for its next pass"
+    assert_eq!(
+        open_design_cycle(&bus, epoch, &design_stamp),
+        Some(wire::rooms::DesignCycle::GatheringInput),
+        "a pass that released nothing waits on no work; only fresh steeping or a named claim \
+         opens the next pass"
     );
 
-    // The next pass offers new work built under the renewed claim.
-    claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &design);
+    // A pass captured by name offers new work built under it.
+    capture_design(&bus, epoch, &seats[0], &design);
     let revised = add_plan_output(&bus, epoch, &design, "Revised output");
     assert_committed(end_pass(&bus, epoch, &seats[0], &design));
     assert_eq!(open_awaiting_selection(&bus, epoch), [design_stamp].into());

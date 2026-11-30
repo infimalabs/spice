@@ -226,9 +226,11 @@ owns each rule summarized here.
   lowest contested item, else the lowest quiet item, else the lowest unopposed
   item, with the input it needs, and counts the items still quiet.
   `spice room awareness HANDLE` and the browser room show each item's state.
-  Steeped maturity makes a Design's first pass ready and narrows its invitation
-  floor as Design awareness states. Beyond those effects maturity is advisory:
-  it never changes possession, grouping, selection, or authorization.
+  Maturity over the charges recorded since a Design's last pass, or since
+  creation before any, decides whether the Design is ready for a pass. Whole
+  maturity also narrows its invitation floor as Design awareness states.
+  Beyond those effects maturity is advisory: it never changes possession,
+  grouping, selection, or authorization.
 
 - **Preparation.** `task add --intent plan` declares a Plan with a `plan,review`
   flow and `task add --intent design` a Design with one open `design` phase;
@@ -289,13 +291,17 @@ owns each rule summarized here.
   `plan` and `review` keep their own deliverables.
 
   A Design is offered for a pass only when it is
-  [ready](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass):
-  its first pass needs steeped maturity, and every later pass needs counted
-  input recorded after the last completed or abandoned pass, with no released
-  work still pending. Contributions of either kind, operator-authored room
-  posts and notes, a decision that returns the pass or rejects an output, and
-  the final settlement of released work count; Design requests, notices,
-  leaves, a lane's room posts, and tasks prepared under the Design do not.
+  [ready](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass).
+  Every pass, the first included, uses one rule: with no undecided pass and
+  no released work still pending, the Design is ready exactly while the
+  charges recorded after the last completed or abandoned pass (from creation
+  before any) steep its current statement, by the maturity rule above.
+  Readiness is never latched. An unclaimed ready Design whose post-pass
+  charges stop steeping returns to gathering input, and allocation stops
+  offering it; a contested item or an added question can cause that. A single
+  later charge, an operator room post, a returning or rejecting decision, or
+  the settlement of released work never readies a pass on its own. Neither
+  do Design requests, notices, leaves, or tasks prepared under the Design.
   Released work is the Design's lifecycle wait set: the accepted outputs
   retained preparation says it released. Preparation/controller views show
   that relation; dependency graphs and sheets show only editable statement
@@ -304,19 +310,19 @@ owns each rule summarized here.
   operator closure or deletion, a conclusion, or the clean final review of a
   flow that ends in review, which the review fact records as its completed
   status. Until then the Design gathers input, awaits the operator's decision,
-  or waits on its released work, deferred work included, whatever input arrives
-  meanwhile.
+  or waits on its released work, deferred work included, whatever charges
+  arrive meanwhile.
 
   Every surface names the same cycle state, who acts next, and the exact
   command: `task show` and `task status`, `board` rows, dry and empty drain,
   every Design command reply, and the browser's Design room and list. A
   multi-pass Design reads, from the operator's chair:
 
-  1. **Gathering input**: contributors act. Lanes contribute, the operator
-     posts in the room, or tells a lane to capture it. Allocation waits, but
-     a lane may claim it by name with `spice task capture DESIGN`, or take it
-     from its holder with `spice task capture DESIGN --steal`, and end that
-     pass with `task done`.
+  1. **Gathering input**: contributors act. Lanes charge its questions until
+     the charges since the last pass steep it, or the operator tells a lane
+     to capture it. Allocation waits, but a lane may claim it by name with
+     `spice task capture DESIGN`, or take it from its holder with
+     `spice task capture DESIGN --steal`, and end that pass with `task done`.
   2. **Ready for research pass**: a lane acts. Allocation offers the active
      Design so its holder can investigate every remaining question and record
      item-specific, source-backed findings before `task done`. Research
@@ -327,11 +333,12 @@ owns each rule summarized here.
      Design's controlled work with `task decide`. It accepts or rejects each
      offered output, releasing the accepted and closing the rejected; with no
      offered output it concludes or collapses the Design. Returning the pass
-     or rejecting an output is counted input: with no output accepted, the
-     Design is ready for its next pass at once.
+     or rejecting every output returns the Design to gathering input until
+     charges recorded since the pass steep it again.
   4. **Waiting on selected work**: the accepted work runs in the Design's
-     lifecycle wait set. Its final settlement makes the next pass ready; input
-     recorded meanwhile counts then.
+     lifecycle wait set. Once it settles, the next pass is ready only if
+     charges recorded since the last pass, including those recorded during
+     the wait, steep the Design.
 
   A deferred Design keeps its cycle and history, but no lane may possess it
   until it wakes.
@@ -410,8 +417,8 @@ owns each rule summarized here.
   Its pass triages the pending reports as a whole and gives each cause one
   acceptance-bearing output, as its statement requires; a report still
   without acceptance is not offered and waits for a later pass. It steeps and
-  refills from counted input exactly as any Design does; a report is a
-  prepared Plan, not input, so reports alone ready no pass.
+  readies exactly as any Design does, from charges that steep it; a report is
+  a prepared Plan, not input, so reports alone ready no pass.
   `spice task capture` names a gathering OOPS Design to open its pass at once.
   The operator decides that pass like any other, Return included, and reports
   arriving meanwhile wait for the next pass. Its intent and topic cannot be
