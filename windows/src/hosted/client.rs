@@ -1049,15 +1049,23 @@ fn forward_captured_output(
     output: &Output,
     stdout: CapturedStdout,
 ) -> Result<(), WindowsHostedError> {
-    let (stdout, stderr) = captured_diagnostics(&output.stdout, &output.stderr, stdout);
+    let mut diagnostics = io::stderr().lock();
+    forward_captured_output_to(&output.stdout, &output.stderr, stdout, &mut diagnostics)
+}
+
+fn forward_captured_output_to(
+    stdout: &[u8],
+    stderr: &[u8],
+    capture: CapturedStdout,
+    diagnostics: &mut impl Write,
+) -> Result<(), WindowsHostedError> {
+    let (stdout, stderr) = captured_diagnostics(stdout, stderr, capture);
     if let Some(stdout) = stdout {
-        io::stdout()
-            .lock()
+        diagnostics
             .write_all(stdout)
             .map_err(WindowsHostedError::Output)?;
     }
-    io::stderr()
-        .lock()
+    diagnostics
         .write_all(stderr)
         .map_err(WindowsHostedError::Output)
 }

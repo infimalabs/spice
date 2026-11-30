@@ -6,7 +6,8 @@ use super::observation::{
 use super::provider_process::forward_failure_output_to;
 use super::{
     CapturedStdout, PreparedBundleError, WindowsHostedError, admit_public_attestation_visibility,
-    captured_diagnostics, finish_run_cleanup, prepared_bundle_error, retains_provider_state,
+    captured_diagnostics, finish_run_cleanup, forward_captured_output_to, prepared_bundle_error,
+    retains_provider_state,
 };
 
 #[test]
@@ -187,30 +188,31 @@ fn release_attestation_requires_public_repository_visibility() {
 }
 
 #[test]
-fn transport_diagnostics_preserve_protocol_stdout_and_forward_every_stderr() {
+fn transport_diagnostics_never_enter_protocol_stdout() {
     let stdout = b"{\"id\":42}";
     let stderr = b"provider warning\n";
-    let (protocol_stdout, protocol_stderr) =
-        captured_diagnostics(stdout, stderr, CapturedStdout::Protocol);
-    assert_eq!(protocol_stdout, None);
-    assert_eq!(protocol_stderr, stderr);
+    let mut diagnostics = Vec::new();
 
-    let (diagnostic_stdout, diagnostic_stderr) =
-        captured_diagnostics(stdout, stderr, CapturedStdout::Diagnostic);
-    assert_eq!(diagnostic_stdout, Some(stdout.as_slice()));
-    assert_eq!(diagnostic_stderr, stderr);
+    assert_eq!(
+        captured_diagnostics(stdout, stderr, CapturedStdout::Protocol).0,
+        None
+    );
+    forward_captured_output_to(stdout, stderr, CapturedStdout::Protocol, &mut diagnostics).unwrap();
+    assert_eq!(diagnostics, stderr);
+
+    diagnostics.clear();
+    forward_captured_output_to(stdout, stderr, CapturedStdout::Diagnostic, &mut diagnostics)
+        .unwrap();
+    assert_eq!(diagnostics, [stdout.as_slice(), stderr.as_slice()].concat());
 }
 
 #[test]
-fn failed_provider_commands_forward_protocol_stdout_and_stderr() {
+fn failed_provider_diagnostics_use_one_diagnostic_writer() {
     let stdout = b"partial protocol response";
     let stderr = b"provider diagnostic";
-    let mut forwarded_stdout = Vec::new();
-    let mut forwarded_stderr = Vec::new();
-    forward_failure_output_to(stdout, stderr, &mut forwarded_stdout, &mut forwarded_stderr)
-        .unwrap();
-    assert_eq!(forwarded_stdout, stdout);
-    assert_eq!(forwarded_stderr, stderr);
+    let mut diagnostics = Vec::new();
+    forward_failure_output_to(stdout, stderr, &mut diagnostics).unwrap();
+    assert_eq!(diagnostics, [stdout.as_slice(), stderr.as_slice()].concat());
 }
 
 #[test]
