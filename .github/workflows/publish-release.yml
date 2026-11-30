@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   admit:
-    name: Admit prepared candidate
+    name: Admit prepared bytes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -242,7 +242,7 @@ jobs:
   # The approval wait holds no concurrency group, so an unanswered decision
   # blocks neither later preparations nor other candidates' approvals.
   approve:
-    name: Approve release publication
+    name: Approve publication
     needs:
       - ready
     environment:
@@ -258,7 +258,7 @@ jobs:
         run: printf 'publication approved for preparation run %s\n' "$PREPARATION_RUN"
 
   publish:
-    name: Publish release
+    name: Publish admitted bytes
     needs:
       - admit
       - approve
