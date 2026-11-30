@@ -7,8 +7,9 @@ use crate::hosted::Request;
 use crate::hosted::stage_layout::{NativeStageContract, StageLayout};
 
 use super::{
-    DeclaredSubjects, HostedRun, PreparedBundleTransport, WindowsHostedError,
-    download_attested_artifact, prepared_bundle_error, verify_attestation, visible_transport_phase,
+    CapturedStdout, DeclaredSubjects, HostedRun, PreparedBundleTransport, VisibleOperation,
+    WindowsHostedError, download_attested_artifact, prepared_bundle_error, successful_text,
+    verify_attestation, visible_command, visible_transport_phase,
 };
 
 /// The job that retains a Windows release request's finalized bundle.
@@ -74,26 +75,28 @@ pub(super) fn published_attempt(
     run_id: u64,
     job: &str,
 ) -> Result<u32, WindowsHostedError> {
-    let attempts = super::successful_text(
-        "publishing job attempt",
-        super::command_named(
-            run.root,
+    let attempts = visible_command(
+        run.root,
+        "gh",
+        [
+            OsString::from("api"),
+            OsString::from("--paginate"),
+            OsString::from(format!(
+                "repos/{}/actions/runs/{run_id}/jobs?filter=all&per_page=100",
+                run.repository
+            )),
+            OsString::from("--jq"),
+            OsString::from(format!(
+                ".jobs[] | select(.name == \"{job}\" and .conclusion == \"success\") | .run_attempt"
+            )),
+        ],
+        VisibleOperation::new(
+            run.run_title_prefix,
             "publishing job attempt",
-            Some(run_id),
-            "gh",
-            [
-                OsString::from("api"),
-                OsString::from("--paginate"),
-                OsString::from(format!(
-                    "repos/{}/actions/runs/{run_id}/jobs?filter=all&per_page=100",
-                    run.repository
-                )),
-                OsString::from("--jq"),
-                OsString::from(format!(
-                    ".jobs[] | select(.name == \"{job}\" and .conclusion == \"success\") | .run_attempt"
-                )),
-            ],
-        )?,
+            CapturedStdout::Protocol,
+        )
+        .with_run(run_id),
+        |output| successful_text("publishing job attempt", output),
     )?;
     latest_successful_attempt(&attempts).ok_or_else(|| {
         WindowsHostedError::ProviderResponse(format!(

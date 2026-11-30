@@ -139,6 +139,8 @@ fn decide_with_provider<'a>(root: &Path, authority: &'a RunAuthority) -> Decisio
     decide(authority, |owned| {
         let run: ProviderRun = attach::api(
             root,
+            "Hosted provider ownership",
+            Some(owned.run_id),
             format!("repos/{}/actions/runs/{}", owned.repository, owned.run_id),
         )?;
         let workflow_blob =

@@ -4,8 +4,9 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use super::{
-    Cancellation, HostedRunBinding, HostedRunControl, RunAuthority, WindowsHostedError,
-    command_with_input_named, dispatch, ownership, quota, successful_text, transport,
+    Cancellation, CapturedStdout, HostedRunBinding, HostedRunControl, RunAuthority,
+    VisibleOperation, WindowsHostedError, dispatch, ownership, quota, successful_text, transport,
+    visible_command_with_input,
 };
 
 /// Dispatch a fresh run of `workflow`, or re-enter the attached one; settle it
@@ -121,10 +122,8 @@ fn dispatch_run<T>(
         branch,
         ..
     } = *run;
-    let dispatched = command_with_input_named(
+    let url = visible_command_with_input(
         root,
-        "workflow dispatch",
-        None,
         "gh",
         [
             OsString::from("workflow"),
@@ -137,8 +136,13 @@ fn dispatch_run<T>(
             OsString::from("--json"),
         ],
         serde_json::to_vec(inputs).map_err(WindowsHostedError::Encode)?,
+        VisibleOperation::new(
+            run.run_title_prefix,
+            "workflow dispatch",
+            CapturedStdout::Protocol,
+        ),
+        |output| successful_text("workflow dispatch", output),
     )?;
-    let url = successful_text("workflow dispatch", dispatched)?;
     let run_id = url
         .trim()
         .rsplit('/')
@@ -181,16 +185,18 @@ fn settle<T>(
         Err(
             error @ (WindowsHostedError::ResultSchema(_) | WindowsHostedError::OutputContract(_)),
         ) => Err(error),
-        Err(error) => match quota::spent_until(run.root, Some(authority.run_id())) {
-            Err(deadline) => Err(deadline),
-            // A spent quota fails every provider read without saying anything
-            // about the run; keep it whole for a later attachment.
-            Ok(Some(_)) => Err(WindowsHostedError::Detached {
-                run_id: authority.run_id(),
-                reason: Box::new(error),
-            }),
-            Ok(None) => ownership::abandon(run.root, authority, error),
-        },
+        Err(error) => {
+            match quota::spent_until(run.root, Some(authority.run_id()), run.run_title_prefix) {
+                Err(deadline) => Err(deadline),
+                // A spent quota fails every provider read without saying anything
+                // about the run; keep it whole for a later attachment.
+                Ok(Some(_)) => Err(WindowsHostedError::Detached {
+                    run_id: authority.run_id(),
+                    reason: Box::new(error),
+                }),
+                Ok(None) => ownership::abandon(run.root, authority, error),
+            }
+        }
         success => success,
     }
 }

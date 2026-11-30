@@ -11,7 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
-use super::{Cancellation, RunAuthority, WindowsHostedError, command_named, successful_text};
+use super::{
+    Cancellation, CapturedStdout, RunAuthority, VisibleOperation, WindowsHostedError,
+    successful_text, visible_command,
+};
 
 /// The provider's quota window; no reset lies further ahead.
 const QUOTA_WINDOW_SECONDS: u64 = 3600;
@@ -41,20 +44,22 @@ struct Quota {
 pub(super) fn spent_until(
     root: &Path,
     run_id: Option<u64>,
+    phase: &str,
 ) -> Result<Option<u64>, WindowsHostedError> {
-    let output = match command_named(
+    let visible = VisibleOperation::new(phase, "provider quota", CapturedStdout::Protocol);
+    let visible = match run_id {
+        Some(run_id) => visible.with_run(run_id),
+        None => visible,
+    };
+    let text = match visible_command(
         root,
-        "provider quota",
-        run_id,
         "gh",
         [OsString::from("api"), OsString::from("rate_limit")],
+        visible,
+        |output| successful_text("provider quota", output),
     ) {
-        Ok(output) => output,
-        Err(error @ WindowsHostedError::Deadline { .. }) => return Err(error),
-        Err(_) => return Ok(None),
-    };
-    let text = match successful_text("provider quota", output) {
         Ok(text) => text,
+        Err(error @ WindowsHostedError::Deadline { .. }) => return Err(error),
         Err(_) => return Ok(None),
     };
     let Some(limit) = serde_json::from_str::<RateLimit>(&text).ok() else {
