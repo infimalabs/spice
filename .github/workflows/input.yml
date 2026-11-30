@@ -1,5 +1,5 @@
-name: Release / Support / Inputs
-run-name: Release / Support / Inputs · ${{ inputs.challenge }}
+name: Release Support Inputs
+run-name: Release Support Inputs · ${{ inputs.challenge }}
 
 on:
   workflow_dispatch:

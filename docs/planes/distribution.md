@@ -13,12 +13,12 @@ boundaries.
 
 ### Workflow families name authority, not implementation
 
-GitHub Actions display names share the `Release /` family and then state the
-authority they exercise. `Platform staging` contains equal Linux, macOS, and
-Windows siblings. `Orchestration` prepares or publishes a release. `Support`
-produces release inputs and the proof image, while `Verification` and
-`Maintenance` identify detached-symbol and prepared-artifact work. A runner
-operating system, container, hosted executor, or package store remains an
+GitHub Actions display names share the `Release` family and then state the
+authority they exercise in three space-delimited sections. `Platform staging`
+contains equal Linux, macOS, and Windows siblings. `Orchestration` prepares or
+publishes a release. `Support` produces release inputs and the proof image,
+while `Verification` and `Maintenance` identify symbol and artifact work. A
+runner operating system, container, hosted executor, or package store remains an
 implementation detail even when it happens to match a product platform.
 
 The workflow file paths remain stable because signer-workflow attestations,
@@ -36,7 +36,7 @@ stage — provider payloads, proof receipts, release-input identity, and release
 manifest — remains together under the pinned Git-common release-operation
 directory.
 
-**Invariant —** Only the `Release / Orchestration / Publish` workflow crosses the
+**Invariant —** Only the `Release Orchestration Publish` workflow crosses the
 public boundary. A successful preparation dispatches it with that exact run,
 downloads its exact retained authority, and re-admits its source, notes, plan
 and assets. The publisher itself is built from the workflow dispatch's pinned
@@ -45,7 +45,7 @@ inputs, never executable publication policy. A selected repository commit can
 complete preparation and all three platform reproducibility canaries without
 being on `main`. After those canaries succeed, the workflow builds and seals
 the protected publisher into a digest-bound capsule, then its `approve` job
-waits for required-reviewer approval in the protected `release-publication`
+waits for required-reviewer approval in the protected `spice/releases`
 GitHub Environment. Only after approval does the `publish` job restore that
 capsule and retained authority, re-admit the source as current-main ancestry,
 and invoke `spice dev xtask -- publish-prepared-release`. That command
@@ -282,7 +282,7 @@ expected identities; a refusal also retains the final bounded build log. A
 Windows report includes prepared
 and rebuilt PE section digests plus the observed toolchain and build key,
 distinguishing link drift from input or toolchain drift. Only after all three
-jobs succeed does GitHub expose the native `release-publication` approval gate;
+jobs succeed does GitHub expose the native `spice/releases` approval gate;
 the public mutation job cannot start until a required reviewer approves it.
 
 Windows deliberately admits no embedded Authenticode certificate. The

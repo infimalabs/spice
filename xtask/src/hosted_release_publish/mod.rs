@@ -370,7 +370,7 @@ fn report_prepared(
         ));
     }
     report.push_str(
-        "publish only through the manual Release / Orchestration / Publish workflow naming this preparation",
+        "publish only through the manual Release Orchestration Publish workflow naming this preparation",
     );
     writeln!(output, "{report}").map_err(PublishError::Output)
 }

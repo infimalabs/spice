@@ -1,6 +1,6 @@
-name: Release / Maintenance / Prepared artifacts
+name: Release Maintenance Artifacts
 run-name: >-
-  Release / Maintenance / Prepared artifacts ·
+  Release Maintenance Artifacts ·
   ${{ inputs.delete && 'prune' || 'inventory' }}
 
 on:

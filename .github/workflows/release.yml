@@ -1,5 +1,5 @@
-name: Release / Orchestration / Prepare
-run-name: Release / Orchestration / Prepare · ${{ inputs.source_commit }}
+name: Release Orchestration Prepare
+run-name: Release Orchestration Prepare · ${{ inputs.source_commit }}
 
 on:
   workflow_dispatch:
