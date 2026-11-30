@@ -452,7 +452,7 @@ impl<'trace> RepositoryExecutor<'trace> {
             compiler_environment,
             self.reached_paths.as_deref(),
         );
-        toolchain_executable_authority(&source).map_err(BatteryError::new)
+        toolchain_executable_authority(&source, self.contract.bounds()).map_err(BatteryError::new)
     }
 
     /// The tracked contract this capture loaded from the selected tree.
