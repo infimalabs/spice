@@ -101,6 +101,20 @@ pub(super) fn watch_recovery(end: WatchEnd, state: &RunState, resumes: u32) -> (
     (action, resumes)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum StateErrorAction {
+    Refuse,
+    ProbeQuota,
+}
+
+pub(super) fn state_error_action(error: &WindowsHostedError) -> StateErrorAction {
+    if matches!(error, WindowsHostedError::Deadline { .. }) {
+        StateErrorAction::Refuse
+    } else {
+        StateErrorAction::ProbeQuota
+    }
+}
+
 /// Observe the run to its end. A watcher exit is not the run's: the client
 /// asks the provider, restarts the watcher while the run is unfinished, waits
 /// out a spent provider quota, and detaches without touching the run once it
@@ -122,20 +136,23 @@ pub(super) fn watch_run(
         let end = watch_once(run.root, run.repository, authority, cancellation)?;
         let state = match run_state(run.root, run.repository, run_id) {
             Ok(state) => state,
-            Err(error) => match quota::spent_until(run.root, Some(run_id))? {
-                Some(reset) => {
-                    eprintln!(
-                        "{phase}: provider run {run_id} watcher yielded as {end:?}; shared quota is spent, waiting for reset at {reset}"
-                    );
-                    quota::await_reset(run.root, authority, reset, cancellation)?;
-                    continue;
-                }
-                None => {
-                    eprintln!(
-                        "{phase}: provider run {run_id} exact-state refresh failed after {end:?}: {error}"
-                    );
-                    return Err(detached(error));
-                }
+            Err(error) => match state_error_action(&error) {
+                StateErrorAction::Refuse => return Err(error),
+                StateErrorAction::ProbeQuota => match quota::spent_until(run.root, Some(run_id))? {
+                    Some(reset) => {
+                        eprintln!(
+                            "{phase}: provider run {run_id} watcher yielded as {end:?}; shared quota is spent, waiting for reset at {reset}"
+                        );
+                        quota::await_reset(run.root, authority, reset, cancellation)?;
+                        continue;
+                    }
+                    None => {
+                        eprintln!(
+                            "{phase}: provider run {run_id} exact-state refresh failed after {end:?}: {error}"
+                        );
+                        return Err(detached(error));
+                    }
+                },
             },
         };
         let conclusion = state.conclusion.as_deref().unwrap_or_default();

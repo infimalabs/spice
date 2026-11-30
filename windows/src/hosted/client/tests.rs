@@ -1,6 +1,6 @@
 use super::observation::{
-    Resume, RunState, WATCH_RESUMES, WatchAction, WatchEnd, WatchObservation, resume_action,
-    watch_action, watch_recovery,
+    Resume, RunState, StateErrorAction, WATCH_RESUMES, WatchAction, WatchEnd, WatchObservation,
+    resume_action, state_error_action, watch_action, watch_recovery,
 };
 use super::{
     CapturedStdout, PreparedBundleError, WindowsHostedError, admit_public_attestation_visibility,
@@ -22,6 +22,24 @@ fn watcher_exit_defers_to_the_provider_run_state() {
     for conclusion in ["failure", "cancelled", "timed_out", ""] {
         assert_eq!(resume_action("completed", conclusion, 0), Resume::Failed);
     }
+}
+
+#[test]
+fn exact_state_deadline_preempts_quota_recovery() {
+    let deadline = WindowsHostedError::Deadline {
+        operation: "workflow state".to_owned(),
+        command: "gh run view 43".to_owned(),
+        run_id: Some(43),
+        seconds: 300,
+    };
+    assert_eq!(state_error_action(&deadline), StateErrorAction::Refuse);
+    assert_eq!(
+        state_error_action(&WindowsHostedError::ProviderResponse(
+            "shared quota may be spent".to_owned()
+        )),
+        StateErrorAction::ProbeQuota
+    );
+    assert!(retains_provider_state(&deadline));
 }
 
 #[test]
