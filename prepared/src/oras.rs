@@ -327,19 +327,23 @@ fn bounded_output(
 }
 
 fn forward_failure_output(stdout: &[u8], stderr: &[u8]) -> Result<(), PreparedArtifactError> {
-    let (stdout, stderr) = failure_diagnostics(stdout, stderr);
-    io::stdout()
-        .lock()
-        .write_all(stdout)
-        .map_err(PreparedArtifactError::Output)?;
-    io::stderr()
-        .lock()
-        .write_all(stderr)
-        .map_err(PreparedArtifactError::Output)
+    let mut stdout_writer = io::stdout().lock();
+    let mut stderr_writer = io::stderr().lock();
+    forward_failure_output_to(stdout, stderr, &mut stdout_writer, &mut stderr_writer)
 }
 
-fn failure_diagnostics<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> (&'a [u8], &'a [u8]) {
-    (stdout, stderr)
+fn forward_failure_output_to(
+    stdout: &[u8],
+    stderr: &[u8],
+    stdout_writer: &mut impl Write,
+    stderr_writer: &mut impl Write,
+) -> Result<(), PreparedArtifactError> {
+    stdout_writer
+        .write_all(stdout)
+        .map_err(PreparedArtifactError::Output)?;
+    stderr_writer
+        .write_all(stderr)
+        .map_err(PreparedArtifactError::Output)
 }
 
 /// Build a command for the exact repository-pinned ORAS executable.
@@ -669,9 +673,11 @@ mod tests {
     fn failed_transport_commands_forward_protocol_stdout_and_stderr() {
         let stdout = b"partial registry response";
         let stderr = b"registry diagnostic";
-        assert_eq!(
-            failure_diagnostics(stdout, stderr),
-            (stdout.as_slice(), stderr.as_slice())
-        );
+        let mut forwarded_stdout = Vec::new();
+        let mut forwarded_stderr = Vec::new();
+        forward_failure_output_to(stdout, stderr, &mut forwarded_stdout, &mut forwarded_stderr)
+            .unwrap();
+        assert_eq!(forwarded_stdout, stdout);
+        assert_eq!(forwarded_stderr, stderr);
     }
 }

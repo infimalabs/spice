@@ -2,7 +2,7 @@ use super::observation::{
     Resume, RunState, StateErrorAction, WATCH_RESUMES, WatchAction, WatchEnd, WatchObservation,
     resume_action, state_error_action, watch_action, watch_recovery,
 };
-use super::provider_process::failure_diagnostics;
+use super::provider_process::forward_failure_output_to;
 use super::{
     CapturedStdout, PreparedBundleError, WindowsHostedError, admit_public_attestation_visibility,
     captured_diagnostics, finish_run_cleanup, prepared_bundle_error, retains_provider_state,
@@ -128,10 +128,12 @@ fn transport_diagnostics_preserve_protocol_stdout_and_forward_every_stderr() {
 fn failed_provider_commands_forward_protocol_stdout_and_stderr() {
     let stdout = b"partial protocol response";
     let stderr = b"provider diagnostic";
-    assert_eq!(
-        failure_diagnostics(stdout, stderr),
-        (stdout.as_slice(), stderr.as_slice())
-    );
+    let mut forwarded_stdout = Vec::new();
+    let mut forwarded_stderr = Vec::new();
+    forward_failure_output_to(stdout, stderr, &mut forwarded_stdout, &mut forwarded_stderr)
+        .unwrap();
+    assert_eq!(forwarded_stdout, stdout);
+    assert_eq!(forwarded_stderr, stderr);
 }
 
 #[test]
