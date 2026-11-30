@@ -302,7 +302,7 @@ mod tests {
                 ..provider("in_progress")
             },
             ProviderRun {
-                display_title: format!("Release Platform staging Linux · {CHALLENGE}"),
+                display_title: format!("Release Staging Linux · {CHALLENGE}"),
                 ..provider("in_progress")
             },
             ProviderRun {

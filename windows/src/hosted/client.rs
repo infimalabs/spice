@@ -63,7 +63,7 @@ use subjects::DeclaredSubjects;
 
 const POLICY: &str = ::std::include_str!("../../../dist/windows/hosted.toml");
 const WORKFLOW_PATH: &str = ".github/workflows/windows.yml";
-const RUN_TITLE_PREFIX: &str = "Release Platform staging Windows · ";
+const RUN_TITLE_PREFIX: &str = "Release Staging Windows · ";
 
 /// Complete observed outcome of one provider-authenticated command.
 #[derive(Clone, Debug, Eq, PartialEq)]

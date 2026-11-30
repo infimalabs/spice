@@ -18,7 +18,7 @@ use super::{
 
 const POLICY: &str = ::std::include_str!("../../../../dist/darwin/hosted.toml");
 pub(super) const WORKFLOW_PATH: &str = ".github/workflows/macos.yml";
-const RUN_TITLE_PREFIX: &str = "Release Platform staging macOS · ";
+const RUN_TITLE_PREFIX: &str = "Release Staging macOS · ";
 /// The job that rebinds the signed stage and retains its prepared bundle.
 const FINALIZE_JOB: &str = "Retain staged macOS bundle";
 const PAYLOAD_PATH: &str = "targets/aarch64-apple-darwin/payload.json";
