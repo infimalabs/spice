@@ -1,6 +1,6 @@
-name: Release / Verification / Detached symbols
+name: Release Verification Symbols
 run-name: >-
-  Release / Verification / Detached symbols / ${{ inputs.target }} ·
+  Release Verification Symbols ${{ inputs.target }} ·
   ${{ inputs.prepared_run != '' && format('preparation {0}', inputs.prepared_run) || format('release {0}', inputs.release_run) }}
 
 on:

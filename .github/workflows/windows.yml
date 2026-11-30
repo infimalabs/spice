@@ -1,5 +1,5 @@
-name: Release / Platform staging / Windows
-run-name: Release / Platform staging / Windows · ${{ inputs.challenge }}
+name: Release Platform staging Windows
+run-name: Release Platform staging Windows · ${{ inputs.challenge }}
 
 on:
   workflow_dispatch:

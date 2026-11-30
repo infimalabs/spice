@@ -1,5 +1,5 @@
-name: Release / Support / Proof image
-run-name: Release / Support / Proof image · ${{ inputs.source_commit }}
+name: Release Support Image
+run-name: Release Support Image · ${{ inputs.source_commit }}
 
 on:
   workflow_dispatch:
