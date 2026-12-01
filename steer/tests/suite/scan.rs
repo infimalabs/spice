@@ -244,6 +244,37 @@ fn a_comma_between_keys_lists_them_and_a_comma_after_the_last_key_separates() {
     assert_eq!(packets[0].separator, Some(','));
 }
 
+/// Keys and task birth stamps share one shape, so a key written with a task
+/// stem in front still names that key in every keyed header and key list,
+/// while a stem before something that is not a key opens no header.
+#[test]
+fn a_task_stem_written_before_a_key_names_the_key() {
+    let board = board();
+
+    for (prose, expected) in [
+        ("ACK DIAGNOS-1kJK6N3Rx: done.", "1:13 1kJK6N3Rx acked"),
+        ("FIN #SKILL-1kJK6N3Rx: answered.", "1:12 1kJK6N3Rx acked"),
+        ("NAK **TOOLCHA2-1kJK7Sqyx**: no.", "1:16 1kJK7Sqyx declined"),
+        ("RST AGENT-1kJKB307x: retracted.", "1:11 1kJKB307x canceled"),
+    ] {
+        assert_eq!(report(&scan(prose, &board)), [expected], "{prose:?}");
+    }
+    assert_eq!(
+        report(&scan(
+            "ACK #DIAGNOS-1kJK6N3Rx, TASK-1kJK6M0Vx: both.",
+            &board
+        )),
+        ["1:14 1kJK6N3Rx acked", "1:30 1kJK6M0Vx acked"],
+    );
+    for prose in [
+        "ACK DIAGNOS-1kJK6N3R: short non-key.",
+        "ACK diagnos-1kJK6N3Rx: lower-case stem.",
+        "ACK -1kJK6N3Rx: no stem.",
+    ] {
+        assert!(!has_acknowledgement(prose), "accepted {prose:?}");
+    }
+}
+
 /// Historical standing changes disposition, not packet membership: a later
 /// key in the same header must still be parsed and judged independently.
 #[test]
