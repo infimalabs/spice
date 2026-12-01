@@ -277,10 +277,9 @@ fn conversation_routes(
 fn principal_direction(
     bus: &Bus,
     lane: CanonicalUuid,
-    key: &steer::Key,
+    key: &str,
 ) -> Result<(String, CanonicalUuid), Unpublished> {
-    let key = key.to_string();
-    let read_key = key.clone();
+    let read_key = key.to_owned();
     let head = bus
         .read(move |read| read.steering_key(&read_key))
         .map_err(|error| {
@@ -305,7 +304,10 @@ fn principal_direction(
             "syn::direction-not-principal",
             format!("#{key} is not a direction from a principal"),
         ),
-        Some(head) => Ok((key, head.sender.principal().expect("checked above"))),
+        Some(head) => Ok((
+            key.to_owned(),
+            head.sender.principal().expect("checked above"),
+        )),
     }
 }
 

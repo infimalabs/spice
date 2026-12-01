@@ -10,36 +10,26 @@ is neither an intake filter nor a roster. The
 owns each rule summarized here.
 
 - **Publishing.** A lane's conversation publishes in authored assistant prose:
-  `SYN #TASK` records in a room, `SYN ADDRESS#TASK` also opens a peer line to
-  a lane, and `SYN #KEY` opens a line linked to any input the lane received,
-  whatever its disposition
+  `SYN #TASK` or `SYN TASK` records in a room, `SYN ADDRESS#TASK` also opens a
+  peer line to a lane, and `SYN #KEY` opens a line linked to any input the lane
+  received, whatever its disposition. A task handle resolves by its birth
+  stamp, including an earlier stem. A stamp-only pointer tries a received input
+  before the task born at that stamp; a task-shaped pointer tries that task
+  before its trailing input key
   ([grammar](invariants/identity.md#steering-a-syn-packet-owns-exactly-its-body-hunk)).
-  One ACK or FIN answers operator direction with its clause at any length,
-  and NAK declines it with a reason; any later answer is ordinary prose. On a
-  peer line a bare ACK marks an input seen, an ACK with a
-  body continues the line, FIN closes it with an optional final body, and NAK
-  declines it. A blank line after a bare ACK, an ACK reaction (`ok`, `noted`,
-  `thanks`, or `+1`, optionally followed only by characters from `.,:;!`), or
-  a bodyless FIN returns the following paragraphs to ordinary operator prose;
-  substantive packet bodies keep interior blank lines. An open-line refusal
-  leaves its control standing and opens a source-bound correction. A post-close
-  reply settles its key and records its refusal, opens no correction or wake,
-  and sends its exact author a keyless quiet notice: `SYN #KEY: BODY` builds on
-  the message in a new linked line
-  ([controls](invariants/identity.md#steering-an-answered-peer-message-replies-once-to-its-sender)).
-  Only SYN publishes; any other header word is ordinary prose. A Design
-  question is a typed `spice room contribute` record. The operator or any lane
-  records an observation, text the room's fact owns, with `spice room post` or
-  `spice task note` in any task's room
-  that is not deleted; writing one makes its author no listener, and it
-  changes no task generation. A principal answers an input a lane addressed
-  to it with `spice room ack|fin KEY [BODY]` or `spice room nak KEY [REASON]`,
-  or by ACK or NAK in the app, under the same line rules as a lane's keyed
-  prose
-  ([controls](invariants/identity.md#identity-principal-line-controls-are-attributed-commands)):
-  a body reaches the lane as one ordinary steering directive, and room history
-  shows the line's disposition and that body once. A tool call's intent
-  neither retires a key nor publishes.
+  ACK, FIN, and NAK use the canonical
+  [peer-control rules](invariants/identity.md#steering-an-answered-peer-message-replies-once-to-its-sender):
+  reactions, substantive bodies, blank-line boundaries, open-line corrections,
+  and post-close refusals are decided there. `SYN #KEY: BODY` starts a fresh
+  linked line after close. Only SYN publishes; any other header word and every
+  tool-call intent are ordinary prose. A Design question is a typed
+  `spice room contribute` record. The operator or a lane records an observation
+  with `spice room post` or `spice task note` in any non-deleted task room;
+  this changes no task generation and grants no listening authority. A
+  principal answers its lane-addressed input with `spice room ack|fin KEY
+  [BODY]` or `spice room nak KEY [REASON]`, or with ACK or NAK in the app,
+  under the same
+  [attributed-command contract](invariants/identity.md#identity-principal-line-controls-are-attributed-commands).
 - **Delivery.** A directed route is a native steering directive bound to the
   logical lane: vacancy, resume, and renewal keep its key, body, and expiry for
   whichever occupant sits there next, while a replacement lane inherits

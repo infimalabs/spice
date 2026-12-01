@@ -45,11 +45,7 @@ pub(super) fn publish_packet_judged(
 ) -> Result<Published, Unpublished> {
     refuse_key_recipients(bus, packet)?;
     let resolved_packet;
-    let routes = if packet
-        .routes
-        .iter()
-        .any(|route| route.audience == Some(Audience::Input))
-    {
+    let routes = if packet.routes.iter().any(|route| route.direction.is_some()) {
         let ResolvedInputRoutes {
             packet,
             parents,
@@ -109,11 +105,13 @@ fn refuse_key_recipients(bus: &Bus, packet: &Packet<'_>) -> Result<(), Unpublish
     Ok(())
 }
 
-/// Resolve every `#INPUT` to its current authorized counterpart.
+/// Resolve every pointer-only selector in its grammar-defined order.
 ///
-/// Any input this lane received links, whatever its disposition: a live,
-/// seen, answered, declined, or closed-line input each continues through a
-/// fresh linked line to the peer lane or principal that sent it.
+/// A bare `#STAMP` first links an input this lane received, then records in the
+/// task born at that stamp. A task-shaped `#STEM-STAMP` first records in that
+/// task, then links the exact trailing input key. Bare task handles carry no
+/// fallback. Input routes continue independently except that a selector naming
+/// neither an input nor a task refuses the whole packet.
 fn resolve_input_routes<'a>(
     bus: &Bus,
     packet: &Packet<'a>,
@@ -124,83 +122,87 @@ fn resolve_input_routes<'a>(
     let mut refused = Vec::new();
     let mut index = 0;
     while index < resolved.routes.len() {
-        if resolved.routes[index].audience != Some(Audience::Input) {
+        let input_first = resolved.routes[index].audience == Some(Audience::Input);
+        let room_first = resolved.routes[index].audience.is_none()
+            && resolved.routes[index].context.is_some()
+            && resolved.routes[index].direction.is_some();
+        if !input_first && !room_first {
             index += 1;
             continue;
         }
-        let key = resolved.routes[index]
+        let written = resolved.routes[index]
             .direction
             .clone()
-            .expect("an input audience carries its exact key");
-        let written = key.to_string();
-        let resolution = (|| {
-            let head = bus
-                .read({
-                    let written = written.clone();
-                    move |read| read.steering_key(&written)
-                })
-                .map_err(|error| {
-                    Unpublished::Failed(store_fault("steer::input-unreadable", &error.to_string()))
-                })?
-                .ok_or_else(|| Unpublished::Refused {
-                    reason: "syn::input-unknown".to_owned(),
-                    detail: format!("#{written} names no input"),
-                })?;
-            let head = head.body();
-            if head.recipient != wire::Actor::Lane(packet.lane) {
-                return Err(Unpublished::Refused {
-                    reason: "syn::input-unauthorized".to_owned(),
-                    detail: format!("#{written} is not an input this lane received"),
-                });
-            }
-            let Some(peer) = head.sender.lane() else {
-                if head.fanout.is_some() {
-                    return Ok(None);
-                }
-                return Err(Unpublished::Refused {
-                    reason: "syn::input-counterpart-missing".to_owned(),
-                    detail: format!("#{written} has no authorized counterpart"),
-                });
-            };
-            let parent = head
-                .control
-                .as_deref()
-                .and_then(wire::parse_peer_line_control)
-                .map(|(line, _, _)| line.root)
-                .ok_or_else(|| Unpublished::Refused {
-                    reason: "syn::input-not-line".to_owned(),
-                    detail: format!("#{written} is not a peer-line input"),
-                })?;
-            let residency = view
-                .residency()
-                .and_then(|residency| residency.body().lanes.iter().find(|row| row.lane == peer))
-                .ok_or_else(|| Unpublished::Refused {
-                    reason: "syn::input-counterpart-unavailable".to_owned(),
-                    detail: format!("#{written}'s counterpart lane is unavailable"),
-                })?;
-            let occupant = residency
-                .occupant
-                .or_else(|| view.facts().latest_lane_occupant(peer))
-                .ok_or_else(|| Unpublished::Refused {
-                    reason: "syn::input-counterpart-unproved".to_owned(),
-                    detail: format!("#{written}'s counterpart has no proved generation"),
-                })?;
-            let address = view
-                .facts()
-                .occupant_address(peer, occupant)
-                .map_err(|error| Unpublished::Refused {
-                    reason: "syn::input-counterpart-unproved".to_owned(),
-                    detail: error.to_string(),
-                })?;
-            Ok(Some((address, parent)))
-        })();
+            .expect("a pointer candidate carries its exact selector");
+        let selector = if room_first {
+            resolved.routes[index]
+                .context
+                .as_ref()
+                .expect("a task-first pointer carries its task handle")
+                .as_str()
+                .to_owned()
+        } else {
+            written.clone()
+        };
+        if room_first
+            && resolved.routes[index]
+                .context
+                .as_ref()
+                .and_then(|handle| handle.born().ok())
+                .is_some_and(|born| view.task_heads(&born).is_some())
+        {
+            resolved.routes[index].direction = None;
+            index += 1;
+            continue;
+        }
+        let resolution = resolve_input_target(bus, packet, view, &written);
         match resolution {
             Ok(Some((address, parent))) => {
                 resolved.routes[index].audience = Some(Audience::Occupant(address));
+                resolved.routes[index].context = None;
                 parents[index] = Some(parent);
                 index += 1;
             }
-            Ok(None) => index += 1,
+            Ok(None) => {
+                resolved.routes[index].audience = Some(Audience::Input);
+                resolved.routes[index].context = None;
+                index += 1;
+            }
+            Err(Unpublished::Refused { reason, detail })
+                if input_first
+                    && matches!(
+                        reason.as_str(),
+                        "syn::input-unknown" | "syn::input-unauthorized"
+                    ) =>
+            {
+                if let Some(handle) = task_for_selector(view, &written) {
+                    resolved.routes[index].audience = None;
+                    resolved.routes[index].context = Some(handle);
+                    resolved.routes[index].direction = None;
+                    index += 1;
+                } else if reason == "syn::input-unknown" {
+                    return Err(Unpublished::Refused { reason, detail });
+                } else {
+                    refused.push(RouteRefusal {
+                        target: format!("#{written}"),
+                        reason,
+                        detail,
+                    });
+                    resolved.routes.remove(index);
+                    parents.remove(index);
+                }
+            }
+            Err(Unpublished::Refused { reason, detail }) if room_first => {
+                let (reason, detail) = if reason == "syn::input-unknown" {
+                    (
+                        "syn::context-unknown".to_owned(),
+                        format!("#{selector} names no task or input"),
+                    )
+                } else {
+                    (reason, format!("#{selector}: {detail}"))
+                };
+                return Err(Unpublished::Refused { reason, detail });
+            }
             Err(Unpublished::Refused { reason, detail }) => {
                 refused.push(RouteRefusal {
                     target: format!("#{written}"),
@@ -218,6 +220,86 @@ fn resolve_input_routes<'a>(
         parents,
         refused,
     })
+}
+
+/// The current display handle of the task born at `written`, when one exists.
+fn task_for_selector(view: &bus::TaskSnapshot, written: &str) -> Option<TaskHandle> {
+    let born = written.parse::<TaskStamp>().ok()?;
+    let heads = view.task_heads(&born)?;
+    let statement = heads.statement().body();
+    Some(TaskHandle::for_phase(
+        statement.topic.path.as_ref(),
+        &born,
+        heads.workflow().body().phase,
+    ))
+}
+
+/// Resolve one exact input this packet's lane received.
+fn resolve_input_target(
+    bus: &Bus,
+    packet: &Packet<'_>,
+    view: &bus::TaskSnapshot,
+    written: &str,
+) -> Result<Option<(OccupantAddress, CanonicalUuid)>, Unpublished> {
+    let head = bus
+        .read({
+            let written = written.to_owned();
+            move |read| read.steering_key(&written)
+        })
+        .map_err(|error| {
+            Unpublished::Failed(store_fault("steer::input-unreadable", &error.to_string()))
+        })?
+        .ok_or_else(|| Unpublished::Refused {
+            reason: "syn::input-unknown".to_owned(),
+            detail: format!("#{written} names no input"),
+        })?;
+    let head = head.body();
+    if head.recipient != wire::Actor::Lane(packet.lane) {
+        return Err(Unpublished::Refused {
+            reason: "syn::input-unauthorized".to_owned(),
+            detail: format!("#{written} is not an input this lane received"),
+        });
+    }
+    let Some(peer) = head.sender.lane() else {
+        if head.fanout.is_some() {
+            return Ok(None);
+        }
+        return Err(Unpublished::Refused {
+            reason: "syn::input-counterpart-missing".to_owned(),
+            detail: format!("#{written} has no authorized counterpart"),
+        });
+    };
+    let parent = head
+        .control
+        .as_deref()
+        .and_then(wire::parse_peer_line_control)
+        .map(|(line, _, _)| line.root)
+        .ok_or_else(|| Unpublished::Refused {
+            reason: "syn::input-not-line".to_owned(),
+            detail: format!("#{written} is not a peer-line input"),
+        })?;
+    let residency = view
+        .residency()
+        .and_then(|residency| residency.body().lanes.iter().find(|row| row.lane == peer))
+        .ok_or_else(|| Unpublished::Refused {
+            reason: "syn::input-counterpart-unavailable".to_owned(),
+            detail: format!("#{written}'s counterpart lane is unavailable"),
+        })?;
+    let occupant = residency
+        .occupant
+        .or_else(|| view.facts().latest_lane_occupant(peer))
+        .ok_or_else(|| Unpublished::Refused {
+            reason: "syn::input-counterpart-unproved".to_owned(),
+            detail: format!("#{written}'s counterpart has no proved generation"),
+        })?;
+    let address = view
+        .facts()
+        .occupant_address(peer, occupant)
+        .map_err(|error| Unpublished::Refused {
+            reason: "syn::input-counterpart-unproved".to_owned(),
+            detail: error.to_string(),
+        })?;
+    Ok(Some((address, parent)))
 }
 
 /// Outbox effects and their immutable judgments share the native transaction.
