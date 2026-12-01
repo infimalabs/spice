@@ -730,8 +730,100 @@ fn append_room_publication(lanes: &Lanes, room: &wire::TaskHandle) -> bus::Journ
     commit(&lanes.bus, append).expect("intervening publication commits")
 }
 
-/// A context naming no task refuses the whole packet: no route delivers and
-/// no room records.
+/// A task-shaped pointer records an existing task before considering the
+/// trailing exact input key; without that task, the received input links.
+#[test]
+fn task_shaped_pointers_resolve_the_task_before_the_exact_input() {
+    let lanes = Lanes::new("syn-room-input-precedence");
+    let task_key = lanes.direct(SENDER, 70, "room collision");
+    let room = lanes.room(&task_key);
+    let fallback_key = lanes.direct(SENDER, 71, "fallback");
+    let fallback = format!("MISSING-{fallback_key}");
+    lanes.author(SENDER, &format!("SYN #{room}: room wins"));
+    lanes.author(SENDER, &format!("SYN #{fallback}: input fallback"));
+    lanes.account(SENDER);
+
+    let (outcomes, diagnostics) = lanes.hear(SENDER, test_uuid(SENDER + 1));
+    assert_eq!(outcomes.len(), 2, "{diagnostics}");
+    assert!(matches!(
+        &outcomes[0],
+        Ok(steering::Published::Sent {
+            lanes,
+            rooms,
+            principals: 0,
+            ..
+        }) if lanes.is_empty() && rooms == std::slice::from_ref(&room)
+    ));
+    assert!(matches!(
+        &outcomes[1],
+        Ok(steering::Published::Sent {
+            lanes,
+            rooms,
+            principals: 1,
+            ..
+        }) if lanes.is_empty() && rooms.is_empty()
+    ));
+    assert_eq!(lanes.rooms().len(), 1);
+    assert_eq!(
+        lanes
+            .conversations()
+            .iter()
+            .flat_map(|record| &record.routes)
+            .filter_map(|route| route.direction.as_deref())
+            .collect::<Vec<_>>(),
+        [fallback_key]
+    );
+    lanes.finish();
+}
+
+/// Current, renamed, bare, and birth-stamp task spellings all resolve to the
+/// same durable room; a stamp-only route can share its packet with an occupant.
+#[test]
+fn room_selectors_resolve_handles_and_birth_stamps() {
+    let lanes = Lanes::new("syn-room-selectors");
+    let room = lanes.room("dVrD244Jd");
+    let born = room.born().expect("fixture handle carries its birth");
+    let renamed = format!("RENAMED-{born}");
+    let first = lanes.address(FIRST);
+    for packet in [
+        format!("SYN #{room}: hash handle"),
+        format!("SYN {room}: bare handle"),
+        format!("SYN #{renamed}: renamed handle"),
+        format!("SYN {first} #{born}: birth stamp"),
+    ] {
+        lanes.author(SENDER, &packet);
+    }
+    lanes.account(SENDER);
+
+    let (outcomes, diagnostics) = lanes.hear(SENDER, test_uuid(SENDER + 1));
+    assert_eq!(outcomes.len(), 4, "{diagnostics}");
+    assert!(
+        outcomes.iter().all(|outcome| matches!(
+            outcome,
+            Ok(steering::Published::Sent { rooms, .. }) if rooms.len() == 1
+        )),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        lanes
+            .rooms()
+            .iter()
+            .map(|record| record.room.clone())
+            .collect::<Vec<_>>(),
+        vec![born; 4]
+    );
+    assert!(
+        lanes
+            .pending(FIRST)
+            .iter()
+            .any(|message| message.text == "birth stamp"),
+        "the occupant route beside a birth-stamp room delivers"
+    );
+    lanes.finish();
+}
+
+/// A context or stamp naming no task refuses the whole packet: no route
+/// delivers and no room records.
 #[test]
 fn an_unknown_context_refuses_every_route() {
     let lanes = Lanes::new("syn-room-unknown");
@@ -739,19 +831,20 @@ fn an_unknown_context_refuses_every_route() {
     let (first, second) = (lanes.address(FIRST), lanes.address(SECOND));
     lanes.author(
         SENDER,
-        &format!("SYN {first}#{room} {second}#ROOMS-dVs4wZ9Q3: lost"),
+        &format!("SYN {first}#{room} {second}#ROOMS-dVs4wZ9Q3: lost handle"),
     );
+    lanes.author(SENDER, &format!("SYN {first} #dVs4wZ9Q3: lost stamp"));
     lanes.account(SENDER);
 
     let (outcomes, _) = lanes.hear(SENDER, test_uuid(SENDER + 1));
-    assert!(
-        matches!(
-            outcomes.as_slice(),
-            [Err(steering::Unpublished::Recorded { reason, .. })]
-                if reason == "syn::context-unknown"
-        ),
-        "{outcomes:?}"
-    );
+    let reasons = outcomes
+        .iter()
+        .map(|outcome| match outcome {
+            Err(steering::Unpublished::Recorded { reason, .. }) => reason.as_str(),
+            other => panic!("unknown room selector refused: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reasons, ["syn::context-unknown", "syn::input-unknown"]);
     assert!(lanes.messages().is_empty());
     assert!(lanes.rooms().is_empty());
     assert!(lanes.pending(FIRST).is_empty());

@@ -1,7 +1,7 @@
 //! Authored `SYN` publication packets.
 //!
 //! ```text
-//! selector = occupant[#task] | #task | #KEY
+//! selector = occupant[#task] | task | #task | #KEY
 //! occupant = agent-code
 //!
 //! SYN selector*: body
@@ -11,10 +11,10 @@
 //! and rendered-source context decide whether a structurally valid header
 //! speaks. It retires nothing; its body is the source hunk the packet owns.
 //!
-//! An explicit audience is one [`OccupantAddress`]. A pointer-only selector
-//! reaches a task room when its `#` qualifier contains a hyphen, or identifies
-//! the exact input whose authorized counterpart receives a linked line when it
-//! names a steering [`Key`].
+//! An explicit audience is one [`OccupantAddress`]. A bare task handle records
+//! only in that task's room. A pointer-only selector names an exact input first
+//! when it is a bare key, and a task first when it is a task-shaped handle;
+//! publication can then link the exact trailing key when no such task exists.
 //!
 //! A body begins after the header's colon and runs to the next placed SYN, ACK,
 //! FIN, or NAK header or the end of the prose, with surrounding whitespace
@@ -100,8 +100,9 @@ pub struct Route {
     pub audience: Option<Audience>,
     /// Task whose room context the route carries; absent on a direct route.
     pub context: Option<TaskHandle>,
-    /// Exact input a linked route names.
-    pub direction: Option<Key>,
+    /// Exact input selector a linked route names, or the trailing input-key
+    /// fallback for a pointer-only task handle.
+    pub direction: Option<String>,
     /// Byte range of the whole selector.
     pub span: Range<usize>,
 }
@@ -186,15 +187,15 @@ pub(super) struct Header {
 
 /// The selector list after one SYN marker, if the marker opens an attempt.
 ///
-/// A selector is an ASCII-alphanumeric audience run, optionally followed by
-/// `#` and an ASCII-alphanumeric-or-hyphen context run; selectors are
-/// separated by header space or a comma. A colon-closed list whose first
-/// selector is route-shaped (an address, a steering key, or a task or input
-/// context) is an attempt anywhere authored prose can place a packet. At a
-/// line packet boundary, a later route-shaped selector also makes a terminated
-/// list an attempt so an explicitly malformed first selector is refused rather
-/// than ignored. An unterminated route-shaped list is an attempt only at that
-/// boundary. A marker without a route-shaped selector is ordinary prose.
+/// A selector is an ASCII-alphanumeric-or-hyphen run, optionally followed by
+/// `#` and another such run; selectors are separated by header space or a
+/// comma. A colon-closed list whose first selector is route-shaped (an address,
+/// a steering key, or a task or input context) is an attempt anywhere authored
+/// prose can place a packet. At a line packet boundary, a later route-shaped
+/// selector also makes a terminated list an attempt so an explicitly malformed
+/// first selector is refused rather than ignored. An unterminated route-shaped
+/// list is an attempt only at that boundary. A marker without a route-shaped
+/// selector is ordinary prose.
 pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
     let marker_boundary = skip_emphasis(prose, marker_end);
     let mut cursor = skip_header_space(prose, marker_boundary);
@@ -209,7 +210,7 @@ pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
     let mut last = cursor;
     loop {
         let start = skip_emphasis(prose, cursor);
-        let mut end = run(start, u8::is_ascii_alphanumeric);
+        let mut end = run(start, |byte| byte.is_ascii_alphanumeric() || *byte == b'-');
         if bytes.get(end) == Some(&CONTEXT) {
             end = run(end + 1, |byte| {
                 byte.is_ascii_alphanumeric() || *byte == b'-'
@@ -232,6 +233,7 @@ pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
         let (lead, context) = split(prose, start, end);
         let lead = &prose[lead];
         lead.parse::<OccupantAddress>().is_ok()
+            || lead.parse::<TaskHandle>().is_ok()
             || Key::shaped(lead)
             || context.is_some_and(|context| {
                 let context = &prose[context];
@@ -239,8 +241,12 @@ pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
             })
     };
     let room_like = |&(start, end): &(usize, usize)| {
-        let (_, context) = split(prose, start, end);
-        context.is_some_and(|context| prose.as_bytes()[context].contains(&b'-'))
+        let (lead, context) = split(prose, start, end);
+        context.is_some_and(|context| {
+            prose.as_bytes()[context]
+                .iter()
+                .any(|byte| byte.is_ascii_alphabetic() || *byte == b'-')
+        }) || prose.as_bytes()[lead].contains(&b'-')
     };
     let first_spells = spells(&first) || room_like(&first);
     let starts_line = marker_starts_line(prose, marker_end - MARKER.len());
@@ -349,15 +355,37 @@ fn routes(prose: &str, tokens: &[(usize, usize)]) -> Result<Vec<Route>, MessageR
 
 /// Judge one selector: its occupant, exact input, or task context.
 fn route(prose: &str, start: usize, end: usize) -> Result<Route, MessageRefusal> {
-    let (recipient, qualifier) = split(prose, start, end);
-    let recipient = match &prose[recipient.clone()] {
+    let (recipient_span, qualifier) = split(prose, start, end);
+    let written = &prose[recipient_span.clone()];
+    if qualifier.is_none()
+        && let Ok(context) = written.parse::<TaskHandle>()
+    {
+        return Ok(Route {
+            audience: None,
+            context: Some(context),
+            direction: None,
+            span: start..end,
+        });
+    }
+    if qualifier.is_none() && written.contains('-') {
+        let error = written
+            .parse::<TaskHandle>()
+            .expect_err("an admitted bare task handle already returned");
+        return Err(MessageRefusal::Context {
+            span: recipient_span,
+            error,
+        });
+    }
+    let recipient = match written {
         "" => None,
         written => Some(Audience::Occupant(written.parse().map_err(|error| {
             if Key::shaped(written) {
-                MessageRefusal::KeyRecipient { span: recipient }
+                MessageRefusal::KeyRecipient {
+                    span: recipient_span,
+                }
             } else {
                 MessageRefusal::Recipient {
-                    span: recipient,
+                    span: recipient_span,
                     error,
                 }
             }
@@ -366,18 +394,27 @@ fn route(prose: &str, start: usize, end: usize) -> Result<Route, MessageRefusal>
     let direction = qualifier
         .as_ref()
         .filter(|span| !prose[(*span).clone()].contains('-'))
-        .and_then(|span| prose[span.clone()].parse::<Key>().ok());
+        .filter(|span| prose[(*span).clone()].parse::<Key>().is_ok())
+        .map(|span| prose[span.clone()].to_owned());
     if direction.is_some() && recipient.is_some() {
         return Err(MessageRefusal::DirectionAudience { span: start..end });
     }
     let context = match direction {
         Some(_) => None,
         None => qualifier
+            .clone()
             .map(|span| task_context(prose, span))
             .transpose()?,
     };
+    let direction = direction.or_else(|| {
+        let stamp = (recipient.is_none() && context.is_some())
+            .then(|| context.as_ref()?.born().ok().map(|born| born.to_string()))
+            .flatten()?;
+        Key::shaped(&stamp).then_some(stamp)
+    });
     Ok(Route {
-        audience: recipient.or(direction.is_some().then_some(Audience::Input)),
+        audience: recipient
+            .or((context.is_none() && direction.is_some()).then_some(Audience::Input)),
         context,
         direction,
         span: start..end,

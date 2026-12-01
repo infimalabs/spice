@@ -95,17 +95,25 @@ fn selectors_route_to_occupants_rooms_or_both() {
     );
 }
 
-/// A task pointer records its room and reaches nobody.
+/// A hash-prefixed task pointer records its room and retains its exact spelling
+/// as the input fallback; a bare handle records the same room without one.
 #[test]
-fn a_task_pointer_records_the_room_without_reaching_an_occupant() {
-    let prose = "SYN #ROOMS-dVrD244Jd: Background note.";
-    let [message] = scan_messages(prose).try_into().expect("one packet");
-    let publication = message.publication.expect("the task pointer records");
-    let [route] = publication.routes.as_slice() else {
-        panic!("one route");
-    };
-    assert_eq!(route.audience, None);
-    assert_eq!(route.context, Some(handle("ROOMS-dVrD244Jd")));
+fn task_pointers_record_the_room_without_reaching_an_occupant() {
+    let handle = handle("ROOMS-dVrD244Jd");
+    for (selector, fallback) in [
+        ("#ROOMS-dVrD244Jd", Some("dVrD244Jd")),
+        ("ROOMS-dVrD244Jd", None),
+    ] {
+        let prose = format!("SYN {selector}: Background note.");
+        let [message] = scan_messages(&prose).try_into().expect("one packet");
+        let publication = message.publication.expect("the task pointer records");
+        let [route] = publication.routes.as_slice() else {
+            panic!("one route");
+        };
+        assert_eq!(route.audience, None);
+        assert_eq!(route.context.as_ref(), Some(&handle));
+        assert_eq!(route.direction.as_deref(), fallback);
+    }
 }
 
 /// A malformed qualifier, a repeated destination, or a room named twice
@@ -123,6 +131,14 @@ fn malformed_or_repeated_destinations_refuse_the_packet() {
     assert!(matches!(
         refusal("SYN 6HmS#: empty."),
         MessageRefusal::Context { span, .. } if span == (9..9)
+    ));
+    assert!(matches!(
+        refusal("SYN ROOMS-not-a-stamp: malformed room."),
+        MessageRefusal::Context { span, .. } if span == (4..21)
+    ));
+    assert!(matches!(
+        refusal("SYN #rooms: no room."),
+        MessageRefusal::Context { span, .. } if span == (5..10)
     ));
     assert_eq!(
         refusal("SYN #ROOMS-dVrD244Jd #ROOMS-dVrD244Jd: twice."),
@@ -155,7 +171,7 @@ fn malformed_or_repeated_destinations_refuse_the_packet() {
 /// key stays a malformed task context.
 #[test]
 fn a_direction_key_routes_to_the_operator_about_that_direction() {
-    let key = || Some("dVwg6Zqlf".parse::<Key>().expect("fixture key"));
+    let key = || Some("dVwg6Zqlf".to_owned());
     let routes = |prose: &str| {
         let messages = scan_messages(prose);
         assert_eq!(messages.len(), 1, "expected one packet in {prose:?}");

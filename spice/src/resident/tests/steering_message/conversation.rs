@@ -37,14 +37,16 @@ fn refused(outcome: &Result<Published, Unpublished>) -> &str {
 }
 
 /// `#KEY` routes to the operator about a direction the operator sent this
-/// lane; another lane's direction, a peer message's key, an unknown key, or
-/// an occupant addressed about a direction publishes nothing.
+/// lane, even when the same stamp names a task. Another lane's direction, a
+/// peer message's key, an unknown key, or an occupant addressed about a
+/// direction publishes nothing.
 #[test]
 fn an_operator_concern_names_the_direction_it_points_at() {
     let lanes = Lanes::new("conv-direction");
     let (sender, first) = (lanes.address(SENDER), lanes.address(FIRST));
 
     let own = lanes.direct(SENDER, 60, "which first");
+    let _colliding_room = lanes.room(&own);
     let theirs = lanes.direct(FIRST, 62, "hold the merge");
     assert!(
         lanes
@@ -117,6 +119,10 @@ fn an_operator_concern_names_the_direction_it_points_at() {
         .map(|route| route.direction)
         .collect::<Vec<_>>();
     assert_eq!(directions, [Some(own)]);
+    assert!(
+        lanes.rooms().is_empty(),
+        "the received input outranks the task with the same birth stamp"
+    );
     lanes.finish();
 }
 
