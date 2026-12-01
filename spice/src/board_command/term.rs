@@ -189,9 +189,18 @@ pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
                     && preparation.controller == preparation.parent
                     && preparation.construction == preparation.parent
             });
-        let outputs = planning::plan_outputs(born, rows);
+        let outputs = planning::plan_outputs(born, rows.clone());
         if outputs.is_empty() {
             if amended_correction {
+                if let Some(child) = planning::pending_child(born, rows) {
+                    return format!(
+                        "Completion contract: live child {} blocks an amended-parent cover. \
+                         Complete that child through its own contract, unlink it, or delete it; \
+                         ordinary child work may instead gain substantive acceptance so the \
+                         correction completes through it.",
+                        child.term_handle()
+                    );
+                }
                 return "Completion contract: no constructed output. This Plan correction \
                     completes through child work constructed under it, or through `--disposition \
                     covered --cover HANDLE` after an acceptance-bearing child of its parent Plan \
