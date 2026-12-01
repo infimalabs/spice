@@ -4,30 +4,36 @@
 //! selector = occupant[#task] | task | #task | #KEY
 //! occupant = agent-code
 //!
-//! SYN selector*: body
+//! SYN selector+ [separator] body
 //! ```
 //!
-//! The packet shares the structural rules of keyed controls: quotation, code,
+//! The packet shares the structural rules of keyed controls: one token run,
+//! one optional separator from the shared set, then the body. Quotation, code,
 //! and rendered-source context decide whether a structurally valid header
 //! speaks. It retires nothing; its body is the source hunk the packet owns.
+//!
+//! The run starts only at a first token that is a selector or is shaped like a
+//! mistaken one, so a mistaken room or key is refused aloud rather than read as
+//! prose. Each later token extends the run only when it spells a selector or
+//! carries a room-shaped `#` qualifier; the first other token begins the body.
 //!
 //! An explicit audience is one [`OccupantAddress`]. A bare task handle records
 //! only in that task's room. A pointer-only selector names an exact input first
 //! when it is a bare key, and a task first when it is a task-shaped handle;
 //! publication can then link the exact trailing key when no such task exists.
 //!
-//! A body begins after the header's colon and runs to the next placed SYN, ACK,
-//! FIN, or NAK header or the end of the prose, with surrounding whitespace
-//! trimmed. Spaces, line breaks, blank lines, and packet-like text that places
-//! no header are body content. A header in a Markdown list item or fenced block
-//! is quoted prose: it opens no packet and bounds no body. Text before the
-//! first header belongs to no packet.
+//! A body begins after the run and its optional separator and runs to the next
+//! placed SYN, ACK, FIN, NAK, or RST header or the end of the prose, with
+//! surrounding whitespace trimmed. Spaces, line breaks, blank lines, and
+//! packet-like text that places no header are body content. A header in a
+//! Markdown list item or fenced block is quoted prose: it opens no packet and
+//! bounds no body. Text before the first header belongs to no packet.
 
 use std::ops::Range;
 
 use wire::{OccupantAddress, OccupantAddressError, TaskHandle, TaskHandleError};
 
-use super::{skip_emphasis, skip_header_space};
+use super::{separator_after, skip_emphasis, skip_header_space};
 use crate::Key;
 
 /// The word an authored publication packet leads with.
@@ -45,8 +51,7 @@ const CONTEXT: u8 = b'#';
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     /// Header bytes from the marker, including touching emphasis, through the
-    /// colon and any emphasis closing it; through the last selector when the
-    /// colon is missing.
+    /// selector run and any separator and emphasis closing it.
     pub header: Range<usize>,
     /// The publication the packet requests, refused whole on any defect.
     pub publication: Result<Publication, MessageRefusal>,
@@ -111,12 +116,9 @@ pub struct Route {
 ///
 /// Refusal covers the whole packet: no route is guessed, deduplicated, or
 /// dropped, and no neighboring packet lends its body. The first defect in
-/// source order decides: selector termination, then each selector, then the
-/// body.
+/// source order decides: each selector, then the body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageRefusal {
-    /// The selector list is not closed by a colon.
-    Unterminated,
     /// A selector's explicit recipient is not an occupant address.
     Recipient {
         /// Byte range of the recipient.
@@ -156,7 +158,7 @@ pub enum MessageRefusal {
         /// Byte range of the later selector.
         span: Range<usize>,
     },
-    /// Nothing but whitespace lies between the colon and the next boundary.
+    /// Nothing but whitespace lies between the header and the next boundary.
     EmptyBody,
 }
 
@@ -165,7 +167,6 @@ impl MessageRefusal {
     #[must_use]
     pub const fn reason(&self) -> &'static str {
         match self {
-            Self::Unterminated => "syn::unterminated",
             Self::Recipient { .. } => "syn::recipient-malformed",
             Self::Context { .. } => "syn::context-malformed",
             Self::DirectionAudience { .. } => "syn::input-audience",
@@ -180,109 +181,94 @@ impl MessageRefusal {
 pub(super) struct Header {
     /// Each selector as a half-open byte range.
     pub(super) tokens: Vec<(usize, usize)>,
-    /// Header end: past the colon and closing emphasis, or past the last token.
+    /// Header end: past the separator and its closing emphasis, or past the
+    /// last selector.
     pub(super) end: usize,
-    pub(super) terminated: bool,
 }
 
-/// The selector list after one SYN marker, if the marker opens an attempt.
+/// The selector run after one SYN marker, if the marker opens an attempt.
 ///
 /// A selector is an ASCII-alphanumeric-or-hyphen run, optionally followed by
 /// `#` and another such run; selectors are separated by header space or a
-/// comma. A colon-closed list whose first selector is route-shaped (an address,
-/// a steering key, or a task or input context) is an attempt anywhere authored
-/// prose can place a packet. At a line packet boundary, a later route-shaped
-/// selector also makes a terminated list an attempt so an explicitly malformed
-/// first selector is refused rather than ignored. An unterminated route-shaped
-/// list is an attempt only at that boundary. A marker without a route-shaped
-/// selector is ordinary prose.
+/// comma. The first selector opens an attempt anywhere authored prose can
+/// place a packet when it spells a route (an address, a task handle, a
+/// steering key, or a task or input context) or is shaped like a mistaken
+/// room (a hyphen, or a `#` qualifier with a letter or hyphen), so that
+/// mistake is refused rather than ignored. A later selector extends the run
+/// when it spells a route, a key written where an occupant belongs included,
+/// or carries a room-shaped `#` qualifier; anything else begins the body. A
+/// marker whose first token is neither is ordinary prose.
 pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
     let marker_boundary = skip_emphasis(prose, marker_end);
-    let mut cursor = skip_header_space(prose, marker_boundary);
+    let cursor = skip_header_space(prose, marker_boundary);
     if cursor == marker_boundary {
         return None;
     }
-    let bytes = prose.as_bytes();
-    let run = |from: usize, admits: fn(&u8) -> bool| {
-        from + bytes[from..].iter().take_while(|byte| admits(byte)).count()
-    };
-    let mut tokens = Vec::new();
-    let mut last = cursor;
+    let first = selector_at(prose, cursor).filter(|&(start, end)| {
+        let (lead, context) = split(prose, start, end);
+        spells(prose, lead.clone(), context.clone())
+            || prose[lead].contains('-')
+            || context.is_some_and(|context| room_shaped(&prose[context]))
+    })?;
+    let mut tokens = vec![first];
+    let mut last = skip_emphasis(prose, first.1);
     loop {
-        let start = skip_emphasis(prose, cursor);
-        let mut end = run(start, |byte| byte.is_ascii_alphanumeric() || *byte == b'-');
-        if bytes.get(end) == Some(&CONTEXT) {
-            end = run(end + 1, |byte| {
-                byte.is_ascii_alphanumeric() || *byte == b'-'
-            });
+        let mut next = skip_header_space(prose, last);
+        if prose.as_bytes().get(next) == Some(&b',') {
+            next = skip_header_space(prose, next + 1);
         }
-        if end == start {
+        let Some(token) = selector_at(prose, next).filter(|&(start, end)| {
+            let (lead, context) = split(prose, start, end);
+            context
+                .clone()
+                .is_some_and(|context| room_shaped(&prose[context]))
+                || spells(prose, lead, context)
+        }) else {
             break;
-        }
-        tokens.push((start, end));
-        last = skip_emphasis(prose, end);
-        cursor = skip_header_space(prose, last);
-        if bytes.get(cursor) == Some(&b',') {
-            cursor = skip_header_space(prose, cursor + 1);
-        }
+        };
+        tokens.push(token);
+        last = skip_emphasis(prose, token.1);
     }
-    let first = *tokens.first()?;
-    let colon = skip_header_space(prose, last);
-    let terminated = bytes.get(colon) == Some(&b':');
-    let spells = |&(start, end): &(usize, usize)| {
-        let (lead, context) = split(prose, start, end);
-        let lead = &prose[lead];
-        lead.parse::<OccupantAddress>().is_ok()
-            || lead.parse::<TaskHandle>().is_ok()
-            || Key::shaped(lead)
-            || context.is_some_and(|context| {
-                let context = &prose[context];
-                context.parse::<TaskHandle>().is_ok() || Key::shaped(context)
-            })
-    };
-    let room_like = |&(start, end): &(usize, usize)| {
-        let (lead, context) = split(prose, start, end);
-        context.is_some_and(|context| {
-            prose.as_bytes()[context]
-                .iter()
-                .any(|byte| byte.is_ascii_alphabetic() || *byte == b'-')
-        }) || prose.as_bytes()[lead].contains(&b'-')
-    };
-    let first_spells = spells(&first) || room_like(&first);
-    let starts_line = marker_starts_line(prose, marker_end - MARKER.len());
-    let attempt = if terminated {
-        (first_spells || starts_line)
-            && tokens.iter().any(|token| spells(token) || room_like(token))
-    } else {
-        starts_line && spells(&first)
-    };
-    attempt.then(|| Header {
-        end: if terminated {
-            skip_emphasis(prose, colon + 1)
-        } else {
-            last
-        },
+    Some(Header {
+        end: separator_after(prose, last).0,
         tokens,
-        terminated,
     })
 }
 
-/// Whether a marker begins an explicit line packet, ignoring Markdown framing:
-/// indentation, bullet or emphasis characters, and one ordered-list number
-/// closed by `.` or `)`.
-fn marker_starts_line(prose: &str, marker_start: usize) -> bool {
-    let line_start = prose[..marker_start]
-        .rfind(['\r', '\n'])
-        .map_or(0, |index| index + 1);
-    let framing = |text: &str| {
-        text.bytes()
-            .all(|byte| matches!(byte, b' ' | b'\t' | b'-' | b'+' | b'*' | b'_'))
+/// One selector-shaped token at `cursor`, past touching emphasis.
+fn selector_at(prose: &str, cursor: usize) -> Option<(usize, usize)> {
+    let bytes = prose.as_bytes();
+    let run = |from: usize| {
+        from + bytes[from..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-')
+            .count()
     };
-    let prefix = &prose[line_start..marker_start];
-    let lead = prefix.trim_start_matches([' ', '\t']);
-    let rest = lead.trim_start_matches(|character: char| character.is_ascii_digit());
-    framing(prefix)
-        || (rest.len() < lead.len() && rest.strip_prefix(['.', ')']).is_some_and(framing))
+    let start = skip_emphasis(prose, cursor);
+    let mut end = run(start);
+    if bytes.get(end) == Some(&CONTEXT) {
+        end = run(end + 1);
+    }
+    (end > start).then_some((start, end))
+}
+
+/// Whether a selector's lead and qualifier spell a route.
+fn spells(prose: &str, lead: Range<usize>, context: Option<Range<usize>>) -> bool {
+    let lead = &prose[lead];
+    lead.parse::<OccupantAddress>().is_ok()
+        || lead.parse::<TaskHandle>().is_ok()
+        || Key::shaped(lead)
+        || context.is_some_and(|context| {
+            let context = &prose[context];
+            context.parse::<TaskHandle>().is_ok() || Key::shaped(context)
+        })
+}
+
+/// Whether a `#` qualifier is shaped like a room, however misspelled.
+fn room_shaped(context: &str) -> bool {
+    context
+        .bytes()
+        .any(|byte| byte.is_ascii_alphabetic() || byte == b'-')
 }
 
 /// One selector's lead range and, when qualified, its context range.
@@ -306,9 +292,6 @@ fn publication(
     header: &Header,
     boundary: usize,
 ) -> Result<Publication, MessageRefusal> {
-    if !header.terminated {
-        return Err(MessageRefusal::Unterminated);
-    }
     let routes = routes(prose, &header.tokens)?;
     let hunk = &prose[header.end..boundary.max(header.end)];
     let leading = hunk.len() - hunk.trim_start().len();

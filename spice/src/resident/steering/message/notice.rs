@@ -9,7 +9,6 @@ pub(in crate::resident::steering) fn refusal_detail(
 ) -> String {
     use steer::ack::scan::MessageRefusal;
     match refusal {
-        MessageRefusal::Unterminated => "the selector list is not closed by a colon".to_owned(),
         MessageRefusal::Recipient { span, error } => {
             format!(
                 "`{}` is not an occupant address: {error}",
@@ -480,8 +479,8 @@ impl MessageRefusalNotice {
              lane's), or point at one concern the assigning principal already sees: \
              `#DIRECTION` with the exact key of a principal direction sent to this lane. \
              `#TASK` only records the task or room and reaches nobody by itself. Qualify an \
-             occupant with `#TASK` only for an existing task's handle, close the list with a \
-             colon, and author a packet to the routes that still need it in new visible text."
+             occupant with `#TASK` only for an existing task's handle, and author a packet to \
+             the routes that still need it in new visible text."
         };
         format!(
             "<system-notice>\nYour packet `{}` at line {}, column {} of its assistant text \

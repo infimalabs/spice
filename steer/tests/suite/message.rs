@@ -41,7 +41,11 @@ fn sent<'prose>(prose: &'prose str, message: &Message) -> (Vec<&'prose str>, &'p
         .iter()
         .map(|route| {
             let written = &prose[route.span.clone()];
-            let (audience, context) = written.split_once('#').unwrap_or((written, ""));
+            let (audience, context) = match written.split_once('#') {
+                Some(split) => split,
+                None if written.parse::<TaskHandle>().is_ok() => ("", written),
+                None => (written, ""),
+            };
             assert_eq!(
                 route.audience,
                 (!audience.is_empty()).then(|| Audience::Occupant(address(audience)))
@@ -403,22 +407,71 @@ fn list_item_headers_open_no_packet() {
     }
 }
 
-/// A protocol name inside an ordinary clause does not become a header merely
-/// because later prose contains route-shaped text.
+/// A selector-shaped token after the marker opens a packet anywhere in prose,
+/// colon or not, and bounds the body before it.
 #[test]
-fn mid_clause_message_narration_is_not_a_packet_or_body_boundary() {
+fn mid_clause_selector_opens_a_packet_and_bounds_the_body_before_it() {
     let narration = "A FIN and a SYN #dYNbhjfRj both refused";
-    assert!(scan_messages(narration).is_empty());
-    assert!(placed_headers(narration).is_empty());
+    let [message] = scan_messages(narration).try_into().expect("one packet");
+    let publication = message.publication.expect("the input pointer publishes");
+    assert_eq!(&narration[publication.body], "both refused");
 
-    let prose = format!("SYN 6HmS: Keep all of this: {narration}");
-    let [message] = scan_messages(&prose).try_into().expect("one packet");
+    let prose = format!("SYN 6HmS: Keep this: {narration}");
+    let messages = scan_messages(&prose);
+    assert_eq!(messages.len(), 2);
     assert_eq!(
-        sent(&prose, &message),
-        (vec!["6HmS"], &prose["SYN 6HmS: ".len()..])
+        sent(&prose, &messages[0]),
+        (vec!["6HmS"], "Keep this: A FIN and a")
     );
-    let header = 0.."SYN 6HmS:".len();
-    assert_eq!(placed_headers(&prose), [header]);
+}
+
+/// SYN shares the keyed-control run: a colon is one optional separator, and
+/// the first token that cannot extend the selector run begins the body.
+#[test]
+fn a_colonless_selector_run_ends_where_the_body_begins() {
+    for (prose, selectors, body) in [
+        (
+            "SYN 6HmS please review this",
+            vec!["6HmS"],
+            "please review this",
+        ),
+        (
+            "SYN 6HmS 7Bc, check the parser",
+            vec!["6HmS", "7Bc"],
+            "check the parser",
+        ),
+        (
+            "SYN 6HmS, 7Bc. Both of you",
+            vec!["6HmS", "7Bc"],
+            "Both of you",
+        ),
+        ("SYN 6HmS — dashed body", vec!["6HmS"], "dashed body"),
+        (
+            "SYN #ROOMS-dVrD244Jd logged here",
+            vec!["#ROOMS-dVrD244Jd"],
+            "logged here",
+        ),
+        (
+            "SYN ROOMS-dVrD244Jd logged here",
+            vec!["ROOMS-dVrD244Jd"],
+            "logged here",
+        ),
+        (
+            "SYN 6HmS#ROOMS-dVrD244Jd #DESIGN-dVrD1Kz1l shared note",
+            vec!["6HmS#ROOMS-dVrD244Jd", "#DESIGN-dVrD1Kz1l"],
+            "shared note",
+        ),
+        (
+            "SYN 6HmS Note: colons stay body",
+            vec!["6HmS"],
+            "Note: colons stay body",
+        ),
+        ("SYN 6HmS #42 is fixed", vec!["6HmS"], "#42 is fixed"),
+        ("SYN 6HmS follow-up later", vec!["6HmS"], "follow-up later"),
+    ] {
+        let [message] = scan_messages(prose).try_into().expect("one packet");
+        assert_eq!(sent(prose, &message), (selectors, body), "{prose:?}");
+    }
 }
 
 /// Every recipient-list or body defect refuses the whole packet, decided by the
@@ -433,30 +486,35 @@ fn defective_packets_refuse_whole_without_guessing() {
         }
     );
     assert_eq!(
-        refusal("SYN 6HmS 0B: leading zero."),
+        refusal("SYN 0B#ROOMS-dVrD244Jd: leading zero."),
         MessageRefusal::Recipient {
-            span: 9..11,
+            span: 4..6,
             error: OccupantAddressError::LeadingZero("0B".to_owned()),
         }
     );
     assert_eq!(
-        refusal("SYN bob 6HmS: vowel first."),
+        refusal("SYN bob#ROOMS-dVrD244Jd 6HmS: vowel first."),
         MessageRefusal::Recipient {
             span: 4..7,
             error: OccupantAddressError::Alphabet("bob".to_owned()),
         }
     );
+    assert!(matches!(
+        refusal("SYN #rooms-dVrD244Jd tag"),
+        MessageRefusal::Context { span, .. } if span == (5..20)
+    ));
+    assert!(matches!(
+        refusal("SYN 6HmS #rooms tag"),
+        MessageRefusal::Context { span, .. } if span == (10..15)
+    ));
     for numbered in [
         "1. SYN bob 6HmS: numbered.",
         "  12) SYN 6HmS: numbered packet",
     ] {
         assert!(scan_messages(numbered).is_empty(), "published {numbered:?}");
     }
-    assert_eq!(
-        refusal("SYN 6HmS please review this"),
-        MessageRefusal::Unterminated
-    );
-    assert_eq!(refusal("SYN 6HmS, : comma."), MessageRefusal::Unterminated);
+    assert_eq!(refusal("SYN 6HmS"), MessageRefusal::EmptyBody);
+    assert_eq!(refusal("SYN 6HmS, 7Bc."), MessageRefusal::EmptyBody);
     assert_eq!(refusal("SYN 6HmS:  \n\t\n"), MessageRefusal::EmptyBody);
 
     let prose = "SYN 6HmS:\nACK 1kJK6N3Rx: done\nSYN 7Bc: hi\nSYN 9x 9x: dup";
@@ -471,7 +529,8 @@ fn defective_packets_refuse_whole_without_guessing() {
     assert_eq!(scan_acknowledgements(prose, &Live).len(), 1);
 }
 
-/// A header with no address-shaped recipient is ordinary prose using the word.
+/// A marker whose first token is neither a selector nor a mistaken one is
+/// ordinary prose using the word.
 #[test]
 fn prose_that_only_uses_the_word_is_not_a_packet() {
     for prose in [
@@ -480,9 +539,9 @@ fn prose_that_only_uses_the_word_is_not_a_packet() {
         "SYNS 6HmS: plural",
         "aSYN 6HmS: embedded",
         "SYN hello there",
+        "SYN bob 6HmS: vowel first.",
         "SYN #1: first heading",
         "SYN #: hash only",
-        "SYN #rooms-dVrD244Jd tag",
         "SYN: current task",
     ] {
         assert_eq!(scan_messages(prose), [], "published {prose:?}");
@@ -518,7 +577,7 @@ fn a_reply_clause_runs_to_the_next_placed_packet_or_the_end() {
         None
     );
     let narrated = "ACK 1kJK6N3Rx: done; SYN 6HmS please";
-    assert_eq!(clause(narrated, "1kJK6N3Rx"), Some("done; SYN 6HmS please"));
+    assert_eq!(clause(narrated, "1kJK6N3Rx"), Some("done;"));
     for marker in ["ACK", "FIN", "NAK"] {
         let prose =
             format!("{marker} 1kJK6N3Rx: first line\nwrapped line\n \t\r\nOperator report.");
