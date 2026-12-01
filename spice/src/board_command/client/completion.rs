@@ -189,7 +189,7 @@ fn completion_plan(
     let (lane, occupant) = actor_seat(board)?;
     let mut expected = progress_witnesses(board, heads, lane, occupant, false)?;
     let disposition = disposition
-        .map(|requested| plan_disposition(board, requested, &mut expected))
+        .map(|requested| plan_disposition(board, heads, requested, &mut expected))
         .transpose()?;
     let operation = match (operation, claim) {
         (Some(operation), _) => operation,
@@ -228,9 +228,12 @@ pub(in crate::board_command) fn completion_plan_for_test(
     completion_plan(board, Some(task), None, String::new(), None).map(drop)
 }
 
-/// The typed disposition, witnessing a covering task's current statement.
+/// The typed disposition, witnessing a covering task's current statement. A
+/// review-created Plan correction also witnesses the cover's workflow and its
+/// parent Plan because those heads decide whether the amended child is valid.
 fn plan_disposition(
     board: &BoardAnswer,
+    subject: &BoardTask,
     requested: &DispositionRequest,
     expected: &mut Vec<Witness>,
 ) -> Result<body::PlanDisposition, Outcome<CommandAnswer>> {
@@ -253,11 +256,45 @@ fn plan_disposition(
             if !expected.contains(&witness) {
                 expected.push(witness);
             }
+            if planning::amended_plan_correction_parent(
+                &subject.statement.body.born,
+                subject.statement.body.intent,
+                subject.statement.body.preparation.as_ref(),
+            )
+            .is_some()
+            {
+                let witness = workflow_witness(heads);
+                if !expected.contains(&witness) {
+                    expected.push(witness);
+                }
+            }
             Some(body::DispositionCover::Task(
                 heads.statement.body.born.clone(),
             ))
         }
     };
+    if let Some(parent) = planning::amended_plan_correction_parent(
+        &subject.statement.body.born,
+        subject.statement.body.intent,
+        subject.statement.body.preparation.as_ref(),
+    ) {
+        let heads = board
+            .tasks
+            .iter()
+            .find(|heads| heads.statement.body.born == *parent)
+            .ok_or_else(|| {
+                refusal(
+                    "task::unknown",
+                    Some(parent.to_string()),
+                    "read the current parent Plan before completing its correction",
+                )
+            })?;
+        for witness in [statement_witness(heads), workflow_witness(heads)] {
+            if !expected.contains(&witness) {
+                expected.push(witness);
+            }
+        }
+    }
     body::PlanDisposition::from_parts(&requested.kind, cover).map_err(|remedy| {
         refusal(
             "task::disposition-invalid",

@@ -1,5 +1,6 @@
 use super::*;
 
+mod correction;
 mod placement;
 mod refresh;
 mod release;
@@ -349,7 +350,17 @@ fn done_transition(
         .iter()
         .position(|phase| phase == &entry.workflow().phase)
         .expect("validated workflow contains its phase");
+    let amended_plan_correction = disposition.is_some()
+        && planning::amended_plan_correction_parent(
+            entry.born(),
+            entry.statement().intent,
+            entry.statement().preparation.as_ref(),
+        )
+        .is_some();
     let transition = match (disposition, entry.workflow().flow.get(current + 1)) {
+        (Some(_), _) if amended_plan_correction => {
+            board::Transition::settle_disposition(entry, &active, at)
+        }
         (Some(_), _) => board::Transition::dispose(entry, &active, at),
         (None, Some(next)) => board::Transition::advance(entry, &active, *next),
         (None, None) => board::Transition::complete(entry, &active, at),
@@ -456,6 +467,12 @@ fn admit_disposition(
              recorded one when closing its plan phase again",
         ));
     }
+    if let Some(admission) =
+        correction::admit_amended_plan_correction(snapshot, entry, command, disposition)
+    {
+        return admission;
+    }
+
     let owner = planning::construction_owner(plan, entry.statement().preparation.as_ref());
     if !planning::planning_deliverable(entry) {
         return Err(refusal(

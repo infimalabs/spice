@@ -380,6 +380,12 @@ owns each rule summarized here.
   that ancestor does not approve the Plan's descendants again. If a descendant
   already has a retained selection, its revision must still match.
 
+  A review-created Plan correction may record `covered` against an
+  acceptance-bearing child that its parent Plan constructed before the
+  correction and that was amended after the correction opened. The correction
+  then settles under the parent's pending review without changing that child or
+  constructing filler output.
+
   An open Design with an undecided completed pass
   [waits on the operator](invariants/identity.md#work-a-design-awaiting-decision-waits-on-the-operator-without-a-new-state):
   no lane is offered or woken for it, and status counts it under

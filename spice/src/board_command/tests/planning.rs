@@ -1,5 +1,7 @@
 use super::*;
 
+mod correction;
+
 fn add_planning(
     bus: &Bus,
     epoch: CanonicalUuid,
@@ -765,9 +767,25 @@ fn dispose(
 ) -> Outcome<CommandAnswer> {
     let lane = Actor::Lane(seat.lane);
     let held = board(bus, epoch, lane.clone());
-    let mut expected = progress_witnesses(&held, at(&held, plan), seat.lane, seat.occupant, false)
+    let target = at(&held, plan);
+    let mut expected = progress_witnesses(&held, target, seat.lane, seat.occupant, false)
         .expect("disposition witnesses");
-    expected.extend(cover.map(|cover| statement_witness(at(&held, cover))));
+    if let Some(cover) = cover {
+        let cover = at(&held, cover);
+        expected.extend([statement_witness(cover), workflow_witness(cover)]);
+    }
+    if let Some(parent) = planning::amended_plan_correction_parent(
+        &target.statement.body.born,
+        target.statement.body.intent,
+        target.statement.body.preparation.as_ref(),
+    ) {
+        let parent = held
+            .tasks
+            .iter()
+            .find(|heads| heads.statement.body.born == *parent)
+            .expect("correction parent is visible");
+        expected.extend([statement_witness(parent), workflow_witness(parent)]);
+    }
     issue(
         bus,
         epoch,
