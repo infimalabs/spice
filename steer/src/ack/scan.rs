@@ -782,7 +782,7 @@ fn tokens_after(prose: &str, marker_end: usize) -> Option<Header> {
     let mut tokens = Vec::new();
     let mut header_end = cursor;
     loop {
-        let token_start = skip_key_decoration(prose, cursor);
+        let token_start = key_start(prose, cursor);
         let Some(end) = key_token_end(prose, token_start) else {
             break;
         };
@@ -792,7 +792,7 @@ fn tokens_after(prose: &str, marker_end: usize) -> Option<Header> {
         // A comma between keys lists them; before anything else it separates.
         if prose.as_bytes().get(cursor) == Some(&b',') {
             let listed = skip_header_space(prose, cursor + 1);
-            if key_token_end(prose, skip_key_decoration(prose, listed)).is_some() {
+            if key_token_end(prose, key_start(prose, listed)).is_some() {
                 cursor = listed;
             }
         }
@@ -888,6 +888,26 @@ fn skip_key_decoration(prose: &str, mut cursor: usize) -> usize {
         cursor += 1;
     }
     cursor
+}
+
+/// Where one keyed-control key begins: past its decoration and past a task
+/// stem (`STEM-`) written in front of a key-shaped token. Keys and task birth
+/// stamps share one shape, so `DIAGNOS-KEY` names the key KEY.
+fn key_start(prose: &str, cursor: usize) -> usize {
+    let start = skip_key_decoration(prose, cursor);
+    let stem = prose.as_bytes()[start..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        .count();
+    let key = start + stem + 1;
+    if stem > 0
+        && prose.as_bytes().get(start + stem) == Some(&b'-')
+        && key_token_end(prose, key).is_some()
+    {
+        key
+    } else {
+        start
+    }
 }
 
 fn inline_quoted(prose: &str, marker_start: usize, lines: &SourceLines) -> bool {
