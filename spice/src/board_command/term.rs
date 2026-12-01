@@ -183,12 +183,10 @@ pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
         let amended_correction = rows
             .clone()
             .find(|row| row.born() == born)
-            .and_then(TermRow::preparation)
-            .is_some_and(|preparation| {
-                preparation.parent != *born
-                    && preparation.controller == preparation.parent
-                    && preparation.construction == preparation.parent
-            });
+            .and_then(|row| {
+                planning::amended_plan_correction_parent(born, intent, row.preparation())
+            })
+            .is_some();
         let outputs = planning::plan_outputs(born, rows.clone());
         if outputs.is_empty() {
             if amended_correction {
