@@ -208,6 +208,18 @@ pub(crate) fn plan_outputs<'a, T: TermRow + 'a>(
     })
     .collect()
 }
+/// One live child constructed directly under `born`, whether or not it carries
+/// acceptance. Such a child blocks a no-construction disposition.
+pub(crate) fn pending_child<'a, T: TermRow + 'a>(
+    born: &wire::TaskStamp,
+    rows: impl Iterator<Item = &'a T>,
+) -> Option<&'a T> {
+    rows.filter(|row| row.workflow().status.is_pending())
+        .find(|row| {
+            row.preparation()
+                .is_some_and(|preparation| preparation.parent == *born)
+        })
+}
 
 /// Admit a successful completion of a task whose intent is Plan only through
 /// linked executable work whose statement and workflow the command witnessed.
@@ -240,6 +252,18 @@ pub(super) fn require_output(
     )
     .is_some()
     {
+        if let Some(child) = pending_child(entry.born(), snapshot.answer.tasks.iter()) {
+            let child = child.statement.body.handle.to_string();
+            return Err(refusal(
+                "task::plan-output-missing",
+                Some(handle.to_string()),
+                format!(
+                    "Plan correction {handle} has live child {child}. Complete that child through \
+                     its own contract, unlink it, or delete it; ordinary child work may instead \
+                     gain substantive acceptance so the correction completes through it"
+                ),
+            ));
+        }
         return Err(refusal(
             "task::plan-output-missing",
             Some(handle.to_string()),

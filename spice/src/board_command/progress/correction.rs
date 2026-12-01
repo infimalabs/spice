@@ -26,15 +26,7 @@ pub(super) fn admit_amended_plan_correction(
                  plan phase",
             ));
         }
-        let constructed = snapshot.answer.tasks.iter().find(|task| {
-            task.workflow.body.status.is_pending()
-                && task
-                    .statement
-                    .body
-                    .preparation
-                    .as_ref()
-                    .is_some_and(|preparation| preparation.parent == *entry.born())
-        });
+        let constructed = planning::pending_child(entry.born(), snapshot.answer.tasks.iter());
         let linked = planning::plan_outputs(entry.born(), snapshot.answer.tasks.iter());
         if let Some(output) = constructed.or(linked.first().copied()) {
             return Err(refusal(

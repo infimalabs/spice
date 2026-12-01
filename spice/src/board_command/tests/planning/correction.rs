@@ -180,6 +180,75 @@ fn assert_amended_correction_refusals(fixture: &AmendedCorrectionFixture) {
 }
 
 #[test]
+fn a_live_acceptance_free_child_is_the_only_completion_remedy() {
+    let fixture = amended_correction_fixture();
+    let finder = Actor::Lane(fixture.seats[0].lane);
+    let blocker = add_associated(
+        &fixture.bus,
+        fixture.epoch,
+        finder,
+        "Unfinished correction child",
+        Some(&fixture.correction),
+        Some(wire::TaskIntent::Plan),
+    );
+    let before = board(&fixture.bus, fixture.epoch, Actor::TEST_PRINCIPAL);
+    let correction_before = at(&before, &fixture.correction).clone();
+    let blocker_before = at(&before, &blocker).clone();
+    let blocker_handle = blocker_before.statement.body.handle.to_string();
+    let contract = completion_contract(
+        &correction_before.statement.body.term,
+        &correction_before.statement.body.born,
+        &correction_before.statement.body.dependencies,
+        correction_before.statement.body.intent,
+        before.tasks.iter(),
+    );
+    assert!(contract.contains(&blocker_handle), "{contract}");
+    assert!(!contract.contains("--disposition covered"), "{contract}");
+
+    let missing = complete(
+        &fixture.bus,
+        fixture.epoch,
+        &fixture.seats[0],
+        &fixture.correction,
+    );
+    let Outcome::Refusal(refusal) = missing else {
+        panic!("the live child must block completion: {missing:?}");
+    };
+    assert_eq!(refusal.reason(), "task::plan-output-missing");
+    let detail = refusal
+        .diagnostic()
+        .and_then(wire::RefusalDiagnostic::detail)
+        .expect("child-specific completion remedy");
+    assert!(detail.contains(&blocker_handle), "{detail}");
+    assert!(!detail.contains("--disposition covered"), "{detail}");
+
+    let covered = dispose(
+        &fixture.bus,
+        fixture.epoch,
+        &fixture.seats[0],
+        &fixture.correction,
+        wire::body::PlanDisposition::Covered {
+            cover: wire::body::DispositionCover::Task(
+                fixture.accepted.born().expect("accepted child identity"),
+            ),
+        },
+        Some(&fixture.accepted),
+    );
+    assert!(
+        matches!(&covered, Outcome::Refusal(refusal)
+            if refusal.reason() == "task::disposition-beside-output"),
+        "{covered:?}",
+    );
+    let unchanged = board(&fixture.bus, fixture.epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(
+        at(&unchanged, &fixture.correction).workflow,
+        correction_before.workflow
+    );
+    assert_eq!(at(&unchanged, &blocker).workflow, blocker_before.workflow);
+    clean(&fixture.root, fixture.bus);
+}
+
+#[test]
 fn an_amended_parent_child_settles_its_review_created_plan_correction() {
     let fixture = amended_correction_fixture();
     assert_amended_correction_refusals(&fixture);
