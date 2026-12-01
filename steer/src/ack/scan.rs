@@ -801,25 +801,32 @@ fn tokens_after(prose: &str, marker_end: usize) -> Option<Header> {
         return None;
     }
 
-    let mut probe = skip_key_decoration(prose, header_end);
-    probe = skip_header_space(prose, probe);
-    let separator = prose.get(probe..)?.chars().next().filter(|character| {
+    let (end, separator) = separator_after(prose, header_end);
+    Some(Header {
+        tokens,
+        end,
+        separator,
+    })
+}
+
+/// The optional separator closing one header's token run at `run_end`, and
+/// where that header ends: past the separator and its decoration, or at the
+/// run's end. Every packet header shares this separator set.
+pub(super) fn separator_after(prose: &str, run_end: usize) -> (usize, Option<char>) {
+    let probe = skip_header_space(prose, skip_key_decoration(prose, run_end));
+    let separator = prose[probe..].chars().next().filter(|character| {
         matches!(
             character,
             ':' | '.' | ',' | ';' | '!' | '?' | '\u{2013}' | '\u{2014}'
         )
     });
-    if let Some(separator) = separator {
-        probe += separator.len_utf8();
-        probe = skip_key_decoration(prose, probe);
-        header_end = probe;
+    match separator {
+        Some(separator) => (
+            skip_key_decoration(prose, probe + separator.len_utf8()),
+            Some(separator),
+        ),
+        None => (run_end, None),
     }
-
-    Some(Header {
-        tokens,
-        end: header_end,
-        separator,
-    })
 }
 
 fn key_token_end(prose: &str, start: usize) -> Option<usize> {
