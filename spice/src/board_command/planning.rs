@@ -177,6 +177,24 @@ pub(super) fn correction_preparation(entry: &BoardTask) -> Option<wire::TaskPrep
         construction: construction_owner(&statement.born, statement.preparation.as_ref()).clone(),
     })
 }
+/// The reviewed parent of a Plan correction that reuses that parent's
+/// construction authority instead of constructing a new planning branch.
+///
+/// Review-created corrections of a root Plan are the only current statements
+/// whose preparation parent, controller, and construction owner are the same
+/// other task.
+pub(super) fn amended_plan_correction_parent<'a>(
+    born: &wire::TaskStamp,
+    intent: Option<wire::TaskIntent>,
+    preparation: Option<&'a wire::TaskPreparation>,
+) -> Option<&'a wire::TaskStamp> {
+    let preparation = preparation?;
+    (intent == Some(wire::TaskIntent::Plan)
+        && preparation.parent != *born
+        && preparation.controller == preparation.parent
+        && preparation.construction == preparation.parent)
+        .then_some(&preparation.parent)
+}
 
 /// Acceptance-bearing executable outputs associated through construction lineage.
 pub(crate) fn plan_outputs<'a, T: TermRow + 'a>(
@@ -213,6 +231,23 @@ pub(super) fn require_output(
             "task::plan-witness-missing",
             Some(handle.to_string()),
             "read the current Plan and the work linked to it, then retry",
+        ));
+    }
+    if amended_plan_correction_parent(
+        entry.born(),
+        entry.statement().intent,
+        entry.statement().preparation.as_ref(),
+    )
+    .is_some()
+    {
+        return Err(refusal(
+            "task::plan-output-missing",
+            Some(handle.to_string()),
+            format!(
+                "Plan correction {handle} has no constructed child output. Create one under the \
+                 correction, or amend an acceptance-bearing child that its parent Plan already \
+                 constructed and record `spice task done --disposition covered --cover HANDLE`"
+            ),
         ));
     }
     Err(refusal(

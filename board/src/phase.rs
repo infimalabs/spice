@@ -87,6 +87,24 @@ impl Transition {
         Ok(settle(entry, workflow, at))
     }
 
+    /// Settle a no-construction correction whose reviewed parent supplies the
+    /// later review.
+    ///
+    /// The caller owns the correction relationship and disposition admission;
+    /// this layer only guards possession and pending workflow state.
+    pub fn settle_disposition(
+        entry: &Entry,
+        active: &Active<'_>,
+        at: Instant,
+    ) -> Result<Self, PhaseRefusal> {
+        bind_claim(entry, active)?;
+        let workflow = entry.workflow();
+        if !workflow.status.is_pending() {
+            return Err(PhaseRefusal::Completed);
+        }
+        Ok(settle(entry, workflow, at))
+    }
+
     /// Guard a Plan's no-construction disposition from its current phase.
     ///
     /// Nothing remains to execute, so the workflow passes every later phase

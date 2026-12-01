@@ -180,8 +180,24 @@ pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
     rows: impl Iterator<Item = &'a T> + Clone,
 ) -> String {
     if intent == Some(wire::TaskIntent::Plan) {
+        let amended_correction = rows
+            .clone()
+            .find(|row| row.born() == born)
+            .and_then(TermRow::preparation)
+            .is_some_and(|preparation| {
+                preparation.parent != *born
+                    && preparation.controller == preparation.parent
+                    && preparation.construction == preparation.parent
+            });
         let outputs = planning::plan_outputs(born, rows);
         if outputs.is_empty() {
+            if amended_correction {
+                return "Completion contract: no constructed output. This Plan correction \
+                    completes through child work constructed under it, or through `--disposition \
+                    covered --cover HANDLE` after an acceptance-bearing child of its parent Plan \
+                    is amended. No allocation hold or phase change."
+                    .to_owned();
+            }
             return "Completion contract: no constructed output. A Plan completes through acceptance-bearing child work, not its own AC. Create work under the Plan or record a no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.".to_owned();
         }
         return format!(
