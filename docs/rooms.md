@@ -283,15 +283,14 @@ owns each rule summarized here.
   A Design is offered for a pass only when it is
   [ready](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass).
   Every pass, the first included, uses one rule: with no undecided pass and
-  no released work still pending, the Design is ready exactly while the
-  charges recorded after the last completed or abandoned pass (from creation
-  before any) steep its current statement, by the maturity rule above.
-  Readiness is never latched. An unclaimed ready Design whose post-pass
-  charges stop steeping returns to gathering input, and allocation stops
-  offering it; a contested item or an added question can cause that. A single
-  later charge, an operator room post, a returning or rejecting decision, or
-  the settlement of released work never readies a pass on its own. Neither
-  do Design requests, notices, leaves, or tasks prepared under the Design.
+  no released work still pending, the Design is ready exactly while every
+  charge it has received steeps its current statement, by the maturity rule
+  above; a pass boundary clears no charge. Readiness is never latched: an
+  unclaimed ready Design whose charges stop steeping, through a contested
+  item or a changed or added question, returns to gathering input and
+  allocation stops offering it. A single charge, an operator post, a
+  decision, released-work settlement, a Design request, a notice, a leave, or
+  a task prepared under the Design never readies a pass on its own.
   Released work is the Design's lifecycle wait set: the accepted outputs
   retained preparation says it released. Preparation/controller views show
   that relation; dependency graphs and sheets show only editable statement
@@ -309,8 +308,8 @@ owns each rule summarized here.
   multi-pass Design reads, from the operator's chair:
 
   1. **Gathering input**: contributors act. Lanes charge its questions until
-     the charges since the last pass steep it, or the operator tells a lane
-     to capture it. Allocation waits, but a lane may claim it by name with
+     its charges steep it, or the operator tells a lane to capture it.
+     Allocation waits, but a lane may claim it by name with
      `spice task capture DESIGN`, or take it from its holder with
      `spice task capture DESIGN --steal`, and end that pass with `task done`.
   2. **Ready for research pass**: a lane acts. Allocation offers the active
@@ -322,13 +321,12 @@ owns each rule summarized here.
   3. **Awaiting decision**: the operator decides the completed pass from the
      Design's controlled work with `task decide`. It accepts or rejects each
      offered output, releasing the accepted and closing the rejected; with no
-     offered output it concludes or collapses the Design. Returning the pass
-     or rejecting every output returns the Design to gathering input until
-     charges recorded since the pass steep it again.
+     offered output it concludes or collapses the Design. After a return or
+     rejection the Design is ready again while its charges still steep it,
+     and gathers input otherwise.
   4. **Waiting on selected work**: the accepted work runs in the Design's
-     lifecycle wait set. Once it settles, the next pass is ready only if
-     charges recorded since the last pass, including those recorded during
-     the wait, steep the Design.
+     lifecycle wait set. Once it settles, the next pass is ready while the
+     Design's charges, including those recorded during the wait, steep it.
 
   A deferred Design keeps its cycle and history, but no lane may possess it
   until it wakes.

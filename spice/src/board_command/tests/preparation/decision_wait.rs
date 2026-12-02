@@ -209,8 +209,8 @@ fn each_completed_pass_owes_one_decision() {
     assert_eq!(
         open_design_cycle(&bus, epoch, &design_stamp),
         Some(wire::rooms::DesignCycle::GatheringInput),
-        "a pass that released nothing waits on no work; only fresh steeping or a named claim \
-         opens the next pass"
+        "a pass that released nothing waits on no work; only steeping or a named claim opens \
+         the next pass"
     );
 
     // A pass captured by name offers new work built under it.

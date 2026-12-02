@@ -4,16 +4,15 @@
 //! need. A pass is a claim won in the design phase; releasing an intake claim
 //! ends none. A pass ends at its boundary: the round its final participant
 //! completed with `task done`, or a free or lapse that abandoned it. Every
-//! pass, the first included, is ready exactly while the charges recorded
-//! since the latest boundary (since creation before any) steep the current
-//! statement; readiness is never latched, so a Design that drops under that
-//! threshold gathers input again. A completed round awaits the operator's
-//! decision. While work the Design released is still running, the Design
-//! waits on it whatever input arrives: accepted work is worked whole before
-//! another pass opens, and the released work is the Design's prerequisite
-//! set. Operator posts, decisions, settlements, requests, notices, asks,
-//! leaves, and group membership never ready a pass on their own; a lane may
-//! still claim a gathering Design by name.
+//! pass, the first included, is ready exactly while every charge the Design
+//! has received steeps the current statement; readiness is never latched, so
+//! a Design that drops under that threshold gathers input again. A completed
+//! round awaits the operator's decision. While work the Design released is
+//! still running, the Design waits on it whatever input arrives: accepted work
+//! is worked whole before another pass opens, and the released work is the
+//! Design's prerequisite set. Operator posts, decisions, settlements,
+//! requests, notices, asks, leaves, and group membership never ready a pass
+//! on their own; a lane may still claim a gathering Design by name.
 //!
 //! [`DesignCycles`] folds those authorities in journal order, one fact at a
 //! time, so replay is bounded by the facts it reads and never rescans a room.
@@ -35,10 +34,10 @@ use crate::{AnyFact, FactKind, Seq, SequenceCode, TaskHandle, TaskStamp};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DesignCycle {
-    /// Charges since the last pass boundary do not steep the statement.
+    /// The Design's charges do not steep the current statement.
     GatheringInput,
-    /// Charges since the last pass boundary steep the statement; a lane may
-    /// claim the Design for a research pass.
+    /// The Design's charges steep the current statement; a lane may claim the
+    /// Design for a research pass.
     ReadyForPass,
     /// A completed pass the operator has not decided.
     AwaitingDecision,
@@ -373,8 +372,7 @@ impl DesignPassEnd {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignCycleFacts {
-    /// The charges recorded since the latest pass boundary, or since
-    /// creation before any, steep the current statement.
+    /// Every charge the Design has received steeps the current statement.
     #[serde(default)]
     pub steeped: bool,
     /// Latest pass boundary: a completed round or a claim release.
@@ -430,9 +428,6 @@ struct DesignCycleFold {
     /// Each charged question item's series; steeping is judged against the
     /// current statement when the facts are read.
     items: DesignItems,
-    /// The series of charges recorded since the latest pass boundary; absent
-    /// before any boundary, when `items` already holds exactly those charges.
-    since: Option<DesignItems>,
     /// The current pass's round completed since the latest claim release.
     completed: bool,
     facts: DesignCycleFacts,
@@ -441,19 +436,15 @@ struct DesignCycleFold {
 impl DesignCycleFold {
     fn boundary(&mut self, seq: Seq) {
         self.facts.horizon = Some(self.facts.horizon.map_or(seq, |horizon| horizon.max(seq)));
-        self.since = Some(DesignItems::default());
     }
 
     fn contributed(&mut self, contribution: &RoomContributed) {
         self.items.observe(contribution);
-        if let Some(since) = &mut self.since {
-            since.observe(contribution);
-        }
     }
 
-    /// Whether the charges since the latest boundary steep `term`.
+    /// Whether every charge the Design has received steeps `term`.
     fn steeped(&self, term: &[String]) -> bool {
-        self.since.as_ref().unwrap_or(&self.items).steeped(term)
+        self.items.steeped(term)
     }
 
     fn completed(&mut self, seq: Seq) {

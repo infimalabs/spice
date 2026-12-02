@@ -432,49 +432,53 @@ fn a_prepared_report_is_never_input_for_an_oops_or_ordinary_design() {
     }
 }
 
-/// Maturity reached before a pass is spent by it: the next pass needs
-/// charges recorded after its boundary to steep the statement afresh, and a
-/// single later charge or a returning decision alone never readies it.
+/// Charges persist across pass boundaries: a decided Design whose charges
+/// still steep its current statement is ready for the next pass, and charges
+/// recorded before a pass count toward steeping after it.
 #[test]
-fn each_later_pass_needs_charges_steeped_since_its_boundary() {
+fn charges_carry_across_pass_boundaries() {
     for outcome in [
-        DecisionOutcome::Concluded {},
         returned(),
+        DecisionOutcome::Concluded {},
         resolved(&[(OUTPUT, OutputVerdict::Rejected)]),
     ] {
-        let mut journal = Journal::new();
-        steeping(&mut journal, 3);
-        journal.passed(outcome.clone());
+        let mut steeped = Journal::new();
+        steeping(&mut steeped, 3);
+        steeped.passed(outcome.clone());
         assert_eq!(
-            journal.cycle(false),
-            DesignCycle::GatheringInput,
-            "{outcome:?}"
+            steeped.cycle(false),
+            DesignCycle::ReadyForPass,
+            "{outcome:?}: a decided pass keeps the charges that steeped it"
         );
-        journal.fold(&charged(3, -1));
         assert_eq!(
-            journal.cycle(false),
-            DesignCycle::GatheringInput,
-            "{outcome:?}: one later charge beside earlier maturity is not steeping"
+            steeped.cycle(true),
+            DesignCycle::WaitingOnSelectedWork,
+            "{outcome:?}: running released work still holds the Design"
         );
-        journal
+
+        let mut partial = Journal::new();
+        steeping(&mut partial, 2);
+        partial.passed(outcome.clone());
+        assert_eq!(partial.cycle(false), DesignCycle::GatheringInput);
+        partial
             .fold(&charged_in(OTHER, 1, -2))
             .fold(&charged_in(OTHER, 2, -1));
         assert_eq!(
-            journal.cycle(false),
+            partial.cycle(false),
             DesignCycle::GatheringInput,
             "{outcome:?}: another room's charges never steep this Design"
         );
-        journal.fold(&charged(2, -2));
+        partial.fold(&charged(1, -2));
         assert_eq!(
-            journal.cycle(false),
+            partial.cycle(false),
             DesignCycle::ReadyForPass,
-            "{outcome:?}"
+            "{outcome:?}: one later charge completes maturity begun before the pass"
         );
     }
 }
 
 /// Readiness is never latched: an unclaimed ready Design gathers input again
-/// once its post-horizon charges stop steeping the current statement.
+/// once its charges stop steeping the current statement.
 #[test]
 fn a_ready_design_gathers_again_when_its_maturity_drops() {
     let mut journal = Journal::new();
@@ -608,10 +612,11 @@ fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
     journal.fold(&won(DESIGN, "design")).fold(&freed(DESIGN));
     let facts = journal.facts();
     assert_eq!(facts.end, Some(DesignPassEnd::Abandoned));
+    assert_eq!(facts.horizon, Seq::new(5));
     assert_eq!(
         journal.cycle(false),
-        DesignCycle::GatheringInput,
-        "maturity reached before an abandoned pass is spent by it"
+        DesignCycle::ReadyForPass,
+        "an abandoned pass leaves its charges steeping the Design"
     );
     journal.fold(&won(DESIGN, "design"));
     journal.fold(&any(ClaimLapsed {
