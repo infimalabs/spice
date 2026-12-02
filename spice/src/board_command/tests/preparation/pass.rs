@@ -355,7 +355,7 @@ fn a_contested_pass_offers_only_plans_or_designs() {
 /// decision lands before the pass ends.
 #[test]
 fn a_shared_pass_ends_when_its_final_participant_records_done() {
-    let (root, bus, epoch, seats) = fixture("preparation-shared-pass", 2);
+    let (root, bus, epoch, seats) = fixture("preparation-shared-pass", 3);
     let design = add_controller(&bus, epoch, "Shared Design", wire::TaskIntent::Design, None);
     wake_design(&bus, epoch, &design);
     add_plan_output(&bus, epoch, &design, "Shared output");
@@ -388,6 +388,9 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
         "preparation::pass-open",
     );
 
+    for seat in &seats[1..] {
+        charge(&bus, epoch, &root, Actor::Lane(seat.lane), &design, 1);
+    }
     assert_committed(complete_share(&bus, epoch, &seats[1], &design));
     let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     let born = design.born().expect("design stamp");
@@ -427,12 +430,22 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
             reason: "investigate the retry contract".to_owned(),
         },
     ));
+    let returned = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert!(
-        at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &design)
-            .design_cycle
-            .pass
-            .is_none(),
+        at(&returned, &design).design_cycle.pass.is_none(),
         "the decision settles the pass"
+    );
+    assert_eq!(
+        returned.design_cycles.get(&born),
+        Some(&wire::rooms::DesignCycle::ReadyForPass),
+        "charges recorded during the pass still steep the returned Design"
+    );
+    assert!(
+        matches!(
+            next_board(&bus, epoch, Actor::Lane(seats[2].lane)).next,
+            Some(NextWorkState::Candidate { task }) if task.statement.body.born == born
+        ),
+        "allocation offers the returned Design's next pass"
     );
     clean(&root, bus);
 }
