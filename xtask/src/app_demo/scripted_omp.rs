@@ -30,7 +30,8 @@ const POLL: Duration = Duration::from_millis(50);
 const STEERING: &str = "Acknowledge this scripted native steering through spice://outbox.";
 
 pub(super) struct Harness {
-    lane: Option<String>,
+    /// The seated lane and the steering directive the driver sent it.
+    seated: Option<(String, String)>,
     home: PathBuf,
     worktree: PathBuf,
 }
@@ -69,7 +70,7 @@ impl Harness {
         })?;
 
         Ok(Self {
-            lane: None,
+            seated: None,
             home,
             worktree,
         })
@@ -120,7 +121,7 @@ impl Harness {
             .args(["steer", &lane, STEERING, "--json"])
             .output()
             .map_err(|error| fail(format!("scripted OMP steering did not start: {error}")))?;
-        ensure_success("steering", steered)?;
+        let directive = command_identity("steering", steered, "directive")?;
         let filed = isolated_command(executable, root, &self.home)
             .args(["task", "file", &draft, "--json"])
             .output()
@@ -131,7 +132,7 @@ impl Harness {
             .output()
             .map_err(|error| fail(format!("scripted OMP lane wake did not start: {error}")))?;
         ensure_wake(wake)?;
-        self.lane = Some(lane);
+        self.seated = Some((lane, directive));
         Ok(())
     }
 
@@ -159,9 +160,10 @@ impl Harness {
         root: &Path,
         child: &mut DemoChild,
     ) -> Result<(), AppDemoError> {
-        let lane = self
-            .lane
-            .as_deref()
+        let (lane, directive) = self
+            .seated
+            .as_ref()
+            .map(|(lane, directive)| (lane.as_str(), directive.as_str()))
             .ok_or_else(|| fail("scripted OMP lane was not seated"))?;
         let deadline = Instant::now() + TIMEOUT;
 
@@ -178,7 +180,7 @@ impl Harness {
             let missing = match capture_gap(&capture, STEERING) {
                 Some(missing) => Some(missing),
                 None if !finished => Some("final scripted reply"),
-                None => fact_gap(executable, root, &self.home, lane)?,
+                None => fact_gap(executable, root, &self.home, lane, directive)?,
             };
             let Some(missing) = missing else { break };
             if Instant::now() >= deadline {
@@ -343,15 +345,15 @@ fn capture_gap(capture: &str, steering: &str) -> Option<&'static str> {
     WITNESSES.get(found).copied()
 }
 
-/// The first durable resident fact the lane lacks: the steering
-/// acknowledgement its outbox write earned, then its compaction boundary.
+/// The first durable resident fact the lane lacks: the acknowledgement of the
+/// steering the driver sent, then the lane's compaction boundary.
 fn fact_gap(
     executable: &Path,
     root: &Path,
     home: &Path,
     lane: &str,
+    directive: &str,
 ) -> Result<Option<&'static str>, AppDemoError> {
-    let ours = format!("\"lane\":\"{lane}\"");
     let (mut acked, mut compacted) = (false, false);
     let mut after = None;
     while !(acked && compacted) {
@@ -367,15 +369,21 @@ fn fact_gap(
             Ok(wire::Outcome::<wire::JournalReport>::Reply(reply)) => reply.body.entries.rows,
             _ => return Err(command_failure("journal read", output)),
         };
+        // A row's fact text is a bounded preview, so each fact is matched by
+        // the identity it leads with: the directive, or the compacted lane.
         for row in &rows {
-            if row.fact.text.contains(&ours) {
-                acked |= row.kind == wire::FactKind::SteerAcked;
-                compacted |= row.kind == wire::FactKind::LaneCompacted;
-            }
+            acked |= row.kind == wire::FactKind::SteerAcked && row.fact.text.contains(directive);
+            compacted |= row.kind == wire::FactKind::LaneCompacted && row.fact.text.contains(lane);
         }
-        match rows.last().map(|row| row.seq.get() - 1) {
-            Some(next) if next > 0 => after = Some(next),
-            _ => break,
+        // A cursor is spelled as its sequence code; positions before the
+        // journal's first one hold no older page.
+        match rows
+            .last()
+            .and_then(|row| wire::Seq::new(row.seq.get() - 1))
+            .filter(|next| *next >= wire::Seq::FIRST)
+        {
+            Some(next) => after = Some(next),
+            None => break,
         }
     }
     Ok(if !acked {
