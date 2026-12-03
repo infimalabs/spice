@@ -100,7 +100,9 @@ Supervisor change notifications prompt a durable-state read; they are not
 startup authority. At the start horizon the resident reads `state.json` again,
 so an unannounced published failure or proven start wins over a timeout. A
 timeout refuses with `lane::supervisor-start-timeout`, naming the supervisor
-directory containing `state.json` and `supervisor.log`.
+directory containing `state.json` and `supervisor.log`. An automatic launch
+whose occupant never starts, whatever its failure's class, reports that
+failure for its lane and parks that lane; the resident keeps serving.
 
 ### Shell results
 
