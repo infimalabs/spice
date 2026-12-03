@@ -432,6 +432,12 @@ fn render(
 /// those subagents consume them. Ordinary `tool.<name>` calls remain on the
 /// registered tool boundary.
 ///
+/// Eval auto-backgrounding is on because omp pins it off under `--mode rpc`
+/// unless an overlay states it. Off, a running cell holds every steered
+/// message until it finishes; on, a steer arriving mid-cell turns the cell
+/// into an omp job at once, as the lane's shell does for a running command,
+/// and omp injects the job's result when it ends, waking an idle occupant.
+///
 /// omp's selective commit is off: its eval `commit` namespace comes with a
 /// system-prompt instruction to commit through it instead of `git commit`.
 /// A lane commits with CLI git under its claim, after `spice gate prove`,
@@ -464,7 +470,7 @@ pub fn config_overlay(auto_compact_threshold_tokens: u64, lsp: bool) -> String {
         "lsp:\n  enabled: false\n"
     });
     overlay.push_str(
-        "eval:\n  tools:\n    enabled: false\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\n",
+        "eval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\n",
     );
     overlay.push_str(
         "collab:\n  autoStart: \"off\"\nimages:\n  urls:\n    enabled: false\nspotlight:\n  experiment:\n    enabled: false\ndev:\n  autoqa: false\nbash:\n  patterns:\n",
