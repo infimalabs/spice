@@ -135,7 +135,7 @@ impl Default for OmpConfig {
         Self {
             binary: Binary::new("omp"),
             model: LaunchValue::new(DEFAULT_OMP_MODEL),
-            effort: Effort::Medium,
+            effort: Effort::High,
             fast_mode: false,
             lsp: true,
             auto_compact_window_tokens: None,

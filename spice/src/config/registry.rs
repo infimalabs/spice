@@ -648,7 +648,7 @@ configuration_registry! {
     }
     fixed "vendor.omp.effort" {
         kind: String,
-        builtin: Some(Builtin::String("medium")),
+        builtin: Some(Builtin::String("high")),
         layers: LOCAL_WORKTREE,
         class: WorktreeLocal,
         flag: None,
