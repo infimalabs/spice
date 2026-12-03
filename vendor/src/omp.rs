@@ -432,6 +432,11 @@ fn render(
 /// those subagents consume them. Ordinary `tool.<name>` calls remain on the
 /// registered tool boundary.
 ///
+/// Cross-instance messaging is off so a lane's input stays Spice's own. Left
+/// on, omp 19.4 joins every RPC session to a machine-wide daemon through which
+/// any other omp instance can read the lane's outputs and wake it with
+/// messages that bypass keyed steering.
+///
 /// Eval auto-backgrounding is on because omp pins it off under `--mode rpc`
 /// unless an overlay states it. Off, a running cell holds every steered
 /// message until it finishes; on, a steer arriving mid-cell turns the cell
@@ -445,6 +450,10 @@ fn render(
 ///
 /// OpenAI live steering is explicitly disabled so queued steering lands at
 /// normal command boundaries.
+///
+/// Intent tracing is on because omp turns it off by default under `--mode
+/// rpc`. Each tool call's intent is what the lane's progress, briefings, and
+/// steering corrections name the call by.
 ///
 /// Nothing in a seat publishes off the machine, whatever the global omp
 /// config says. `collab.autoStart` stays off, so no session is replicated
@@ -470,7 +479,7 @@ pub fn config_overlay(auto_compact_threshold_tokens: u64, lsp: bool) -> String {
         "lsp:\n  enabled: false\n"
     });
     overlay.push_str(
-        "eval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\n",
+        "eval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\n  crossInstance: false\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\ntools:\n  intentTracing: true\n",
     );
     overlay.push_str(
         "collab:\n  autoStart: \"off\"\nimages:\n  urls:\n    enabled: false\nspotlight:\n  experiment:\n    enabled: false\ndev:\n  autoqa: false\nbash:\n  patterns:\n",
