@@ -150,6 +150,8 @@ enum Attempted {
     /// The held claim's trust requirement moved instead of continuing it; the
     /// next reconciliation projects the claim against the new requirement.
     TrustReconciled,
+    /// The occupant never started; its seat and any reserved claim are released.
+    Unstarted(Outcome<()>),
 }
 
 /// Process-local lifecycle backoff; durable eligibility remains in the bus.
@@ -558,6 +560,9 @@ impl Runtime {
             }
             Ok(Attempted::Retry(reason)) => {
                 self.backoff.refused(trigger, lane, reason, now, diagnostic)
+            }
+            Ok(Attempted::Unstarted(failure)) => {
+                self.unstarted(trigger, lane, &failure, now, diagnostic)
             }
             Err(Outcome::Refusal(refusal)) => {
                 self.backoff

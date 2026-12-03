@@ -90,6 +90,11 @@ impl Runtime {
             Ok(Attempted::Retry(_) | Attempted::TrustReconciled) => {
                 unreachable!("retained-seat delivery does not establish a new process")
             }
+            Ok(Attempted::Unstarted(failure)) => {
+                let now = current_instant()?;
+                let _ = self.unstarted(pending.trigger, pending.lane, &failure, now, diagnostic)?;
+                Ok(None)
+            }
             Err(Outcome::Refusal(refusal)) => {
                 let now = current_instant()?;
                 let _ = self.backoff.refused(
@@ -107,9 +112,28 @@ impl Runtime {
             }
         }
     }
+
+    /// Report one lane's failed occupant start and back that lane off. Its
+    /// failure is lane-local whatever its class, so the resident keeps serving.
+    pub(super) fn unstarted(
+        &mut self,
+        trigger: Trigger,
+        lane: CanonicalUuid,
+        failure: &Outcome<()>,
+        now: Instant,
+        diagnostic: &mut dyn std::io::Write,
+    ) -> CommandResult<Option<WakeDeadline>> {
+        self.faults.failed(lane, failure);
+        let reason = match failure {
+            Outcome::Refusal(refusal) => refusal.reason(),
+            Outcome::Fault(fault) => &fault.reason,
+            Outcome::Reply(_) => unreachable!("unit lifecycle failures carry no reply"),
+        };
+        self.backoff.refused(trigger, lane, reason, now, diagnostic)
+    }
 }
 
-fn settle_launch(
+pub(super) fn settle_launch(
     resident: &Resident<'_>,
     trigger: Trigger,
     lane: CanonicalUuid,
@@ -150,18 +174,21 @@ fn settle_launch(
             }
         }
         Trigger::HeldClaim | Trigger::LooseWorktree | Trigger::DrainQueue => {
-            match (launched, claim) {
-                (Ok(lane_surface::AutomaticWake::Started), _) => Ok(Attempted::Started),
-                (
-                    Ok(lane_surface::AutomaticWake::Unstarted(failure)) | Err(failure),
-                    Some(claim),
-                ) => release_unstarted(bus, host, claim, failure),
-                (Ok(lane_surface::AutomaticWake::Unstarted(failure)) | Err(failure), None) => {
-                    assert_ne!(
-                        trigger,
-                        Trigger::DrainQueue,
-                        "work launch retains its reserved claim"
-                    );
+            if claim.is_none() && !matches!(launched, Ok(lane_surface::AutomaticWake::Started)) {
+                assert_ne!(
+                    trigger,
+                    Trigger::DrainQueue,
+                    "work launch retains its reserved claim"
+                );
+            }
+            match launched {
+                Ok(lane_surface::AutomaticWake::Started) => Ok(Attempted::Started),
+                Ok(lane_surface::AutomaticWake::Unstarted(failure)) => {
+                    release_unstarted(bus, host, claim)?;
+                    Ok(Attempted::Unstarted(failure))
+                }
+                Err(failure) => {
+                    release_unstarted(bus, host, claim)?;
                     Err(failure)
                 }
             }
@@ -202,15 +229,17 @@ pub(super) fn begin_work(
             inbox: false,
         },
     );
-    match (launched, reserved) {
-        (Ok(lane_surface::BeginAutomaticWake::Launch(launch)), reserved) => {
+    let host = crate::command_client::Host::new(repository, &config.ambient);
+    match launched {
+        Ok(lane_surface::BeginAutomaticWake::Launch(launch)) => {
             Ok(pending_launch(trigger, lane, None, reserved, launch))
         }
-        (Ok(lane_surface::BeginAutomaticWake::Unstarted(failure)) | Err(failure), Some(claim)) => {
-            let host = crate::command_client::Host::new(repository, &config.ambient);
-            release_unstarted(bus, host, &claim, failure)
+        Ok(lane_surface::BeginAutomaticWake::Unstarted(failure)) => {
+            release_unstarted(bus, host, reserved.as_ref())?;
+            Ok(Attempted::Unstarted(failure))
         }
-        (Ok(lane_surface::BeginAutomaticWake::Unstarted(failure)) | Err(failure), None) => {
+        Err(failure) => {
+            release_unstarted(bus, host, reserved.as_ref())?;
             Err(failure)
         }
     }
@@ -246,15 +275,16 @@ pub(super) fn unlaunched_claim(
     })
 }
 
-/// Release the reserved claim a launch did not start, answering its failure.
+/// Release the reserved claim, if any, of a launch that did not start.
 fn release_unstarted(
     bus: &Bus,
     host: crate::command_client::Host<'_>,
-    claim: &crate::board_command::AutomaticClaim,
-    failure: Outcome<()>,
-) -> CommandResult<Attempted> {
-    match crate::board_command::release_automatic(bus, host, claim) {
-        Ok(()) => Err(failure),
-        Err(release) => Err(typed_outcome(release)),
+    claim: Option<&crate::board_command::AutomaticClaim>,
+) -> CommandResult<()> {
+    match claim {
+        Some(claim) => {
+            crate::board_command::release_automatic(bus, host, claim).map_err(typed_outcome)
+        }
+        None => Ok(()),
     }
 }

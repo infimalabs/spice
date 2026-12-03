@@ -57,6 +57,66 @@ fn resident_startup_leaves_a_vacant_drain_org_idle_without_work() {
 }
 
 #[test]
+fn a_lane_whose_occupant_never_starts_parks_while_the_resident_keeps_serving() {
+    let fixture = LaunchFixture::new();
+    let bus = Bus::start(journal::Journal::in_memory().expect("fixture journal opens"))
+        .expect("fixture bus starts");
+    seed_vacant_org(&bus, &fixture, false);
+    let repository = Repository::discover(&fixture.root).expect("fixture repository resolves");
+    let surface =
+        super::super::load_startup_surface(&repository).expect("fixture startup policy resolves");
+    let capabilities = serve::axum::Capabilities::default();
+    let discovery = serve::Discovery {
+        endpoint: "http://127.0.0.1:1".to_owned(),
+        capability: fixture.capability,
+        epoch: fixture.epoch,
+    };
+    let lane_runtime = fixture.lane_runtime(&bus, &capabilities, &discovery);
+    let resident = Resident {
+        bus: &bus,
+        repository: &repository,
+        paths: &fixture.paths,
+        epoch: fixture.epoch,
+        lane_runtime: &lane_runtime,
+        config: &surface.config,
+        profiles: None,
+    };
+    let mut runtime = Runtime::new(&surface.config.lane);
+    let mut launches = super::super::launch_runtime::Runtime::new();
+    let now = current_instant().expect("fixture instant reads");
+    // A supervisor that published `failed` answers as a store-class fault, yet
+    // only this lane's occupant failed.
+    let failure = store_fault("lane::supervisor-start-failed", "session proof refused");
+
+    let attempted = super::launch::settle_launch(
+        &resident,
+        Trigger::HeldClaim,
+        fixture.lane,
+        None,
+        None,
+        Ok(lane_surface::AutomaticWake::Unstarted(failure)),
+    );
+    let deadline = runtime
+        .settle_attempt(
+            now,
+            Trigger::HeldClaim,
+            fixture.lane,
+            attempted,
+            &mut launches,
+            &mut Vec::new(),
+        )
+        .expect("one lane's failed start leaves the resident serving");
+
+    assert_eq!(deadline, None);
+    assert_eq!(
+        runtime.backoff.due(fixture.lane, Trigger::HeldClaim, now),
+        None,
+        "the failed lane is not retried on every reconcile"
+    );
+    bus.shutdown().expect("fixture bus stops");
+}
+
+#[test]
 fn a_claimless_exit_with_loose_work_immediately_prepares_its_successor() {
     let fixture = LaunchFixture::new();
     prepare_loose_repository(&fixture);
