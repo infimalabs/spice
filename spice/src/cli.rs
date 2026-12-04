@@ -518,10 +518,10 @@ An interrupted adoption resumes against its sealed target. Use
 
 /// Direct and invited participation in one current task phase.
 const TASK_JOIN_HELP: &str = "\
-HANDLE consumes capacity already opened by the current phase target and never
-changes that target. An invitation KEY accepts one live invitation: it joins
-the task's phase as an ordinary claim, raising the phase target atomically
-when the phase has no spare capacity.
+HANDLE joins an eligible held task without an invitation. An invitation KEY
+accepts one live invitation. Either claims a slot in the current phase,
+raising its target atomically if there is no spare capacity. Existing
+participants are told who joined.
 
 --invite asks one partner lane into a task you hold; omit HANDLE to name your
 sole active claim. Without =ADDR the resident recruits only from your own team
@@ -543,8 +543,8 @@ recipient reseating. `task show HANDLE` projects invited/joined/declined/expired
 /// Explicit target edits belong to the operator, not the holder.
 const TASK_TARGET_HELP: &str = "\
 Only the operator may set explicit targets, including future phases or lowering.
-Lanes recruit through invitations: any needed growth commits with the partner
-claim that fills it. Targets count distinct lanes, not replacement occupants,
+When a join needs more capacity, growth commits with the claim that fills it.
+Targets count distinct lanes, not replacement occupants,
 and are not capped by the number of currently registered lanes.
 
 If an edit satisfies the current round from its accepted arrivals and no

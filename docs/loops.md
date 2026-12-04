@@ -132,11 +132,6 @@ flowchart LR
   the [captured-work](invariants/identity.md#work-captured-commits-enter-owned-implementation-atomically)
   and [phase-target](invariants/identity.md#work-a-phase-target-seats-distinct-lanes)
   contracts. Capture creation flags never modify an existing task.
-- `task join` and invitations fill free phase slots under that same phase-target
-  contract. One claim has at most one live, expiring offer; accepting joins,
-  declining settles it, and either allows a replacement. Joining is not
-  completion: each participant finishes its own share, and the last required
-  Design arrival completes the shared pass for operator decision.
 - Before guarded adoption, seal and quarantine dirty paths; synchronization
   retains loose commits. Quarantine also removes each directory its untracked
   paths leave empty, and restore or replay recreates it; a parent that became a

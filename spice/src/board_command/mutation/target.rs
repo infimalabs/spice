@@ -2,8 +2,8 @@ use super::*;
 
 /// Set how many distinct lanes complete one flow phase of a pending task.
 ///
-/// Only the operator sets explicit targets. Invitation transactions grow a
-/// full phase only together with the partner claim that fills the new slot.
+/// Only the operator sets explicit targets. A join can grow a full phase
+/// only together with the claim that fills the new slot.
 /// Target edits open no round or generation; a satisfied round closes as owed.
 pub(in crate::board_command) fn task_target(
     bus: &Bus,

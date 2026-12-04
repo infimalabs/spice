@@ -372,16 +372,12 @@ pub(super) fn prepare_capture_claim<'a>(
 }
 
 /// Prepare one ordinary claim for a task another participant already holds.
-///
-/// `require_capacity` distinguishes a direct join from an accepted invitation:
-/// the latter grows a full target in the same write that appends this claim.
 pub(super) fn prepare_join_claim<'a>(
     bus: &Bus,
     command: &wire::AdmittedCommand,
     repository: Option<Host<'a>>,
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
-    require_capacity: bool,
     resources: Option<&'a resources::ResourceClaims>,
 ) -> Result<
     (
@@ -408,13 +404,6 @@ pub(super) fn prepare_join_claim<'a>(
             "task::join-unheld",
             Some(selected.handle().to_string()),
             "claim unheld work with spice task capture HANDLE",
-        ));
-    }
-    if require_capacity && !selected.has_capacity() {
-        return Err(refusal(
-            "task::join-full",
-            Some(selected.handle().to_string()),
-            "join with a live invitation when the holder wants another participant",
         ));
     }
     let reservation = resources

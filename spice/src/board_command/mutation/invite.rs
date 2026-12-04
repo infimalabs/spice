@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use wire::intent::{TaskInvite, TaskInviteAnswer, TaskInviteDelivery};
 
-use super::join::{append_target, invitation_target};
+use super::join::{append_target, join_target_growth};
 use super::*;
 use crate::board_command::automatic_lifecycle::{AutomaticSeat, claim_deadlines, stage_automatic};
 use crate::resident::InvitationMessage;
@@ -430,7 +430,7 @@ fn claim_vacant(
     policy: Option<std::sync::Arc<drive::PolicyCapture>>,
 ) -> Result<Outcome<CommandAnswer>, Outcome<CommandAnswer>> {
     let recipient = Actor::Lane(row.lane);
-    let target = invitation_target(selected)?;
+    let target = join_target_growth(selected)?;
     let reservation = joining
         .resources
         .reserve(selected, &recipient, &snapshot.entries)?;

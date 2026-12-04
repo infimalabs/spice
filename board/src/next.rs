@@ -1049,12 +1049,9 @@ pub fn capturable_entry(
     claimable(entry, satisfied, environment) && open_to(entry, actor)
 }
 
-/// Whether one participant may join an already-held task once staffing
-/// authority supplies a completion slot.
+/// Whether one participant may join a task apart from its current capacity.
 ///
-/// Capacity is deliberately not part of this predicate: a direct join checks
-/// it before admission, while one accepted invitation may grow the target and
-/// claim the resulting slot in the same transaction.
+/// An explicit join or invitation can grow the target with the new claim.
 #[must_use]
 pub fn joinable_entry(
     satisfied: &ResolvedTasks,
