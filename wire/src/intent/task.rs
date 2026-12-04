@@ -594,11 +594,11 @@ pub struct TaskRef {
     pub task: TaskHandle,
 }
 
-/// Join an already-shared task directly or accept one typed invitation.
+/// Join an already-held task directly or accept one typed invitation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskJoin {
-    /// Consume one completion slot the current phase already exposes.
+    /// Join by handle, growing the current phase target if it is full.
     Task {
         /// Exact task generation to join.
         task: TaskHandle,
@@ -701,8 +701,8 @@ pub struct TaskDepends {
 
 /// Set how many distinct lanes complete one flow phase of a task.
 ///
-/// Only the operator edits explicit targets. Invitation admission may grow
-/// a full phase atomically with the partner claim that fills its new slot.
+/// Only the operator edits explicit targets. A join can grow a full phase
+/// atomically with the claim that fills its new slot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskTarget {

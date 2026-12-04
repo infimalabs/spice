@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use super::*;
 use crate::board_command::mutation::claim::prepare_join_claim;
 
-/// Join one already-shared task, directly or through a live typed invitation.
+/// Join one already-held task, directly or through a live typed invitation.
 pub(crate) fn task_join(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -255,29 +255,21 @@ fn finish_join(
     let (invitation, settle) = invitation.map_or((None, None), |(head, asking, settle)| {
         (Some((head, asking)), settle)
     });
-    let invited = invitation.is_some();
-    let target = if invited {
-        match invitation_target(&selected) {
-            Ok(target) => target,
-            Err(outcome) => return outcome,
-        }
-    } else {
-        None
-    };
-    let (prepared, reservation) = match prepare_join_claim(
-        bus, command, repository, &snapshot, &selected, !invited, resources,
-    ) {
-        Ok(prepared) => prepared,
+    let target = match join_target_growth(&selected) {
+        Ok(target) => target,
         Err(outcome) => return outcome,
     };
-    let mut completion = selected.completion().clone();
-    if let Some(target) = target {
+    let (prepared, reservation) =
+        match prepare_join_claim(bus, command, repository, &snapshot, &selected, resources) {
+            Ok(prepared) => prepared,
+            Err(outcome) => return outcome,
+        };
+    let selected = if let Some(target) = target {
+        let mut completion = selected.completion().clone();
         completion.set_target(selected.workflow().phase, target);
-    }
-    let post = if target.is_some() {
-        selected.clone().with_completion(completion.clone())
+        selected.with_completion(completion)
     } else {
-        selected.clone()
+        selected
     };
     let origin_context = match task_steering_origin_output(bus, &snapshot.facts, &selected) {
         Ok(context) => context,
@@ -287,7 +279,7 @@ fn finish_join(
         Ok(context) => context,
         Err(outcome) => return prepared.rollback(outcome),
     };
-    let answer = prepared.answer(command, &snapshot, &post, origin_context, room_context);
+    let answer = prepared.answer(command, &snapshot, &selected, origin_context, room_context);
     let origin = match task_origin(selected.born()) {
         Ok(origin) => origin,
         Err(outcome) => return prepared.rollback(outcome),
@@ -302,16 +294,17 @@ fn finish_join(
     if let Some((head, asking)) = invitation.as_ref() {
         asking.guard(&mut write, Some(head.body().directive), prepared.at());
     }
-    let growth = target.map(|target| (completion, target));
-    let accepted = match invitation
-        .as_ref()
-        .map(|(head, _)| stage_invitation(&mut write, head, settle, &selected, growth))
-        .transpose()
-    {
-        Ok(accepted) => accepted,
+    let (accepted, cause) = match stage_join(
+        &mut write,
+        &selected,
+        target,
+        invitation.as_ref().map(|(head, _)| head),
+        settle,
+    ) {
+        Ok(admission) => admission,
         Err(outcome) => return prepared.rollback(outcome),
     };
-    let prepared_git = match prepared.append_with_cause(&mut write, command, &post, accepted) {
+    let prepared_git = match prepared.append_with_cause(&mut write, command, &selected, cause) {
         Ok(prepared) => prepared,
         Err(outcome) => return outcome,
     };
@@ -359,32 +352,39 @@ fn finish_join(
     outcome
 }
 
-/// Stage one invitation's acceptance, the caller's settlement of it, and the
-/// target growth it owns ahead of the claim, answering the acceptance.
-fn stage_invitation(
+/// Stage any invitation acceptance and the slot needed by this join,
+/// returning the acceptance and the cause for the new claim.
+fn stage_join(
     write: &mut JournalWrite,
-    head: &journal::JournalHead<wire::SteeringHead>,
-    settle: Option<&mut Settle<'_>>,
     selected: &Entry,
-    growth: Option<(wire::CompletionHead, NonZeroU32)>,
-) -> Result<PendingFact, Outcome<CommandAnswer>> {
-    let accepted = append_acceptance(write, head)?;
-    if let Some(settle) = settle {
-        settle(write, accepted)?;
-    }
-    if let Some((completion, target)) = growth {
-        append_target(
-            write,
-            selected,
-            completion,
-            target,
-            FactCause::Pending(accepted),
-        )?;
-    }
-    Ok(accepted)
+    target: Option<NonZeroU32>,
+    invitation: Option<&journal::JournalHead<wire::SteeringHead>>,
+    settle: Option<&mut Settle<'_>>,
+) -> Result<(Option<PendingFact>, Option<PendingFact>), Outcome<CommandAnswer>> {
+    let accepted = if let Some(head) = invitation {
+        let accepted = append_acceptance(write, head)?;
+        if let Some(settle) = settle {
+            settle(write, accepted)?;
+        }
+        Some(accepted)
+    } else {
+        None
+    };
+    let grown = target
+        .map(|target| {
+            append_target(
+                write,
+                selected,
+                selected.completion().clone(),
+                target,
+                accepted.map_or(FactCause::Root, FactCause::Pending),
+            )
+        })
+        .transpose()?;
+    Ok((accepted, accepted.or(grown)))
 }
 
-pub(super) fn invitation_target(
+pub(super) fn join_target_growth(
     selected: &Entry,
 ) -> Result<Option<NonZeroU32>, Outcome<CommandAnswer>> {
     if selected.has_capacity() {

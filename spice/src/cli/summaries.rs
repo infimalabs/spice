@@ -341,7 +341,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ("task free", "Release your claim on a task"),
     (
         "task join",
-        "Join a task with open capacity or a typed invitation",
+        "Join an eligible held task by handle or invitation",
     ),
     (
         "task import",

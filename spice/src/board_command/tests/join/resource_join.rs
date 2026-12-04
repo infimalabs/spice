@@ -99,7 +99,12 @@ fn assert_availability(topology: &sill::LockTopology, availability: sill::LockAv
 
 #[test]
 fn joining_shares_task_resources_until_the_last_participant_leaves() {
-    for (target, key) in [(2, None), (1, Some("1kLGp2NPx")), (2, Some("1kLGp2NQx"))] {
+    for (target, key) in [
+        (1, None),
+        (2, None),
+        (1, Some("1kLGp2NPx")),
+        (2, Some("1kLGp2NQx")),
+    ] {
         let (root, bus, epoch, seats) = fixture("join-held-resource", 2);
         prove_addresses(&bus, epoch, &seats);
         let (resources, external) = pool(&root, true);
@@ -155,16 +160,6 @@ fn missing_or_contended_resource_authority_cannot_partially_accept_a_join() {
             prove_addresses(&bus, epoch, &seats);
             let (resources, external) = pool(&root, true);
             let task = held_task(&bus, epoch, &seats, &resources);
-            let target = if invited { 1 } else { 2 };
-            if !invited {
-                assert_committed(set_target(
-                    &bus,
-                    epoch,
-                    &Actor::TEST_PRINCIPAL,
-                    &task,
-                    ("todo", 2),
-                ));
-            }
             let key = "1kLGp2NRx";
             let invitation = invited.then(|| {
                 (
@@ -199,7 +194,7 @@ fn missing_or_contended_resource_authority_cannot_partially_accept_a_join() {
                 _ => unreachable!(),
             };
             assert_eq!(refusal_reason(&outcome), expected);
-            assert_eq!(target_of(&bus, epoch, &task), target);
+            assert_eq!(target_of(&bus, epoch, &task), 1);
             assert_eq!(active_claims(&bus, epoch, &task), 1);
             if invited {
                 assert_eq!(steering_disposition(&bus, key), Disposition::Live);

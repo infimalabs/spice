@@ -17,8 +17,10 @@ unrepresentable tasks refuse `doc::ledger-unrepresentable`.
 
 `spice task target HANDLE PHASE TARGET` sets a positive distinct-lane target.
 Explicit edits are operator-only, including Draft future phases and lowering.
-Invitation growth commits with its filling claim and counts every participating
-lane once, including a holder whose arrival is already recorded. Registered
+An eligible lane can `spice task join HANDLE` without an invitation. A direct
+join or accepted invitation uses spare capacity first. If the phase is full,
+the target grows atomically with the claim that fills the new slot. Each lane
+counts once, including a holder whose arrival is already recorded. Registered
 lanes do not otherwise cap targets; reseating earns no extra arrival.
 
 Satisfying an existing round with no active claim applies its owed closure in
@@ -26,8 +28,10 @@ that transaction; no further arrival is needed. Phase and verdict rules remain.
 Empty `task next` reports partially arrived rounds by phase, count, target and
 querying actor's arrival, distinguishing these from real dependency blockers.
 
-[Recruitment rules](loops.md) cover one live offer per claim and sender
-cancellation.
+Existing partners are told who joined. Joining does not mark that lane's share
+complete; see the [phase-target contract](invariants/identity.md#work-a-phase-target-seats-distinct-lanes).
+`spice task join --invite` still opens at most one live offer per claim.
+Accepting joins; declining, sender cancellation, and expiry retire the offer.
 
 ## The JSON outcome
 

@@ -71,7 +71,7 @@ spice://task/HANDLE/description  the description; its first line names the write
 spice://task/HANDLE/terms  the terms as `- ` items, replaced the same way
 spice://task/HANDLE/term/ITEM  one term by its item handle, under a first line naming the write URL; a write replaces that term alone, and a handle whose term has since changed refuses as stale
 spice://task/HANDLE/invite  write to recruit a teammate as task join HANDLE --invite does, or to spice://task/HANDLE/invite/ADDRESS to invite that lane; the whole body, which may be empty, is your message to the invited lane, authored from your tape like an outbox write and delivered to that lane in the task's room; each write is one request answered as the CLI answers it, followed by the message's outbox receipt
-spice://task/HANDLE/join  write an empty body for task join HANDLE, filling a free slot of a task you do not hold; each write is one request
+spice://task/HANDLE/join  write an empty body for task join HANDLE, joining an eligible held task without an invitation; each write is one request
 spice://task/HANDLE/ledger  doc ledger HANDLE [?max-bytes=N&offset=N&digest=DIGEST]
 spice://task/HANDLE/artifacts  task artifact list HANDLE [?limit=N&max-bytes=N&after=ARTIFACT]
 spice://task/HANDLE/artifact/ARTIFACT  task artifact show HANDLE ARTIFACT [?offset=N&bytes=N]

@@ -351,7 +351,7 @@ fn replace_occupant(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, occupant: Cano
 }
 
 #[test]
-fn direct_join_consumes_only_existing_capacity() {
+fn direct_join_grows_only_when_the_held_phase_is_full() {
     let (root, bus, epoch, seats) = fixture("task-direct-join", 3);
     let holder = Actor::Lane(seats[0].lane);
     let task = add(
@@ -359,28 +359,11 @@ fn direct_join_consumes_only_existing_capacity() {
         epoch,
         Actor::TEST_PRINCIPAL,
         "JOIN-direct1",
-        "Join one open task slot",
+        "Join a held phase without an invitation",
         Some("todo"),
     );
     claim_task(&bus, epoch, &seats[0], &holder, &task);
 
-    let full = direct_join(&bus, epoch, &seats[1], &task);
-    assert_eq!(refusal_reason(&full), "task::join-full");
-    assert_eq!(
-        (
-            target_of(&bus, epoch, &task),
-            active_claims(&bus, epoch, &task)
-        ),
-        (1, 1)
-    );
-
-    assert_committed(set_target(
-        &bus,
-        epoch,
-        &Actor::TEST_PRINCIPAL,
-        &task,
-        ("todo", 2),
-    ));
     assert_committed(direct_join(&bus, epoch, &seats[1], &task));
     assert_eq!(
         (
@@ -390,9 +373,11 @@ fn direct_join_consumes_only_existing_capacity() {
         (2, 2)
     );
     assert_eq!(
-        refusal_reason(&direct_join(&bus, epoch, &seats[2], &task)),
-        "task::join-full"
+        refusal_reason(&direct_join(&bus, epoch, &seats[1], &task)),
+        "claim::active-exists"
     );
+    assert_eq!(target_of(&bus, epoch, &task), 2);
+    assert_eq!(active_claims(&bus, epoch, &task), 2);
 
     let unheld = add(
         &bus,
@@ -406,6 +391,17 @@ fn direct_join_consumes_only_existing_capacity() {
         refusal_reason(&direct_join(&bus, epoch, &seats[2], &unheld)),
         "task::join-unheld"
     );
+
+    assert_committed(set_target(
+        &bus,
+        epoch,
+        &Actor::TEST_PRINCIPAL,
+        &task,
+        ("todo", 4),
+    ));
+    assert_committed(direct_join(&bus, epoch, &seats[2], &task));
+    assert_eq!(target_of(&bus, epoch, &task), 4);
+    assert_eq!(active_claims(&bus, epoch, &task), 3);
     clean(&root, bus);
 }
 
@@ -766,15 +762,7 @@ fn a_grown_slot_leaves_with_the_participant_that_filled_it() {
         Some("todo,review"),
     );
     claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
-    let directive = send_invitation(&bus, epoch, &seats[0], &seats[1], &task, "1kLGp2NPx");
-    assert_committed(invited_join(
-        &bus,
-        epoch,
-        &seats[1],
-        &task,
-        "1kLGp2NPx",
-        directive,
-    ));
+    assert_committed(direct_join(&bus, epoch, &seats[1], &task));
     assert_eq!(target_of(&bus, epoch, &task), 2);
 
     free_active(&bus, epoch, &Actor::Lane(seats[1].lane), &seats[1], &task);
@@ -790,10 +778,6 @@ fn a_grown_slot_leaves_with_the_participant_that_filled_it() {
         allocated(&bus, epoch, &Actor::Lane(seats[2].lane)),
         None,
         "the withdrawn slot is no allocation demand"
-    );
-    assert_eq!(
-        refusal_reason(&direct_join(&bus, epoch, &seats[2], &task)),
-        "task::join-full"
     );
     let directive = send_invitation(&bus, epoch, &seats[0], &seats[2], &task, "1kLGp2NQx");
     assert_committed(invited_join(
