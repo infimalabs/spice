@@ -28,8 +28,12 @@ that transaction; no further arrival is needed. Phase and verdict rules remain.
 Empty `task next` reports partially arrived rounds by phase, count, target and
 querying actor's arrival, distinguishing these from real dependency blockers.
 
-Existing partners are told who joined. Joining does not mark that lane's share
-complete; see the [phase-target contract](invariants/identity.md#work-a-phase-target-seats-distinct-lanes).
+Claim and assignment messages name the command for the lane's current phase.
+When a partner joins, existing holders see the same reminder: `spice task
+review HANDLE` records a review verdict; `spice task done --validation TEXT`
+records a share in the other phases. Joining does not record a share, and a
+lane can record its share and ask for next work without waiting for partners.
+See the [phase-target contract](invariants/identity.md#work-a-phase-target-seats-distinct-lanes).
 `spice task join --invite` still opens at most one live offer per claim.
 Accepting joins; declining, sender cancellation, and expiry retire the offer.
 

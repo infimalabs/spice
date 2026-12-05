@@ -11,7 +11,8 @@ use std::io::Write;
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use wire::CanonicalUuid;
+use wire::intent::claim_completion_guidance;
+use wire::{CanonicalUuid, Phase};
 
 use super::super::super::RuntimePaths;
 use super::{Driver, Kick, send};
@@ -100,7 +101,7 @@ pub(in crate::resident) struct TaskAssignmentNotice {
     pub(in crate::resident) occupant: CanonicalUuid,
     pub(in crate::resident) task: String,
     pub(in crate::resident) claim: u64,
-    pub(in crate::resident) phase: String,
+    pub(in crate::resident) phase: Phase,
     pub(in crate::resident) completion_contract: String,
     #[serde(default)]
     pub(in crate::resident) design_research: Option<String>,
@@ -147,7 +148,7 @@ pub(in crate::resident) struct TaskRoundUpdateNotice {
     pub(in crate::resident) task: String,
     pub(in crate::resident) holder_claim: u64,
     pub(in crate::resident) event: u64,
-    pub(in crate::resident) phase: String,
+    pub(in crate::resident) phase: Phase,
     pub(in crate::resident) participant: String,
     pub(in crate::resident) action: TaskRoundUpdateKind,
 }
@@ -159,13 +160,25 @@ impl TaskRoundUpdateNotice {
             TaskRoundUpdateKind::Arrived => "arrived",
             TaskRoundUpdateKind::Left => "left",
         };
-        format!(
+        let mut message = format!(
             "<system-notice>\nA participant {action} task {} in phase {}: {}. Coordinate in \
-             the task room; participant room messages may wake their addressed partner. This \
-             is a private round update; no acknowledgment key or visible ACK/NAK is \
-             required.\n</system-notice>",
+             the task room; participant room messages may wake their addressed partner. ",
             self.task, self.phase, self.participant,
-        )
+        );
+        if self.action == TaskRoundUpdateKind::Joined {
+            use std::fmt::Write as _;
+            write!(
+                message,
+                "{} ",
+                claim_completion_guidance(self.phase, &self.task)
+            )
+            .expect("writing to a String cannot fail");
+        }
+        message.push_str(
+            "This is a private round update; no acknowledgment key or visible ACK/NAK is \
+             required.\n</system-notice>",
+        );
+        message
     }
 }
 
@@ -183,13 +196,12 @@ impl TaskAssignmentNotice {
         format!(
             "<system-notice>\nTask {} was assigned to this lane in phase {}. Continue \
              this task now; run `spice task show {} --full` for its contract before asking \
-             the allocator for work. When your share is complete, run \
-             `spice task done --validation \"...\"` (review: `spice task review`), then \
-             `spice task next`; do not wait for partners. This is a private assignment \
-             notice; no acknowledgment key or visible ACK/NAK is required. {} {}\n</system-notice>",
+             the allocator for work. {} This is a private assignment notice; no \
+             acknowledgment key or visible ACK/NAK is required. {} {}\n</system-notice>",
             self.task,
             self.phase,
             self.task,
+            claim_completion_guidance(self.phase, &self.task),
             self.completion_contract,
             self.design_research.as_deref().unwrap_or(""),
         )

@@ -265,12 +265,9 @@ pub enum PhaseRefusal {
 
 /// The one deliverable a declared phase authorizes.
 ///
-/// A flow is an open vocabulary, so a phase this repository does not spell
-/// answers `None` rather than guessing at what it wants. The declared
-/// stations differ in what they may touch, which is the whole reason a lane
-/// must read its phase before it acts: design and plan move board state, todo
-/// moves repository files, and review returns a verdict on work already
-/// integrated.
+/// A lane must read its phase before acting: draft, design and plan move
+/// board state, todo moves repository files, and review returns a verdict on
+/// work already integrated.
 #[must_use]
 pub fn deliverable(phase: &Phase) -> &'static str {
     match *phase {
@@ -286,15 +283,13 @@ pub fn deliverable(phase: &Phase) -> &'static str {
              why with `spice room post HANDLE TEXT`: the Design's purpose is delivered (name \
              what delivered it) or its premise failed. The only hard gates are every question \
              charged, no output when all nets are negative, only Plans or Designs while any net \
-             is zero, and that post before any empty pass. \
-             Then record your completed share with `spice task done --validation \"...\"` and \
-             run `spice task next`; the final share ends the pass for the operator's decision, \
-             and only the operator concludes a Design"
+             is zero, and that post before any empty pass. The final share ends the pass \
+             for the operator's decision; only the operator concludes a Design"
         }
         Phase::Draft => {
             "board state is the deliverable: make the acceptance explicit or decompose the \
-             work into accepted children, settle its flow and placement, then advance it with \
-             `spice task done --validation \"...\"`; do not edit or commit repository files"
+             work into accepted children and settle its flow and placement; do not edit or \
+             commit repository files"
         }
         Phase::Plan => {
             "board state is the deliverable: make the execution contract explicit or \

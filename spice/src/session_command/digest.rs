@@ -563,7 +563,7 @@ mod tests {
                     design_research: None,
                     handle: "TASK-held".to_owned(),
                     topic: "/p".parse().expect("fixture topic"),
-                    phase: "todo".to_owned(),
+                    phase: wire::Phase::Todo,
                     status: "pending".to_owned(),
                     title: "held title".to_owned(),
                     pitch: "held pitch".to_owned(),

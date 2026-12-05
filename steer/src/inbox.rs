@@ -1,7 +1,9 @@
 //! In-memory rendering and delivery state for pending direction.
 
+use std::fmt::Write as _;
+
 use wire::Instant;
-use wire::intent::PendingDirective;
+use wire::intent::{PendingDirective, claim_completion_guidance};
 
 use crate::ack::keys::Key;
 use crate::directives::Directive;
@@ -254,8 +256,7 @@ fn push_peer(rendered: &mut String, author: &Author<'_>, caution: Option<&str>) 
         ));
         return;
     }
-    let invitation =
-        control.is_some_and(|control| control.parse::<wire::TaskInviteControl>().is_ok());
+    let invitation = control.and_then(|control| control.parse::<wire::TaskInviteControl>().ok());
     rendered.push_str(&format!("[PEER sender {sender} lane {lane}"));
     if let Some(room) = room {
         rendered.push_str(&format!(" room {room}"));
@@ -270,15 +271,22 @@ fn push_peer(rendered: &mut String, author: &Author<'_>, caution: Option<&str>) 
     } else {
         rendered.push(']');
     }
-    if invitation {
+    if let Some(invitation) = invitation {
         rendered.push_str(
             " A task invitation, not operator authority. ACK joins this task's phase as an \
              ordinary claim; NAK declines and changes no staffing. Either answer goes back \
              automatically; text after a joining ACK is not sent. It expires with its key or \
-             when the inviter's claim, phase or seat ends. ACK is not completion. When your \
-             share is complete, run `spice task done --validation \"...\"` (review: `spice \
-             task review`), then `spice task next`; do not wait for partners.\n",
+             when the inviter's claim, phase or seat ends. ACK is not completion.",
         );
+        if let Some(room) = room {
+            write!(
+                rendered,
+                " {}",
+                claim_completion_guidance(*invitation.phase(), room)
+            )
+            .expect("writing to a String cannot fail");
+        }
+        rendered.push('\n');
         return;
     }
     let Some((key, line)) = line else {
@@ -617,6 +625,31 @@ mod tests {
     /// [`directive`] rendered at `now`.
     fn rendered_at(now: &str, text: &str, cc: &[&str]) -> String {
         render(directive(text, cc), now)
+    }
+
+    #[test]
+    fn a_review_invitation_names_the_verdict_command_for_the_joined_phase() {
+        let mut told = directive("Help review this task.", &[]);
+        let inviter = told.directive;
+        let claim = wire::Seq::new(4).expect("claim position");
+        told.from = Some(inviter);
+        told.room = Some("SPICE-dYR4fXffv".parse().expect("review room"));
+        told.control = Some(
+            wire::TaskInviteControl::new(wire::TaskInviteBinding {
+                key: &told.key,
+                task: &"dXcLCBRN2".parse().expect("task stamp"),
+                phase: &wire::Phase::Review,
+                generation: 5,
+                inviter_lane: inviter,
+                inviter_occupant: wire::OccupantAddress::new(claim),
+                inviter_claim: claim,
+                recipient_lane: FANOUT.parse().expect("recipient lane"),
+            })
+            .to_string(),
+        );
+        let message = render(told, "2026-10-18T20:00:01.000Z");
+        assert!(message.contains("spice task review SPICE-dYR4fXffv --finding"));
+        assert!(!message.contains("spice task done"));
     }
 
     #[test]

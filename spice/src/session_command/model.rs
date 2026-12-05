@@ -191,7 +191,7 @@ pub(crate) struct OutstandingAskView {
 pub(crate) struct HeldClaimView {
     pub(crate) handle: String,
     pub(crate) topic: String,
-    pub(crate) phase: String,
+    pub(crate) phase: wire::Phase,
     pub(crate) status: String,
     pub(crate) title: String,
     pub(crate) pitch: String,

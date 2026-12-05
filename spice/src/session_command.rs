@@ -216,8 +216,14 @@ fn assignment_notice(
 ) -> Option<String> {
     let claim = (matches!(moment, BriefingMoment::Startup)).then_some(claim)??;
     Some(format!(
-        "# Task already assigned\n\n`{}` is already assigned to this lane in phase `{}`: {}. Continue this task now; run `spice task show {} --full` for its contract before asking the allocator for work. When your share is complete, run `spice task done --validation \"...\"` (review: `spice task review`), then `spice task next`; do not wait for partners.",
-        claim.handle, claim.phase, claim.title, claim.handle,
+        "# Task already assigned\n\n`{}` is already assigned to this lane in phase `{}`: {}. \
+         Continue this task now; run `spice task show {} --full` for its contract before asking \
+         the allocator for work. {}",
+        claim.handle,
+        claim.phase,
+        claim.title,
+        claim.handle,
+        wire::intent::claim_completion_guidance(claim.phase, &claim.handle),
     ))
 }
 
@@ -785,7 +791,7 @@ mod tests {
             design_research: None,
             handle: "SESSION-held".to_owned(),
             topic: "/spice/session".parse().expect("fixture topic"),
-            phase: "todo".to_owned(),
+            phase: wire::Phase::Review,
             status: "pending".to_owned(),
             title: "Carry the assigned task".to_owned(),
             pitch: "The holder resumes its work.".to_owned(),
@@ -794,7 +800,10 @@ mod tests {
             description: None,
             term: Vec::new(),
         };
-        assert!(assignment_notice(BriefingMoment::Startup, Some(&claim)).is_some());
+        let notice = assignment_notice(BriefingMoment::Startup, Some(&claim))
+            .expect("a fresh start discloses held work");
+        assert!(notice.contains("spice task review SESSION-held --finding"));
+        assert!(!notice.contains("spice task done"));
         assert_eq!(
             assignment_notice(BriefingMoment::Refresh, Some(&claim)),
             None,

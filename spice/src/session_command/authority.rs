@@ -587,7 +587,7 @@ fn held_claim(
         design_research,
         handle: entry.handle().to_string(),
         topic: wire::topic_label(statement.topic.path.as_ref()).to_owned(),
-        phase: entry.workflow().phase.to_string(),
+        phase: entry.workflow().phase,
         status: entry.workflow().status.as_str().to_owned(),
         title: statement.title.clone(),
         pitch: statement.pitch.clone(),
