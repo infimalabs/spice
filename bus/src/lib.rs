@@ -24,10 +24,10 @@ mod runtime {
         journal::crossing::Packed<journal::crossing::Envelope<journal::crossing::AnyFact>>;
 
     mod occupant_address;
+    use occupant_address::BirthRecord;
     pub use occupant_address::{
         AddressProof, AddressRefusal, LaneCodeRefusal, OccupantBirth, journal_seat_addresses,
     };
-    use occupant_address::{AddressRead, BirthRecord};
     mod task_snapshot;
     pub use task_snapshot::{
         AllocationFault, AllocationRead, AllocationWork, AuthorshipFault, ClaimAuthor,
@@ -977,7 +977,7 @@ mod runtime {
             answer: SyncSender<Result<AppHeads, BusReadError>>,
         },
         Occupant {
-            read: AddressRead,
+            address: journal::crossing::OccupantAddress,
             answer: SyncSender<Result<AddressProof, BusReadError>>,
         },
         Shutdown {
@@ -1120,8 +1120,9 @@ mod runtime {
                 Request::AppHeads { answer } => {
                     let _ = answer.send(app_heads(&task_snapshot));
                 }
-                Request::Occupant { read, answer } => {
-                    let _ = answer.send(occupant_address::answer(&journal, &task_snapshot, read));
+                Request::Occupant { address, answer } => {
+                    let _ =
+                        answer.send(occupant_address::answer(&journal, &task_snapshot, address));
                 }
                 Request::Shutdown { answer } => {
                     let _ = answer.send(());
