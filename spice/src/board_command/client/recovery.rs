@@ -585,7 +585,11 @@ fn reconcile_client_recovery(
                         creation_context: None,
                         origin_context: None,
                         room_context: None,
-                        next: None,
+                        next: Some(
+                            wire::intent::claim_completion_command(sealed.phase, task)
+                                .to_string()
+                                .into_boxed_str(),
+                        ),
                         phase: None,
                         nothing_stolen: false,
                         transplant: None,

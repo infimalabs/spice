@@ -754,8 +754,14 @@ fn carried_claim_answer(
     phase: &wire::Phase,
     ownership: Option<wire::intent::TaskOwnership>,
 ) -> wire::intent::ClaimAnswer {
+    let task = entry.statement().handle(*phase);
+    let deliverable = format!(
+        "{}. {}",
+        board::phase::deliverable(phase),
+        wire::intent::claim_completion_guidance(*phase, &task)
+    );
     wire::intent::ClaimAnswer {
-        task: entry.statement().handle(*phase),
+        task,
         ownership,
         statement: None,
         holder: Some(actor.clone()),
@@ -768,7 +774,7 @@ fn carried_claim_answer(
         next: Some(claim_activation_next_action(entry)),
         phase: Some(wire::intent::ClaimPhase {
             name: *phase,
-            deliverable: Some(Box::from(board::phase::deliverable(phase))),
+            deliverable: Some(deliverable.into_boxed_str()),
             target: 1,
             partners: Vec::new(),
             arrivals: Vec::new(),

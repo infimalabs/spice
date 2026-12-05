@@ -790,16 +790,14 @@ fn claim_phase(
     } else {
         board::phase::deliverable(&workflow.phase)
     };
+    let completion = wire::intent::claim_completion_guidance(workflow.phase, selected.handle());
     let deliverable = if board::is_released_by(selected, actor) {
-        Some(
-            format!(
-                "{deliverable}; {}",
-                board::phase::released_reminder(selected)
-            )
-            .into_boxed_str(),
+        format!(
+            "{deliverable}; {}. {completion}",
+            board::phase::released_reminder(selected)
         )
     } else {
-        Some(Box::from(deliverable))
+        format!("{deliverable}. {completion}")
     };
     let participant = |actor: &wire::Actor, lane| wire::intent::ClaimParticipant {
         actor: actor.clone(),
@@ -808,7 +806,7 @@ fn claim_phase(
     };
     wire::intent::ClaimPhase {
         name: workflow.phase,
-        deliverable,
+        deliverable: Some(deliverable.into_boxed_str()),
         target: target.get(),
         partners: selected
             .active_claims()

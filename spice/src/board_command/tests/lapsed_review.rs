@@ -86,6 +86,10 @@ fn a_lapsed_review_is_reallocated_and_its_verdict_moves_with_the_assignment() {
         panic!("task next did not return a claim answer");
     };
     assert_eq!(takeover.task, task);
+    let phase = takeover.phase.expect("assignment discloses the phase");
+    let guidance = phase.deliverable.as_deref().expect("review guidance");
+    assert!(guidance.contains(&format!("spice task review {task} --finding")));
+    assert!(!guidance.contains("spice task done"));
     let retaken = board(&bus, epoch, successor.clone());
     assert_retaken_by(&bus, &retaken, &task, &successor);
 

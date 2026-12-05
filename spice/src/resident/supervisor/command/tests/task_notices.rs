@@ -55,7 +55,7 @@ fn task_assignment_notices_are_private_and_deduplicated_by_claim() {
         occupant: crate::resident::new_uuid(),
         task: "CLAIM-1kKRRsDPx".to_owned(),
         claim: 33,
-        phase: "todo".to_owned(),
+        phase: wire::Phase::Todo,
         completion_contract: "Completion contract: own AC.".to_owned(),
         design_research: None,
     };
@@ -67,6 +67,12 @@ fn task_assignment_notices_are_private_and_deduplicated_by_claim() {
     assert_eq!(
         frames[0]["type"], "aside",
         "an assignment is a private notice"
+    );
+    assert!(
+        frames[0]["message"]
+            .as_str()
+            .expect("assignment message")
+            .contains("spice task done --validation")
     );
 
     driver.deliver_task_assignment(&TaskAssignmentNotice {
@@ -93,7 +99,7 @@ fn round_updates_require_disclosure_and_deliver_each_event_once() {
         occupant,
         task: "CLAIM-1kKRRsDPx".to_owned(),
         claim: 33,
-        phase: "todo".to_owned(),
+        phase: wire::Phase::Review,
         completion_contract: "Completion contract: own AC.".to_owned(),
         design_research: None,
     };
@@ -102,7 +108,7 @@ fn round_updates_require_disclosure_and_deliver_each_event_once() {
         task: assignment.task.clone(),
         holder_claim: assignment.claim,
         event: 44,
-        phase: assignment.phase.clone(),
+        phase: assignment.phase,
         participant: "Ompus 8Caa".to_owned(),
         action: TaskRoundUpdateKind::Joined,
     };
@@ -139,6 +145,10 @@ fn round_updates_require_disclosure_and_deliver_each_event_once() {
             .is_some_and(|message| message.contains("Ompus 8Caa")),
         "the one round update carries the proved partner address"
     );
+    let message = frames[1]["message"].as_str().expect("join message");
+    assert!(message.contains("spice task review CLAIM-1kKRRsDPx --finding"));
+    assert!(message.contains("do not wait for partners"));
+    assert!(!message.contains("spice task done"));
 
     update.event = 45;
     update.action = TaskRoundUpdateKind::Arrived;
@@ -188,7 +198,7 @@ fn a_hand_taken_claim_accepts_round_updates_after_its_contract_is_observed() {
         task: contract.task.clone(),
         holder_claim: contract.claim,
         event: 44,
-        phase: "todo".to_owned(),
+        phase: wire::Phase::Todo,
         participant: "Ompus 8Caa".to_owned(),
         action: TaskRoundUpdateKind::Joined,
     };
@@ -213,7 +223,7 @@ fn an_ended_claim_withdraws_only_its_own_queued_assignment_notice() {
         occupant: crate::resident::new_uuid(),
         task: "CLAIM-1kKRRsDPx".to_owned(),
         claim: 33,
-        phase: "plan".to_owned(),
+        phase: wire::Phase::Plan,
         completion_contract: "Completion contract: own AC.".to_owned(),
         design_research: None,
     };
@@ -302,7 +312,7 @@ fn taste_hold_notices_are_private_deduplicated_and_keep_a_queued_assignment() {
         occupant: crate::resident::new_uuid(),
         task: "CLAIM-1kKRRsDPx".to_owned(),
         claim: 33,
-        phase: "todo".to_owned(),
+        phase: wire::Phase::Todo,
         completion_contract: "Completion contract: own AC.".to_owned(),
         design_research: None,
     };
@@ -344,7 +354,7 @@ fn mutable_claim_context_never_repeats_an_assignment() {
         occupant: crate::resident::new_uuid(),
         task: "CLAIM-1kKRRsDPx".to_owned(),
         claim: 33,
-        phase: "todo".to_owned(),
+        phase: wire::Phase::Todo,
         completion_contract: "own AC".to_owned(),
         design_research: None,
     };

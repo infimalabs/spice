@@ -1,11 +1,46 @@
 //! Claim intents and the answers that move task possession.
 
+use std::fmt::{self, Display};
+
 use serde::{Deserialize, Serialize};
 
 use super::TaskOwnership;
 use crate::envelope::Actor;
 use crate::ident::CanonicalUuid;
 use crate::witness::{Name, Phase, TaskHandle};
+
+/// The command a lane uses to record its own share of the held phase.
+pub fn claim_completion_command(phase: Phase, task: impl Display) -> impl Display {
+    fmt::from_fn(move |f| match phase {
+        Phase::Review => write!(
+            f,
+            "spice task review {task} --finding \"...\" --note \"...\""
+        ),
+        Phase::Draft | Phase::Plan | Phase::Design | Phase::Todo => {
+            f.write_str("spice task done --validation \"...\"")
+        }
+    })
+}
+
+/// Instructions for leaving a claim once the lane's own share is ready.
+pub fn claim_completion_guidance(phase: Phase, task: impl Display) -> impl Display {
+    let command = claim_completion_command(phase, task);
+    fmt::from_fn(move |f| {
+        if phase == Phase::Review {
+            write!(
+                f,
+                "When your review is ready, record your verdict with `{command}` \
+                 (use `clean` for no finding)."
+            )?;
+        } else {
+            write!(
+                f,
+                "When your share is complete, record it with `{command}`."
+            )?;
+        }
+        f.write_str(" Then run `spice task next`; do not wait for partners.")
+    })
+}
 
 /// The answer a claim command returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

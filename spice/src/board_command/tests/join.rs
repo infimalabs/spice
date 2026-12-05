@@ -364,7 +364,14 @@ fn direct_join_grows_only_when_the_held_phase_is_full() {
     );
     claim_task(&bus, epoch, &seats[0], &holder, &task);
 
-    assert_committed(direct_join(&bus, epoch, &seats[1], &task));
+    let CommandAnswer::Claim(joined) = assert_committed(direct_join(&bus, epoch, &seats[1], &task))
+    else {
+        panic!("joining must disclose the new claim");
+    };
+    let phase = joined.phase.expect("join discloses its phase");
+    let guidance = phase.deliverable.as_deref().expect("todo guidance");
+    assert!(guidance.contains("spice task done --validation"));
+    assert!(guidance.contains("spice task next"));
     assert_eq!(
         (
             target_of(&bus, epoch, &task),
