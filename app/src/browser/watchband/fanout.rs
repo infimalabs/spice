@@ -108,6 +108,11 @@ pub(in crate::browser) fn submit_broadcast(
     if !queue_submissions(sender, submissions, batch, snapshot) {
         return false;
     }
-    crate::browser::input_history::record(&source_key, &typed);
+    let heard = targets
+        .iter()
+        .map(|target| target.lane.to_string())
+        .chain([source_key])
+        .collect::<std::collections::BTreeSet<_>>();
+    crate::browser::input_history::record(heard.iter().map(String::as_str), &typed);
     true
 }
