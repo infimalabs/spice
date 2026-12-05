@@ -82,7 +82,9 @@ pub(super) fn require_landing_within_footprint(
 }
 
 /// Every path `landing` changes against the baseline that no non-merge task
-/// commit names, classified by where it stood at the baseline.
+/// commit names, classified by where it stood at the baseline. A baseline
+/// rename of a task path carries the task's edit, so its destination belongs
+/// to the footprint too.
 pub(super) fn drift(
     root: Worktree<'_>,
     upstream_head: &str,
@@ -111,13 +113,24 @@ pub(super) fn drift(
         ],
         "read the task footprint",
     )?;
-    let footprint = attributed_footprint(records(&log), |baseline, commit| {
+    let mut footprint = attributed_footprint(records(&log), |baseline, commit| {
         read_paths(
             root,
             &["diff", "--no-renames", "--name-only", baseline, commit],
             "separate incoming paths from integration adaptations",
         )
     })?;
+    let base = required_read(
+        root,
+        &["merge-base", upstream_head, agent_head],
+        "read the task merge base",
+    )?;
+    let renamed = required_read(
+        root,
+        &["diff", "-M", "--name-status", "-z", &base, upstream_head],
+        "read baseline renames",
+    )?;
+    follow_renames(&mut footprint, &renamed);
     let drifted = landed.difference(&footprint).cloned().collect::<Vec<_>>();
     classify(root, upstream_head, &drifted)
 }
@@ -181,6 +194,24 @@ fn attributed_footprint(
         );
     }
     Ok(footprint)
+}
+
+/// Add the destination of every rename in `name_status`, a `git diff
+/// --name-status -z` listing, whose source is in `footprint`.
+fn follow_renames(footprint: &mut BTreeSet<String>, name_status: &str) {
+    let mut fields = name_status.split('\0').filter(|field| !field.is_empty());
+    while let Some(status) = fields.next() {
+        let Some(source) = fields.next() else { return };
+        if !status.starts_with('R') {
+            continue;
+        }
+        let Some(destination) = fields.next() else {
+            return;
+        };
+        if footprint.contains(source) {
+            footprint.insert(destination.to_owned());
+        }
+    }
 }
 
 fn read_paths(root: Worktree<'_>, args: &[&str], action: &str) -> Result<BTreeSet<String>, Error> {
@@ -330,7 +361,7 @@ fn integration_remedy(label: &str, task_head: &str, integration: &str) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, attributed_footprint, records};
+    use super::{Error, attributed_footprint, follow_renames, records};
 
     const BASE: &str = "1111111111111111111111111111111111111111";
     const TASK: &str = "2222222222222222222222222222222222222222";
@@ -402,5 +433,20 @@ mod tests {
         })
         .expect("task history is valid");
         assert_eq!(footprint, ["src/lib.rs"].map(str::to_owned).into());
+    }
+
+    #[test]
+    fn a_baseline_rename_of_a_task_path_joins_the_footprint() {
+        let mut footprint = ["docs/a.md", "src/lib.rs"].map(str::to_owned).into();
+        follow_renames(
+            &mut footprint,
+            "M\0src/lib.rs\0R091\0docs/a.md\0docs/dir/a.md\0R100\0docs/peer.md\0docs/dir/peer.md\0D\0old.md\0",
+        );
+        assert_eq!(
+            footprint,
+            ["docs/a.md", "docs/dir/a.md", "src/lib.rs"]
+                .map(str::to_owned)
+                .into()
+        );
     }
 }
