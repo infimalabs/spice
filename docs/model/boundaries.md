@@ -43,7 +43,8 @@ fault; `origin` never stands in for it.
 A landing may touch only the task's footprint: paths touched by its own
 non-merge commits, and the path the baseline renamed any of them to. A merge,
 including the lane's own integration of the baseline, never widens it. A
-refusal names the excess and a repair recipe.
+refusal names the excess and a repair recipe. Retrying an unpublished landing
+keeps its rename attribution without admitting paths changed only by the merge.
 
 A conflict resolution that drifts outside the footprint publishes nothing, but
 it commits the lane's integration of the baseline: the resolved tree with every
