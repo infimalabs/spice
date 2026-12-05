@@ -113,16 +113,18 @@ pub(super) fn drift(
         ],
         "read the task footprint",
     )?;
-    let mut footprint = attributed_footprint(records(&log), |baseline, commit| {
+    let history = records(&log);
+    let mut footprint = attributed_footprint(&history, |baseline, commit| {
         read_paths(
             root,
             &["diff", "--no-renames", "--name-only", baseline, commit],
             "separate incoming paths from integration adaptations",
         )
     })?;
+    let authored = authored_head(&history, agent_head);
     let base = required_read(
         root,
-        &["merge-base", upstream_head, agent_head],
+        &["merge-base", upstream_head, authored],
         "read the task merge base",
     )?;
     let renamed = required_read(
@@ -157,6 +159,24 @@ fn records(log: &str) -> Vec<FootprintRecord<'_>> {
         .collect()
 }
 
+/// Use the authored side of leading baseline-first integrations to find where
+/// the lane and baseline diverged before those integrations. The history range
+/// excludes upstream ancestors, so a first parent still in it is task-side
+/// history, not an integrated baseline.
+fn authored_head<'a>(history: &[FootprintRecord<'a>], mut head: &'a str) -> &'a str {
+    while let Some([baseline, authored]) = history
+        .iter()
+        .find(|record| record.commit == head)
+        .map(|record| record.parents.as_slice())
+    {
+        if history.iter().any(|record| record.commit == *baseline) {
+            break;
+        }
+        head = authored;
+    }
+    head
+}
+
 /// The paths attributed to the task's own non-merge commits.
 ///
 /// A child of an integration merge can name incoming baseline paths merely
@@ -165,7 +185,7 @@ fn records(log: &str) -> Vec<FootprintRecord<'_>> {
 /// that merge's first parent. Only paths that differ from the integration
 /// baseline expand the task footprint.
 fn attributed_footprint(
-    records: Vec<FootprintRecord<'_>>,
+    records: &[FootprintRecord<'_>],
     mut difference: impl FnMut(&str, &str) -> Result<BTreeSet<String>, Error>,
 ) -> Result<BTreeSet<String>, Error> {
     let integrations = records
@@ -361,7 +381,7 @@ fn integration_remedy(label: &str, task_head: &str, integration: &str) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, attributed_footprint, follow_renames, records};
+    use super::{Error, attributed_footprint, authored_head, follow_renames, records};
 
     const BASE: &str = "1111111111111111111111111111111111111111";
     const TASK: &str = "2222222222222222222222222222222222222222";
@@ -407,7 +427,7 @@ mod tests {
             ),
             (TASK, &[BASE], &["src/lib.rs"]),
         ]);
-        let footprint = attributed_footprint(records(&log), |baseline, commit| {
+        let footprint = attributed_footprint(&records(&log), |baseline, commit| {
             assert_eq!((baseline, commit), (BASE, OWNERSHIP));
             Ok::<_, Error>(["src/adapted.rs"].map(str::to_owned).into())
         })
@@ -428,11 +448,25 @@ mod tests {
             ),
             (TASK, &[BASE], &["src/lib.rs"]),
         ]);
-        let footprint = attributed_footprint(records(&log), |_, _| {
+        let footprint = attributed_footprint(&records(&log), |_, _| {
             panic!("a merge contributes no footprint paths")
         })
         .expect("task history is valid");
         assert_eq!(footprint, ["src/lib.rs"].map(str::to_owned).into());
+    }
+
+    #[test]
+    fn rename_evidence_looks_past_retries_but_not_task_side_merges() {
+        let task_merge = "task-merge";
+        let task_parent = "task-parent";
+        let log = log(&[
+            ("retry", &["fresh-baseline", INTEGRATION], &[]),
+            (INTEGRATION, &[BASE, task_merge], &[]),
+            (task_merge, &[task_parent, TASK], &[]),
+            (task_parent, &[BASE], &["older-name"]),
+            (TASK, &[BASE], &["older-name"]),
+        ]);
+        assert_eq!(authored_head(&records(&log), "retry"), task_merge);
     }
 
     #[test]
