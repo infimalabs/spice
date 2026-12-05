@@ -481,12 +481,11 @@ struct PublicationRoutes<'packet, 'body> {
 /// The guard re-proves at commit that the residency is the one the view
 /// read and that every route still names either its resolved occupant or its
 /// proved vacant lane. A seat change between read and commit refuses the whole
-/// write instead of resolving again. A valid address for a lane whose latest
-/// occupant has departed queues one lane-scoped directive. An expired address
-/// whose lane now seats a later proved occupant delivers to that occupant,
-/// recording the address it named so both ends hear about the change; once
-/// that successor departs too, the older address stays expired. Self,
-/// repeated-seat and unauthorized-input routes refuse independently, without
+/// write instead of resolving again. Every code a lane's occupants were born
+/// with names that lane: a seated lane hears the packet through its proved
+/// occupant, recording the code the route named, and a vacant lane queues one
+/// lane-scoped directive however many occupants have come and gone. Self,
+/// repeated-lane and unauthorized-input routes refuse independently, without
 /// canceling other destinations or room records. Every `#TASK` context must
 /// name a task the view holds, or the whole packet refuses; each room a packet
 /// names records the packet's exact transcript bytes once. A packet that can
