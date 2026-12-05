@@ -92,7 +92,7 @@ fn adoption_rebinds_claim_epoch_without_restarting_the_occupant() {
         "adoption keeps the occupant's original birth address"
     );
     assert_eq!(
-        bus.resolve_occupant(born)
+        bus.occupant_birth(born)
             .expect("resolver answers")
             .map(|birth| (birth.lane, birth.occupant, birth.epoch)),
         Ok((lane, occupant, old_epoch))
@@ -482,8 +482,8 @@ pub(in crate::resident) fn seed_birth(
     }
 }
 
-/// A successor owns a new executable address on the lane; its ancestor's
-/// address stays readable history and refuses execution as expired.
+/// A successor owns a new address on the lane; its ancestor's address stays
+/// proved history.
 pub(in crate::resident) fn assert_successor_address(
     bus: &Bus,
     lane: CanonicalUuid,
@@ -496,18 +496,13 @@ pub(in crate::resident) fn assert_successor_address(
         .occupant_address(lane, successor_occupant)
         .expect("the successor's birth is recorded");
     assert_ne!(successor, ancestor);
-    let resolved = bus.resolve_occupant(successor).expect("resolver answers");
+    let resolved = bus.occupant_birth(successor).expect("resolver answers");
     assert_eq!(resolved.map(|birth| birth.occupant), Ok(successor_occupant));
     let historical = bus.occupant_birth(ancestor).expect("resolver answers");
     let historical = historical.expect("the ancestor birth stays proved");
     assert_eq!(
         (historical.lane, historical.occupant),
         (lane, ancestor_occupant)
-    );
-    let expired = bus.resolve_occupant(ancestor).expect("resolver answers");
-    assert_eq!(
-        expired,
-        Err(bus::AddressRefusal::Expired { birth: historical })
     );
 }
 

@@ -1,4 +1,4 @@
-//! Occupant addresses prove an exact birth and execute only for its seat.
+//! Occupant addresses prove an exact birth, current or historical.
 
 use bus::{AddressRefusal, Bus, CommitOutcome, OccupantBirth};
 use journal::crossing::{
@@ -34,11 +34,11 @@ fn a_birth_address_names_its_seated_occupant_and_distinct_births_stay_distinct()
         (address(INITIAL_SEQUENCE + 1), address(INITIAL_SEQUENCE + 2))
     );
     assert_eq!(
-        bus.resolve_occupant(first).expect("resolver answers"),
+        bus.occupant_birth(first).expect("resolver answers"),
         Ok(birth(INITIAL_SEQUENCE + 1, LANE_A, FIRST))
     );
     assert_eq!(
-        bus.resolve_occupant(second).expect("resolver answers"),
+        bus.occupant_birth(second).expect("resolver answers"),
         Ok(birth(INITIAL_SEQUENCE + 2, LANE_B, SECOND))
     );
     assert_eq!(
@@ -55,7 +55,7 @@ fn a_birth_address_names_its_seated_occupant_and_distinct_births_stay_distinct()
 fn an_address_off_a_birth_fact_is_refused_by_name() {
     let bus = seeded();
     assert_eq!(
-        bus.resolve_occupant(address(INITIAL_SEQUENCE))
+        bus.occupant_birth(address(INITIAL_SEQUENCE))
             .expect("resolver answers"),
         Err(AddressRefusal::NotBirth {
             address: address(INITIAL_SEQUENCE),
@@ -75,7 +75,7 @@ fn an_address_off_a_birth_fact_is_refused_by_name() {
 }
 
 #[test]
-fn a_successor_expires_its_predecessor_address_and_receives_its_own() {
+fn a_successor_receives_its_own_address_and_its_predecessor_stays_proved() {
     let bus = seeded();
     let mut write = lane_write();
     let started = write
@@ -86,16 +86,10 @@ fn a_successor_expires_its_predecessor_address_and_receives_its_own() {
     });
     commit(&bus, write);
 
-    let predecessor = birth(INITIAL_SEQUENCE + 1, LANE_A, FIRST);
-    assert_eq!(
-        bus.resolve_occupant(address(INITIAL_SEQUENCE + 1))
-            .expect("resolver answers"),
-        Err(AddressRefusal::Expired { birth: predecessor })
-    );
     assert_eq!(
         bus.occupant_birth(address(INITIAL_SEQUENCE + 1))
             .expect("resolver answers"),
-        Ok(predecessor),
+        Ok(birth(INITIAL_SEQUENCE + 1, LANE_A, FIRST)),
         "historical identity stays readable"
     );
     let snapshot = bus.task_snapshot().expect("snapshot reads");
@@ -105,7 +99,7 @@ fn a_successor_expires_its_predecessor_address_and_receives_its_own() {
         .expect("successor birth is proved");
     assert_eq!(successor, address(INITIAL_SEQUENCE + 3));
     assert_eq!(
-        bus.resolve_occupant(successor).expect("resolver answers"),
+        bus.occupant_birth(successor).expect("resolver answers"),
         Ok(birth(INITIAL_SEQUENCE + 3, LANE_A, SUCCESSOR))
     );
     bus.shutdown().expect("writer stops");
@@ -172,7 +166,7 @@ fn a_seat_without_a_retained_birth_has_no_address() {
         })
     );
     assert_eq!(
-        bus.resolve_occupant(address(INITIAL_SEQUENCE + 3))
+        bus.occupant_birth(address(INITIAL_SEQUENCE + 3))
             .expect("resolver answers"),
         Err(AddressRefusal::NotBirth {
             address: address(INITIAL_SEQUENCE + 3),
@@ -234,7 +228,7 @@ fn every_seat_address_resolves_to_its_shown_occupant_with_or_without_a_resident(
         "the replaced occupant's address is never offered for its lane"
     );
     assert_eq!(
-        bus.resolve_occupant(address(INITIAL_SEQUENCE + 3))
+        bus.occupant_birth(address(INITIAL_SEQUENCE + 3))
             .expect("resolver answers"),
         Ok(birth(INITIAL_SEQUENCE + 3, LANE_A, SUCCESSOR))
     );

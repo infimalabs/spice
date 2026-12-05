@@ -2,45 +2,26 @@
 //!
 //! An occupant's address is the journal position of the one `lane::started`
 //! fact naming it. Proof reads that exact position and the writer's derived
-//! birth index at one barrier; execution additionally requires the current
-//! residency to seat the same occupant on its birth lane.
+//! birth index at one barrier, whether or not that occupant is still seated.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc;
 
 use journal::crossing::{
-    CanonicalUuid, FactKind, Instant, LaneResidency, OccupantAddress, ResidencyHead, SeatAddress,
-    Seq,
+    CanonicalUuid, FactKind, Instant, LaneResidency, OccupantAddress, SeatAddress, Seq,
 };
 use journal::{FactPageStart, FactReadBudget, GuardError, Journal, JournalRead};
 
 use super::task_snapshot::TaskSnapshotState;
 use super::{Bus, BusError, BusReadError, BusReader, Request, TaskSnapshot, current_task_snapshot};
 
-/// One address read: prove its birth, or also require that birth's seat.
-#[derive(Clone, Copy)]
-pub(super) enum AddressRead {
-    Birth(OccupantAddress),
-    Seat(OccupantAddress),
-}
-
 impl BusReader {
     /// Prove the occupant birth one address names, whether or not that
     /// occupant is still seated.
     pub fn occupant_birth(&self, address: OccupantAddress) -> Result<AddressProof, BusReadError> {
-        self.occupant(AddressRead::Birth(address))
-    }
-
-    /// Resolve one address to the exact occupant the current residency seats
-    /// on its birth lane; a departed occupant's address is expired.
-    pub fn resolve_occupant(&self, address: OccupantAddress) -> Result<AddressProof, BusReadError> {
-        self.occupant(AddressRead::Seat(address))
-    }
-
-    fn occupant(&self, read: AddressRead) -> Result<AddressProof, BusReadError> {
         let (answer, receiver) = mpsc::sync_channel(1);
         self.requests
-            .send(Request::Occupant { read, answer })
+            .send(Request::Occupant { address, answer })
             .map_err(|_| BusReadError::Bus(BusError::Closed))?;
         receiver
             .recv()
@@ -53,25 +34,17 @@ impl Bus {
     pub fn occupant_birth(&self, address: OccupantAddress) -> Result<AddressProof, BusReadError> {
         self.reader().occupant_birth(address)
     }
-
-    /// Resolve one executable address; see [`BusReader::resolve_occupant`].
-    pub fn resolve_occupant(&self, address: OccupantAddress) -> Result<AddressProof, BusReadError> {
-        self.reader().resolve_occupant(address)
-    }
 }
 
 /// Answer one queued address read at the writer's current snapshot barrier.
 pub(super) fn answer(
     journal: &Journal,
     state: &TaskSnapshotState,
-    read: AddressRead,
+    address: OccupantAddress,
 ) -> Result<AddressProof, BusReadError> {
     current_task_snapshot(state).and_then(|snapshot| {
         journal
-            .read(|journal| match read {
-                AddressRead::Birth(address) => prove_birth(journal, &snapshot, address),
-                AddressRead::Seat(address) => resolve(journal, &snapshot, address),
-            })
+            .read(|journal| prove_birth(journal, &snapshot, address))
             .map_err(BusReadError::Head)
     })
 }
@@ -214,8 +187,6 @@ pub enum AddressRefusal {
         lane: CanonicalUuid,
         occupant: CanonicalUuid,
     },
-    /// The proved occupant no longer sits on its birth lane.
-    Expired { birth: OccupantBirth },
 }
 
 impl AddressRefusal {
@@ -227,7 +198,6 @@ impl AddressRefusal {
             Self::NotBirth { .. } => "address::not-birth",
             Self::RepeatedBirth { .. } => "address::repeated-birth",
             Self::MissingBirth { .. } => "address::missing-birth",
-            Self::Expired { .. } => "address::expired",
         }
     }
 }
@@ -253,11 +223,6 @@ impl std::fmt::Display for AddressRefusal {
             Self::MissingBirth { lane, occupant } => write!(
                 formatter,
                 "{reason}: occupant {occupant} has no recorded birth on lane {lane}"
-            ),
-            Self::Expired { birth } => write!(
-                formatter,
-                "{reason}: occupant {} born at {} no longer sits on lane {}",
-                birth.occupant, birth.address, birth.lane
             ),
         }
     }
@@ -352,30 +317,4 @@ fn prove_birth(
             "occupant birth index disagrees with the lane start at {position}"
         ))),
     }
-}
-
-/// Resolve one address to the exact occupant its current residency seats.
-///
-/// Execution never follows a lane to a successor: a proved birth whose
-/// occupant has left its birth lane is expired.
-fn resolve(
-    read: &JournalRead<'_>,
-    snapshot: &TaskSnapshot,
-    address: OccupantAddress,
-) -> Result<AddressProof, GuardError> {
-    Ok(prove_birth(read, snapshot, address)?.and_then(|birth| {
-        if seats(snapshot.residency().map(|head| head.body()), &birth) {
-            Ok(birth)
-        } else {
-            Err(AddressRefusal::Expired { birth })
-        }
-    }))
-}
-
-fn seats(residency: Option<&ResidencyHead>, birth: &OccupantBirth) -> bool {
-    residency.is_some_and(|head| {
-        head.lanes
-            .iter()
-            .any(|row| row.lane == birth.lane && row.occupant == Some(birth.occupant))
-    })
 }
