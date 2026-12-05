@@ -85,24 +85,27 @@ pub(super) fn require_landing_within_footprint(
 /// commit names, classified by where it stood at the baseline. A baseline
 /// rename of a task path carries the task's edit, so its destination belongs
 /// to the footprint too.
+///
+/// Every path list is read in Git's quoted spelling, so one path has one
+/// ASCII spelling in each of them whatever bytes name it.
 pub(super) fn drift(
     root: Worktree<'_>,
     upstream_head: &str,
     landing: &str,
     agent_head: &str,
 ) -> Result<Vec<(String, Drift)>, Error> {
-    let landed = read_paths(
+    let landed = read_listing(
         root,
         &[
             "diff",
             "--no-renames",
-            "--name-only",
+            "--name-status",
             upstream_head,
             landing,
         ],
         "read the landing diff",
     )?;
-    let log = required_read(
+    let log = read_listing(
         root,
         &[
             "log",
@@ -125,14 +128,29 @@ pub(super) fn drift(
         &["merge-base", upstream_head, agent_head],
         "read the task merge base",
     )?;
-    let renamed = required_read(
+    let renamed = read_listing(
         root,
-        &["diff", "-M", "--name-status", "-z", &base, upstream_head],
+        &["diff", "-M", "--name-status", &base, upstream_head],
         "read baseline renames",
     )?;
     follow_renames(&mut footprint, &renamed);
-    let drifted = landed.difference(&footprint).cloned().collect::<Vec<_>>();
-    classify(root, upstream_head, &drifted)
+    Ok(classified(&landed)
+        .filter(|(path, _)| !footprint.contains(path))
+        .collect())
+}
+
+/// A `git diff --no-renames --name-status` listing as paths classified by
+/// where each stood at the baseline: an added path was absent there.
+fn classified(name_status: &str) -> impl Iterator<Item = (String, Drift)> + '_ {
+    name_status.lines().filter_map(|line| {
+        let (status, path) = line.split_once('\t')?;
+        let drift = if status == "A" {
+            Drift::AddsToBaseline
+        } else {
+            Drift::RewritesBaseline
+        };
+        Some((path.to_owned(), drift))
+    })
 }
 
 /// One commit and the paths it names in the task history.
@@ -196,52 +214,43 @@ fn attributed_footprint(
     Ok(footprint)
 }
 
-/// Add the destination of every rename in `name_status`, a `git diff
-/// --name-status -z` listing, whose source is in `footprint`.
+/// Add the destination of every rename in `name_status`, a `git diff -M
+/// --name-status` listing, whose source is in `footprint`. A quoted path
+/// escapes its tabs, so a tab always separates fields.
 fn follow_renames(footprint: &mut BTreeSet<String>, name_status: &str) {
-    let mut fields = name_status.split('\0').filter(|field| !field.is_empty());
-    while let Some(status) = fields.next() {
-        let Some(source) = fields.next() else { return };
-        if !status.starts_with('R') {
-            continue;
-        }
-        let Some(destination) = fields.next() else {
-            return;
-        };
-        if footprint.contains(source) {
+    for line in name_status.lines() {
+        let mut fields = line.split('\t');
+        if let (Some(status), Some(source), Some(destination)) =
+            (fields.next(), fields.next(), fields.next())
+            && status.starts_with('R')
+            && footprint.contains(source)
+        {
             footprint.insert(destination.to_owned());
         }
     }
 }
 
 fn read_paths(root: Worktree<'_>, args: &[&str], action: &str) -> Result<BTreeSet<String>, Error> {
-    Ok(required_read(root, args, action)?
+    Ok(read_listing(root, args, action)?
         .lines()
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect())
 }
 
-fn classify(
-    root: Worktree<'_>,
-    upstream_head: &str,
-    drifted: &[String],
-) -> Result<Vec<(String, Drift)>, Error> {
-    drifted
-        .iter()
-        .map(|path| {
-            let probe = run(
-                root,
-                &["cat-file", "-e", &format!("{upstream_head}:{path}")],
-            )?;
-            let drift = if probe.success() {
-                Drift::RewritesBaseline
-            } else {
-                Drift::AddsToBaseline
-            };
-            Ok((path.clone(), drift))
-        })
-        .collect()
+/// A Git path listing, untrimmed, with every path byte outside printable
+/// ASCII quoted whatever `core.quotePath` the repository sets.
+fn read_listing(root: Worktree<'_>, args: &[&str], action: &str) -> Result<String, Error> {
+    let quoted = ["-c", "core.quotePath=true"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>();
+    let output = run(root, &quoted)?;
+    if output.success() {
+        Ok(output.stdout)
+    } else {
+        Err(Error::fault("git::command-failed", output.detail(action)))
+    }
 }
 
 fn drift_refusal(label: &str, upstream_head: &str, classified: &[(String, Drift)]) -> Error {
@@ -301,8 +310,21 @@ fn quoted(classified: &[(String, Drift)], wanted: Drift) -> String {
     classified
         .iter()
         .filter(|(_, drift)| *drift == wanted)
-        .map(|(path, _)| format!(" {}", shell_quote(path)))
+        .map(|(path, _)| format!(" {}", pathspec(path)))
         .collect()
+}
+
+/// One shell word naming the path Git spelled as `path`. Git's C-style quoting
+/// uses exactly the escapes a `$'...'` word reads back, so only its own single
+/// quotes need escaping.
+fn pathspec(path: &str) -> String {
+    match path
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+    {
+        Some(escaped) => format!("$'{}'", escaped.replace('\'', "\\'")),
+        None => shell_quote(path),
+    }
 }
 
 /// Both recoveries, because the boundary cannot tell which one is meant.
@@ -361,7 +383,9 @@ fn integration_remedy(label: &str, task_head: &str, integration: &str) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, attributed_footprint, follow_renames, records};
+    use super::{
+        Drift, Error, attributed_footprint, classified, follow_renames, pathspec, records,
+    };
 
     const BASE: &str = "1111111111111111111111111111111111111111";
     const TASK: &str = "2222222222222222222222222222222222222222";
@@ -437,16 +461,55 @@ mod tests {
 
     #[test]
     fn a_baseline_rename_of_a_task_path_joins_the_footprint() {
-        let mut footprint = ["docs/a.md", "src/lib.rs"].map(str::to_owned).into();
+        let mut footprint = ["\"caf\\303\\251.md\"", "plain.md", "src/lib.rs"]
+            .map(str::to_owned)
+            .into();
         follow_renames(
             &mut footprint,
-            "M\0src/lib.rs\0R091\0docs/a.md\0docs/dir/a.md\0R100\0docs/peer.md\0docs/dir/peer.md\0D\0old.md\0",
+            concat!(
+                "M\tsrc/lib.rs\n",
+                "R091\t\"caf\\303\\251.md\"\tcafe-new.md\n",
+                "R100\tplain.md\t\"r\\303\\251sum\\303\\251.md\"\n",
+                "R100\tdocs/peer.md\tdocs/dir/peer.md\n",
+                "D\t\"\\377old.md\"\n",
+            ),
         );
         assert_eq!(
             footprint,
-            ["docs/a.md", "docs/dir/a.md", "src/lib.rs"]
-                .map(str::to_owned)
-                .into()
+            [
+                "\"caf\\303\\251.md\"",
+                "\"r\\303\\251sum\\303\\251.md\"",
+                "cafe-new.md",
+                "plain.md",
+                "src/lib.rs",
+            ]
+            .map(str::to_owned)
+            .into()
         );
+    }
+
+    #[test]
+    fn a_landed_path_absent_from_the_baseline_adds_to_it() {
+        let landed = classified("A\tnew.md\nM\t\"caf\\303\\251.md\"\nD\tgone.md\nT\tlink\n")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            landed,
+            [
+                ("new.md", Drift::AddsToBaseline),
+                ("\"caf\\303\\251.md\"", Drift::RewritesBaseline),
+                ("gone.md", Drift::RewritesBaseline),
+                ("link", Drift::RewritesBaseline),
+            ]
+            .map(|(path, drift)| (path.to_owned(), drift))
+        );
+    }
+
+    #[test]
+    fn a_git_quoted_path_reads_back_as_one_shell_word() {
+        assert_eq!(
+            pathspec("\"caf\\303\\251 it's\\t.md\""),
+            "$'caf\\303\\251 it\\'s\\t.md'"
+        );
+        assert_eq!(pathspec("plain path.md"), "'plain path.md'");
     }
 }
