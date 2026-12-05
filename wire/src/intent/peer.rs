@@ -25,16 +25,16 @@ pub struct PeerSender {
     pub address: Option<crate::OccupantAddress>,
 }
 
-/// The earlier occupant of a lane that a peer message named, beside the birth
-/// of the occupant that heard it instead.
+/// The code a peer message named its receiving lane by, when it is not the
+/// hearing occupant's own, beside both births.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerAddressed {
-    /// The named occupant's address: its birth on the receiving lane.
+    /// The named code: an earlier occupant's birth on the receiving lane.
     pub address: crate::OccupantAddress,
     /// Commit instant of the named occupant's birth.
     pub born: Instant,
-    /// Commit instant of the receiving occupant's birth on the same lane.
+    /// Commit instant of the hearing occupant's birth on the same lane.
     pub successor_born: Instant,
 }
 

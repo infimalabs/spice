@@ -52,7 +52,6 @@ pub(super) fn report(
             lanes,
             queued,
             resuming,
-            redirected,
             unreached,
             spent,
             rooms,
@@ -63,17 +62,13 @@ pub(super) fn report(
             for lane in lanes {
                 notify_inbox(teller.paths, *lane);
             }
-            let beyond = !rooms.is_empty()
-                || *principals != 0
-                || !queued.is_empty()
-                || !redirected.is_empty();
+            let beyond = !rooms.is_empty() || *principals != 0 || !queued.is_empty();
             if beyond || !lanes.is_empty() {
                 teller.published(
                     &Recorded {
                         rooms,
                         queued,
                         resuming,
-                        redirected,
                         reached: lanes.len() + principals,
                         held_room: *held_room,
                         lines: *lines,
@@ -123,7 +118,6 @@ struct Recorded<'a> {
     rooms: &'a [TaskHandle],
     queued: &'a [OccupantAddress],
     resuming: &'a [OccupantAddress],
-    redirected: &'a [String],
     reached: usize,
     held_room: bool,
     lines: usize,
@@ -231,7 +225,6 @@ impl Teller<'_> {
             rooms,
             queued,
             resuming,
-            redirected,
             reached,
             held_room,
             lines,
@@ -248,9 +241,6 @@ impl Teller<'_> {
         }
         if !resuming.is_empty() {
             let _ = write!(outcome, " resuming [{}]", resuming.join(", "));
-        }
-        if !redirected.is_empty() {
-            let _ = write!(outcome, " redirected [{}]", redirected.join("; "));
         }
         if !rooms.is_empty() || !outcome.is_empty() {
             let _ = writeln!(
@@ -279,7 +269,6 @@ impl Teller<'_> {
                     rooms,
                     queued,
                     resuming,
-                    redirected: redirected.to_vec(),
                     reached,
                     held_room,
                     lines,
@@ -312,11 +301,6 @@ pub(in crate::resident) struct MessageRecordedNotice {
     /// the route's room relationship resumes them to hear.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::resident) resuming: Vec<String>,
-    /// Each route that named an earlier occupant and reached its successor:
-    /// the named address, the address that heard it, and the interval between
-    /// their births.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(in crate::resident) redirected: Vec<String>,
     /// How many named actor endpoints the packet reached.
     pub(in crate::resident) reached: usize,
     /// Some `#TASK` the packet named is the task its author's lane holds.
@@ -330,13 +314,6 @@ impl MessageRecordedNotice {
     /// The notice its author hears.
     pub(in crate::resident) fn text(&self) -> String {
         let mut clauses = Vec::new();
-        if !self.redirected.is_empty() {
-            clauses.push(format!(
-                "reached a later occupant of a lane you addressed by an earlier code: {}; its \
-                 delivery header tells the receiver the same",
-                self.redirected.join("; ")
-            ));
-        }
         if !self.queued.is_empty() {
             clauses.push(format!(
                 "queued for {}; unheard until each lane's next occupant starts; nothing woke anyone",

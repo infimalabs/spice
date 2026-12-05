@@ -663,8 +663,8 @@ struct SteeringSnapshot {
     residency: journal::JournalHead<ResidencyHead>,
 }
 
-/// Who sent one pending peer directive and, for a message that named an
-/// earlier occupant of its lane, whom it named.
+/// Who sent one pending peer directive and, for a message that named its lane
+/// by a code other than the hearing occupant's own, which code it named.
 #[derive(Clone, Copy)]
 struct PeerOrigin {
     sender: wire::intent::PeerSender,
@@ -726,8 +726,8 @@ fn confirmed_recipients(
 }
 
 /// The exact occupant that sent the pending peer directive `head`'s creating
-/// fact opened, when the journal proves one, with the earlier occupant a
-/// redirected message named.
+/// fact opened, when the journal proves one, with the lane code a message
+/// named when it is not the hearing occupant's own.
 ///
 /// A SYN names its authoring occupant. A reply is spoken by whichever
 /// occupant of the answered lane retired the SYN: the reply's cause is that
@@ -749,7 +749,9 @@ fn peer_origin(
         }
         let addressed = message
             .addressed
-            .map(|address| peer_addressed(authority, reader, &message, address))
+            .map(|address| {
+                peer_addressed(authority, reader, message.lane, message.occupant, address)
+            })
             .transpose()?;
         return Ok(Some(PeerOrigin {
             sender: peer_sender(authority, message.from, message.sender),
@@ -757,9 +759,28 @@ fn peer_origin(
         }));
     }
     if let Some(message) = created.fact.read::<wire::body::SteerQueued>() {
-        return Ok((message.directive == head.directive).then(|| PeerOrigin {
+        if message.directive != head.directive {
+            return Ok(None);
+        }
+        let hearer = authority.residency().and_then(|residency| {
+            residency
+                .body()
+                .lanes
+                .iter()
+                .find(|row| row.lane == message.lane)?
+                .occupant
+        });
+        let addressed = hearer
+            .filter(|occupant| {
+                facts.occupant_address(message.lane, *occupant).ok() != Some(message.recipient)
+            })
+            .map(|occupant| {
+                peer_addressed(authority, reader, message.lane, occupant, message.recipient)
+            })
+            .transpose()?;
+        return Ok(Some(PeerOrigin {
             sender: peer_sender(authority, message.from, message.sender),
-            addressed: None,
+            addressed,
         }));
     }
     if created.fact.read::<wire::body::SteerReplied>().is_none() {
@@ -793,13 +814,14 @@ fn peer_origin(
     }))
 }
 
-/// The earlier occupant a redirected message named, with its birth and the
-/// birth of the occupant that heard the message, both proved from the
-/// journal's `lane::started` facts.
+/// The lane code a message named, with its birth and the birth of `hearer`,
+/// the occupant of `lane` that hears it, both proved from the journal's
+/// `lane::started` facts.
 fn peer_addressed(
     authority: &bus::TaskSnapshot,
     reader: &bus::BusReader,
-    message: &wire::body::SteerMessaged,
+    lane: CanonicalUuid,
+    hearer: CanonicalUuid,
     address: wire::OccupantAddress,
 ) -> Result<wire::intent::PeerAddressed, String> {
     let birth = |address| {
@@ -808,14 +830,14 @@ fn peer_addressed(
             .map_err(|error| format!("{error:?}"))?
             .map_err(|refusal| refusal.to_string())
     };
-    let successor = authority
+    let heard = authority
         .facts()
-        .occupant_address(message.lane, message.occupant)
+        .occupant_address(lane, hearer)
         .map_err(|refusal| refusal.to_string())?;
     Ok(wire::intent::PeerAddressed {
         address,
         born: birth(address)?.at,
-        successor_born: birth(successor)?.at,
+        successor_born: birth(heard)?.at,
     })
 }
 

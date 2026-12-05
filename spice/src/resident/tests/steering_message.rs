@@ -948,7 +948,6 @@ fn sent_queued(
         lanes: lanes.iter().map(|lane| test_uuid(*lane)).collect(),
         queued: queued.to_vec(),
         resuming: queued.to_vec(),
-        redirected: Vec::new(),
         unreached: unreached.iter().map(|entry| (*entry).to_owned()).collect(),
         spent: Vec::new(),
         rooms: Vec::new(),

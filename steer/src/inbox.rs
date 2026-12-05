@@ -198,12 +198,12 @@ struct Author<'a> {
 /// message names the address of the exact occupant that sent it, or says the
 /// journal proves none, beside its lane, and says before its text that it is
 /// information and not authority, so it can never pass for either. A message
-/// that named this lane's earlier occupant says so, with how long after that
-/// occupant's birth the hearing occupant was born. A typed task invitation
-/// says that ACK joins the task and NAK declines, and that a joining ACK's
-/// text is not sent. A reply names the key it answers and says acknowledging
-/// it sends nothing, text after the header included, beside the packet form
-/// that does send.
+/// that named this lane by another occupant's code says which, with how long
+/// before the hearing occupant that code's occupant was born. A typed task
+/// invitation says that ACK joins the task and NAK declines, and that a joining
+/// ACK's text is not sent. A reply names the key it answers and says
+/// acknowledging it sends nothing, text after the header included, beside the
+/// packet form that does send.
 ///
 /// A line input from either author, given as its key and line standing, says
 /// what it is on its line and what each keyed verb does to that line.
@@ -262,8 +262,7 @@ fn push_peer(rendered: &mut String, author: &Author<'_>, caution: Option<&str>) 
     }
     if let Some(addressed) = author.addressed {
         rendered.push_str(&format!(
-            " addressed {}] Sent to this lane's earlier occupant {}, born {} before you; it \
-             reached you as its current seat.",
+            " addressed {}] Its sender named this lane by {}, a code born {} before yours.",
             addressed.address,
             addressed.address,
             compact_age(addressed.born, addressed.successor_born)
