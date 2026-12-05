@@ -15,8 +15,8 @@ use crate::composer_history::InputHistory;
 const STORAGE: &str = "spice:input-history:v1";
 
 thread_local! {
-    /// Sends from each lane in this document, which end recall walks begun
-    /// before them.
+    /// Sends from or to each lane in this document, which end recall walks
+    /// begun before them.
     static SENDS: RefCell<BTreeMap<String, u64>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -33,7 +33,7 @@ pub(super) fn entries(lane: &str) -> Vec<String> {
     storage().map_or_else(Vec::new, |storage| restore(&storage).entries(lane).to_vec())
 }
 
-/// Sends from `lane` in this document so far.
+/// Sends from or to `lane` in this document so far.
 pub(super) fn sends(lane: &str) -> u64 {
     SENDS.with(|sends| sends.borrow().get(lane).copied().unwrap_or_default())
 }
