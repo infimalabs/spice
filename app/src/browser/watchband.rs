@@ -1439,6 +1439,6 @@ fn submit_draft(
     if !queue_submission(sender, submissions, submission) {
         return false;
     }
-    crate::browser::input_history::record(lane_key, &typed);
+    crate::browser::input_history::record([lane_key], &typed);
     true
 }

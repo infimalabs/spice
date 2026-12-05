@@ -2,8 +2,9 @@
 //!
 //! Each use reads the stored document afresh and each send writes it back, so
 //! tabs sharing the origin add to one history instead of overwriting it. A
-//! document that is corrupt or beyond the current bounds is replaced by what
-//! [`InputHistory::restore`] keeps of it.
+//! send that reaches several lanes, a broadcast or an Ask, enters each one's
+//! history as if typed there. A document that is corrupt or beyond the
+//! current bounds is replaced by what [`InputHistory::restore`] keeps of it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -37,14 +38,21 @@ pub(super) fn sends(lane: &str) -> u64 {
     SENDS.with(|sends| sends.borrow().get(lane).copied().unwrap_or_default())
 }
 
-/// Record a send from `lane` that carried `texts`.
-pub(super) fn record(lane: &str, texts: &[String]) {
-    SENDS.with(|sends| *sends.borrow_mut().entry(lane.to_owned()).or_default() += 1);
+/// Record a send that carried `texts` from or to each of `lanes`.
+pub(super) fn record<'a>(lanes: impl IntoIterator<Item = &'a str> + Clone, texts: &[String]) {
+    SENDS.with(|sends| {
+        let mut sends = sends.borrow_mut();
+        for lane in lanes.clone() {
+            *sends.entry(lane.to_owned()).or_default() += 1;
+        }
+    });
     let Some(storage) = storage() else {
         return;
     };
     let mut history = restore(&storage);
-    history.record(lane, texts.iter().map(String::as_str));
+    for lane in lanes {
+        history.record(lane, texts.iter().map(String::as_str));
+    }
     let _ = storage.set_item(STORAGE, &history.document());
 }
 
