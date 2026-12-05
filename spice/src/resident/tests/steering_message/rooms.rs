@@ -352,7 +352,6 @@ fn room_routes_record_each_source_once_and_deliver_directed_routes() {
             lanes: lanes.iter().map(|lane| test_uuid(*lane)).collect(),
             queued: queued.to_vec(),
             resuming: queued.to_vec(),
-            redirected: Vec::new(),
             unreached: unreached.to_vec(),
             spent: Vec::new(),
             rooms: vec![room.clone()],
@@ -373,7 +372,7 @@ fn room_routes_record_each_source_once_and_deliver_directed_routes() {
                 &[],
                 &[format!(
                     "{sender} syn::recipient-self \
-                     ({sender} is the authoring occupant's own address)"
+                     ({sender} names the authoring occupant's own lane)"
                 )]
             ),
         ],

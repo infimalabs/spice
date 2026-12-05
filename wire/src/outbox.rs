@@ -283,7 +283,8 @@ pub enum PacketOutcome {
         /// Those `queued` addresses whose vacant lane the route's room
         /// relationship resumes to hear the packet.
         resuming: Vec<OccupantAddress>,
-        /// Explicit redirections to proved successors.
+        /// Notes a released resident recorded for routes that reached a later
+        /// occupant of the lane they named; current residents record none.
         redirected: Vec<String>,
         /// Addresses that received nothing, with native reasons.
         unreached: Vec<String>,

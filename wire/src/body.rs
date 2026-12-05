@@ -301,9 +301,9 @@ impl BodySpan {
 /// address the route named, so rereading the same packet never opens a second
 /// message. The opened directive is ordinary peer steering bound to the
 /// recipient lane, which whichever occupant sits there hears and answers;
-/// answering it replies to `from`. A route naming an earlier occupant of a
-/// lane the residency now seats with a proved successor delivers to that
-/// successor and keeps the named address as `addressed`.
+/// answering it replies to `from`. Any code the recipient lane's occupants were
+/// born with names that lane; a route naming a code other than `occupant`'s own
+/// keeps it as `addressed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SteerMessaged {
@@ -335,9 +335,8 @@ pub struct SteerMessaged {
         deserialize_with = "crate::optional::present"
     )]
     pub room: Option<crate::rooms::RoomAnchor>,
-    /// The earlier address the route named when `occupant` is its proved
-    /// successor on the same lane; absent when the route named `occupant`'s
-    /// own address.
+    /// The code the route named when it is not `occupant`'s own address;
+    /// absent when the route named `occupant`'s own address.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

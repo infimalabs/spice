@@ -592,11 +592,11 @@ pub struct PendingDirective {
         deserialize_with = "crate::optional::present"
     )]
     pub room: Option<TaskHandle>,
-    /// The earlier occupant of this lane a peer message named, when the
-    /// message reached this lane's later occupant instead.
+    /// The code a peer message named this lane by, when it is not the hearing
+    /// occupant's own.
     ///
-    /// Absent on direction that named its seated recipient and on every other
-    /// direction.
+    /// Absent on a message that named its hearing occupant's own code and on
+    /// every other direction.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

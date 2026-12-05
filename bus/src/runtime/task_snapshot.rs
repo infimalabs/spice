@@ -1296,17 +1296,7 @@ impl TaskFacts {
                 lane: birth.lane,
             });
         }
-        let latest = self
-            .indexes
-            .lane_latest
-            .get(&birth.lane)
-            .expect("every recorded birth has a newest lane start");
-        let since = latest.ordinal.saturating_sub(birth.ordinal);
-        Ok(journal::crossing::LaneSelection {
-            lane: birth.lane,
-            code: journal::crossing::OccupantAddress::new(latest.position),
-            since: u32::try_from(since).unwrap_or(u32::MAX),
-        })
+        Ok(journal::crossing::LaneSelection { lane: birth.lane })
     }
 
     pub(super) fn birth_record(

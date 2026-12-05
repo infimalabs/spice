@@ -37,7 +37,6 @@ fn a_packet_reaching_only_peers_receipts_its_author_once() {
     assert_eq!(receipt.header, format!("SYN {first} {second}:"));
     assert_eq!(receipt.reached, 2);
     assert!(receipt.rooms.is_empty() && receipt.queued.is_empty());
-    assert!(receipt.redirected.is_empty());
 
     let (reread, _) = lanes.hear_with(SENDER, author, steering::Refusals::Notify);
     assert_eq!(reread, [Ok(steering::Published::Already)]);

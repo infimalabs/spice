@@ -137,18 +137,15 @@ impl Packet<'_> {
 pub(in crate::resident) enum Published {
     /// The packet committed now: immediate messages to these recipient lanes,
     /// queued routes to these exact historical addresses, and one record in
-    /// each named room. Each `redirected` entry names one address an earlier
-    /// occupant held whose proved successor heard the packet instead, each
-    /// `unreached` entry names one address that received or queued nothing,
-    /// and why, and each `spent` entry names one address the author has no
-    /// call left to, and when it can call again.
+    /// each named room. Each `unreached` entry names one address that received
+    /// or queued nothing, and why, and each `spent` entry names one address the
+    /// author has no call left to, and when it can call again.
     Sent {
         lanes: Vec<CanonicalUuid>,
         queued: Vec<OccupantAddress>,
         /// Those `queued` addresses whose vacant lane the route's room
         /// relationship resumes to hear the packet.
         resuming: Vec<OccupantAddress>,
-        redirected: Vec<String>,
         unreached: Vec<String>,
         spent: Vec<String>,
         rooms: Vec<TaskHandle>,
@@ -577,11 +574,7 @@ impl Sending<'_, '_> {
         let span = self.packet.span();
         let mut branch = |target: &Target, key: &str, admission| {
             branches.push(wire::outbox::Branch {
-                to: wire::outbox::BranchTarget::Lane(
-                    target
-                        .redirected
-                        .map_or(target.recipient, |route| route.successor.address),
-                ),
+                to: wire::outbox::BranchTarget::Lane(target.seat.unwrap_or(target.recipient)),
                 key: key.to_owned(),
                 admission,
             });
@@ -625,7 +618,7 @@ impl Sending<'_, '_> {
                         locus: self.packet.locus,
                         span: span.clone(),
                         room: target.room.clone(),
-                        addressed: target.redirected.map(|route| route.addressed.address),
+                        addressed: target.seat.map(|_| target.recipient),
                         line: Some(line),
                         peer_body: Some(wire::body::PeerBodyKind::Open),
                         covered: Vec::new(),
@@ -690,16 +683,17 @@ struct Target {
     /// Occupant whose current seat admits immediate delivery; absent while the
     /// proved logical lane is vacant.
     occupant: Option<CanonicalUuid>,
-    /// Exact historical address that proved the destination lane.
+    /// Exact code the route named, current or historical, that proved the
+    /// destination lane.
     recipient: OccupantAddress,
+    /// The seated occupant's own address when the route named another of its
+    /// lane's codes.
+    seat: Option<OccupantAddress>,
     directive: CanonicalUuid,
     /// Exact peer-line root the route's input selector linked from.
     parent: Option<CanonicalUuid>,
     /// The room the route's context freezes into its message.
     room: Option<TaskStamp>,
-    /// The earlier occupant the route named, when `occupant` is its proved
-    /// successor on the same lane.
-    redirected: Option<Redirected>,
     /// The start a vacant target's admission committed; absent until
     /// [`admit_idle`] decides it, and on every seated target.
     admission: Option<wire::body::PeerAdmission>,
@@ -726,28 +720,6 @@ struct RouteRefusal {
 impl RouteRefusal {
     fn notice(self) -> String {
         format!("{} {} ({})", self.target, self.reason, self.detail)
-    }
-}
-
-/// A route that named an earlier occupant of a lane and reached its proved
-/// successor there.
-#[derive(Clone, Copy)]
-struct Redirected {
-    addressed: bus::OccupantBirth,
-    successor: bus::OccupantBirth,
-}
-
-impl Redirected {
-    /// What the author hears about this route: the named address, the address
-    /// that heard it, and how long after the named occupant's birth the
-    /// successor was born.
-    fn note(&self) -> String {
-        format!(
-            "{} expired; its lane now seats {}, born {} after it",
-            self.addressed.address,
-            self.successor.address,
-            steer::inbox::compact_age(self.addressed.at, self.successor.at)
-        )
     }
 }
 
@@ -837,45 +809,25 @@ fn seats(lanes: &[wire::LaneResidency], view: &bus::TaskSnapshot) -> Seats {
         .collect()
 }
 
-/// Why a recipient the view neither seats, redirects to a proved successor,
-/// nor admits onto a vacant proved lane cannot hear the packet, led by its
-/// address so a bounded notice still names it. An expired address names the
-/// unproved current seat, or the latest address whose successor birth expired
-/// it once that successor left.
+/// Why a recipient the view neither seats nor admits onto a vacant proved lane
+/// cannot hear the packet, led by its address so a bounded notice still names
+/// it. A proved code fails only through its lane: removed from the residency,
+/// or seating an occupant with no proved address.
 fn unavailable(
     bus: &Bus,
     lanes: &Seats,
-    view: &bus::TaskSnapshot,
     recipient: OccupantAddress,
 ) -> Result<String, Unpublished> {
-    match bus.resolve_occupant(recipient) {
-        Ok(Err(refusal @ bus::AddressRefusal::Expired { birth })) => {
-            let latest = view
-                .facts()
-                .latest_lane_occupant(birth.lane)
-                .and_then(|occupant| view.facts().occupant_address(birth.lane, occupant).ok())
-                .filter(|address| *address != recipient);
-            let now = match lanes.get(&birth.lane) {
-                Some(Some((_, Some(current)))) => format!("its lane seats {current}"),
-                Some(Some((_, None))) => "its lane seats an unproved occupant".to_owned(),
-                Some(None) => latest.map_or_else(
-                    || "its lane is vacant".to_owned(),
-                    |current| format!("its lane is vacant after {current}"),
-                ),
-                None => latest.map_or_else(
-                    || "its lane left the residency".to_owned(),
-                    |current| format!("its lane left the residency after {current}"),
-                ),
-            };
-            Ok(format!("{recipient} {} ({now})", refusal.reason()))
+    Ok(match occupant_birth(bus, recipient)? {
+        Err(refusal) => format!("{recipient} {}", refusal.reason()),
+        Ok(birth) if lanes.contains_key(&birth.lane) => {
+            format!("{recipient} syn::recipient-unproved (its lane seats an unproved occupant)")
         }
-        Ok(Err(refusal)) => Ok(format!("{recipient} {}", refusal.reason())),
-        Ok(Ok(_)) => Ok(format!("{recipient} syn::recipient-unseated")),
-        Err(error) => Err(Unpublished::Failed(store_fault(
-            "steer::address-unreadable",
-            &error.to_string(),
-        ))),
-    }
+        Ok(birth) => format!(
+            "{recipient} {LANE_REMOVED} (lane {} left the residency)",
+            birth.lane
+        ),
+    })
 }
 
 fn unpublished(outcome: Outcome<CommandAnswer>) -> Unpublished {

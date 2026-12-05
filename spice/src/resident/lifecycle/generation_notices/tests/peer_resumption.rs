@@ -305,29 +305,23 @@ fn a_publication_prepared_before_revocation_is_admitted_by_its_commit_cause() {
                 publish(&round, source, &current, true)
             }
         };
-        let expected = match how {
-            Revocation::RecipientGeneration => Vec::new(),
-            _ => vec![round.recipient],
-        };
         match published {
             Ok(Published::Sent {
                 queued, resuming, ..
             }) => {
-                assert_eq!(queued, expected, "{how:?}");
-                assert_eq!(resuming, expected, "{how:?}");
+                assert_eq!(queued, vec![round.recipient], "{how:?}");
+                assert_eq!(resuming, vec![round.recipient], "{how:?}");
             }
             other => panic!("{how:?}: the message still queues: {other:?}"),
         }
-        if !expected.is_empty() {
-            assert!(
-                matches!(
-                    round.admitted(),
-                    Some(wire::body::PeerAdmission::PairToken(spend)) if spend.remaining == 4
-                ),
-                "{how:?}: the ended round admits nothing free"
-            );
-        }
-        assert_eq!(round.seats(), !expected.is_empty(), "{how:?}");
+        assert!(
+            matches!(
+                round.admitted(),
+                Some(wire::body::PeerAdmission::PairToken(spend)) if spend.remaining == 4
+            ),
+            "{how:?}: the ended round admits nothing free"
+        );
+        assert!(round.seats(), "{how:?}");
         round.finish();
     }
 }

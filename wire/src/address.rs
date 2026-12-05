@@ -154,10 +154,6 @@ impl fmt::Display for SeatAddress {
 pub struct LaneSelection {
     /// The canonical lane the code selects.
     pub lane: crate::CanonicalUuid,
-    /// The code the lane shows now: its newest occupant birth.
-    pub code: OccupantAddress,
-    /// How many occupants the lane has started since the selecting code.
-    pub since: u32,
 }
 
 #[cfg(test)]

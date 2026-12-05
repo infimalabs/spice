@@ -109,10 +109,6 @@ pub(super) fn publish_conversation(
             .collect(),
         queued: queued(&targets),
         resuming,
-        redirected: targets
-            .iter()
-            .filter_map(|target| target.redirected.as_ref().map(Redirected::note))
-            .collect(),
         unreached,
         spent,
         rooms: record.rooms.into_iter().map(|(handle, _)| handle).collect(),

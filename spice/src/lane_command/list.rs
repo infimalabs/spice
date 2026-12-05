@@ -41,21 +41,13 @@ pub(super) fn run(
         Outcome::Reply(Reply {
             position,
             body: CommandAnswer::Board(board),
-        }) => {
-            if let Some(LaneListAfter::Code(code)) = options.after
-                && let Some(selection) = board.selected
-                && let Some(notice) = crate::lane_selector::staleness(code, &selection)
-            {
-                eprintln!("{notice}");
-            }
-            match lane_list(&board, &options) {
-                Ok(page) => Outcome::Reply(Reply {
-                    position,
-                    body: page,
-                }),
-                Err(outcome) => outcome,
-            }
-        }
+        }) => match lane_list(&board, &options) {
+            Ok(page) => Outcome::Reply(Reply {
+                position,
+                body: page,
+            }),
+            Err(outcome) => outcome,
+        },
         Outcome::Reply(_) => protocol_fault(
             "lane::list-answer-invalid",
             "lane list board read returned another answer shape",

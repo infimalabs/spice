@@ -37,7 +37,7 @@ fn a_packet_reaches_each_seated_recipient_and_names_each_unavailable_address() {
                 &[FIRST],
                 &[&format!(
                     "{sender} syn::recipient-self \
-                     ({sender} is the authoring occupant's own address)"
+                     ({sender} names the authoring occupant's own lane)"
                 )]
             )),
         ],
@@ -106,14 +106,24 @@ fn a_vacant_lane_inherits_one_unchanged_peer_message_at_each_later_seat() {
     lanes.restart();
     assert_eq!(lanes.pending(FIRST), std::slice::from_ref(&pending));
 
+    // Each later occupant hears the same directive and the code it named.
+    let heard = || {
+        let [mut directive]: [wire::intent::PendingDirective; 1] = lanes
+            .pending(FIRST)
+            .try_into()
+            .expect("one directive stays pending");
+        let addressed = directive.addressed.take();
+        assert_eq!(addressed.map(|addressed| addressed.address), Some(first));
+        directive
+    };
     lanes.renew(FIRST, test_uuid(40));
-    assert_eq!(lanes.pending(FIRST), std::slice::from_ref(&pending));
+    assert_eq!(heard(), pending);
     lanes.declare(FIRST);
-    assert_eq!(lanes.pending(FIRST), std::slice::from_ref(&pending));
+    assert_eq!(heard(), pending);
 
     lanes.vacate(FIRST);
     lanes.renew(FIRST, test_uuid(41));
-    assert_eq!(lanes.pending(FIRST), [pending]);
+    assert_eq!(heard(), pending);
     assert_eq!(
         lanes.queued_messages().len(),
         1,
@@ -167,7 +177,7 @@ fn a_residency_move_between_resolution_and_commit_publishes_to_nobody() {
 }
 
 /// Lane `SECOND` vacated and reseated by a proved successor: the fixture, the
-/// expired first address, the successor's address, and both proved births.
+/// first occupant's historical code, the successor's code, and both births.
 struct Reseated {
     lanes: Lanes,
     expired: OccupantAddress,
@@ -249,18 +259,16 @@ impl Reseated {
     }
 }
 
-/// An expired address whose lane now seats a proved successor reaches that
-/// successor: its directive records the named address, nothing is withheld,
-/// the author hears which route moved, and a reread publishes nothing more. A
-/// still-valid address whose lane is vacant queues instead of following any
-/// future occupant.
+/// A historical code whose lane now seats a proved successor reaches that
+/// successor: its directive records the named code, nothing is withheld or
+/// reported as moved, and a reread publishes nothing more. A code whose lane
+/// is vacant queues on that lane.
 #[test]
-fn an_expired_address_reaches_the_proved_successor_its_lane_seats_now() {
+fn a_historical_code_reaches_the_occupant_its_lane_seats_now() {
     let fixture = Reseated::new("syn-renewed");
     let Reseated {
         lanes,
         expired,
-        current,
         renewed,
         ..
     } = &fixture;
@@ -274,10 +282,6 @@ fn an_expired_address_reaches_the_proved_successor_its_lane_seats_now() {
             lanes: vec![test_uuid(SECOND)],
             queued: vec![first],
             resuming: vec![first],
-            redirected: vec![format!(
-                "{expired} expired; its lane now seats {current}, born {} after it",
-                fixture.interval()
-            )],
             unreached: Vec::new(),
             spent: Vec::new(),
             rooms: Vec::new(),
@@ -288,7 +292,7 @@ fn an_expired_address_reaches_the_proved_successor_its_lane_seats_now() {
     );
     assert!(
         lanes.withheld().is_empty(),
-        "a redirected route withholds nothing"
+        "a historical code withholds nothing"
     );
     let [(_, message)] = lanes.messages().try_into().expect("one message delivers");
     assert_eq!(message.occupant, *renewed);
@@ -301,10 +305,10 @@ fn an_expired_address_reaches_the_proved_successor_its_lane_seats_now() {
     fixture.lanes.finish();
 }
 
-/// One packet naming an earlier code and the current code of one seat opens
+/// One packet naming an earlier code and the current code of one lane opens
 /// one directive through its first route and refuses only the later alias.
 #[test]
-fn two_codes_for_one_seat_refuse_only_the_later_alias() {
+fn two_codes_for_one_lane_refuse_only_the_later_alias() {
     let fixture = Reseated::new("syn-renewed-repeated");
     let Reseated {
         lanes,
@@ -319,13 +323,10 @@ fn two_codes_for_one_seat_refuse_only_the_later_alias() {
             lanes: vec![test_uuid(SECOND)],
             queued: Vec::new(),
             resuming: Vec::new(),
-            redirected: vec![format!(
-                "{expired} expired; its lane now seats {current}, born {} after it",
-                fixture.interval()
-            )],
             unreached: vec![format!(
-                "{current} syn::recipient-same-seat \
-                 ({expired} and {current} both name the seat {current} holds)"
+                "{current} syn::recipient-same-lane \
+                 ({expired} and {current} both name lane {})",
+                test_uuid(SECOND)
             )],
             spent: Vec::new(),
             rooms: Vec::new(),
@@ -377,18 +378,18 @@ fn an_earlier_code_of_the_authors_own_lane_is_a_self_recipient() {
         resolved,
         Err(steering::Unpublished::Refused {
             reason: "syn::recipient-self".to_owned(),
-            detail: format!("{earlier} is an earlier address of the authoring occupant's own lane"),
+            detail: format!("{earlier} names the authoring occupant's own lane"),
         })
     );
     assert!(lanes.messages().is_empty());
     lanes.finish();
 }
 
-/// The successor's inbox projects the named earlier address with both births
-/// and renders it in the redirected directive's header; a directly addressed
-/// directive on the same lane renders its ordinary header.
+/// The successor's inbox projects the named historical code with both births
+/// and renders it in that directive's header; a directive that named the
+/// successor's own code renders its ordinary header.
 #[test]
-fn a_redirected_message_tells_its_receiver_whom_it_named() {
+fn a_message_tells_its_receiver_which_lane_code_it_named() {
     let fixture = Reseated::new("syn-renewed-receiver");
     let Reseated {
         lanes,
@@ -398,7 +399,7 @@ fn a_redirected_message_tells_its_receiver_whom_it_named() {
     } = &fixture;
     fixture
         .publish(0, &[*expired], "renewed")
-        .expect("the earlier code redirects");
+        .expect("the earlier code delivers");
     fixture
         .publish(11, &[*current], "direct")
         .expect("the current code delivers");
@@ -418,7 +419,7 @@ fn a_redirected_message_tells_its_receiver_whom_it_named() {
             }),
             None,
         ],
-        "only the redirected directive names the earlier occupant"
+        "only the directive that named another code carries it"
     );
     let rendered = steer::inbox::render_pending(
         &"1kQnrzNZx".parse().expect("fixture seal"),
@@ -428,8 +429,8 @@ fn a_redirected_message_tells_its_receiver_whom_it_named() {
     );
     assert!(
         rendered.contains(&format!(
-            " addressed {expired}] Sent to this lane's earlier occupant {expired}, born {} \
-             before you;",
+            " addressed {expired}] Its sender named this lane by {expired}, a code born {} \
+             before yours.",
             fixture.interval()
         )),
         "{rendered}"
@@ -442,10 +443,11 @@ fn a_redirected_message_tells_its_receiver_whom_it_named() {
     fixture.lanes.finish();
 }
 
-/// Once the successor departs too, the older address stays expired and names
-/// that successor; only the latest address queues against the vacant lane.
+/// Once the successor departs too, every code the lane has shown queues on the
+/// vacant lane; the first route wins, a later alias refuses, and the next
+/// occupant hears which code the sender named.
 #[test]
-fn a_successor_departure_does_not_revive_an_older_address() {
+fn a_historical_code_queues_on_its_lane_after_later_occupants_leave() {
     let fixture = Reseated::new("syn-renewed-departed");
     let Reseated {
         lanes,
@@ -460,27 +462,37 @@ fn a_successor_departure_does_not_revive_an_older_address() {
         resolved,
         Ok(sent_queued(
             &[],
-            &[*current],
+            &[*expired],
             &[&format!(
-                "{expired} address::expired (its lane is vacant after {current})"
+                "{current} syn::recipient-same-lane ({expired} and {current} both name lane {})",
+                test_uuid(SECOND)
             )]
         )),
     );
-    assert!(
-        lanes
-            .queued_messages()
-            .iter()
-            .any(|(_, queued)| queued.recipient == *current),
-        "only the latest address can queue against the vacant lane"
+    let queued = lanes.queued_messages();
+    let [(_, message)] = queued.as_slice() else {
+        panic!("one queued directive binds the vacant lane: {queued:?}")
+    };
+    assert_eq!(message.recipient, *expired);
+
+    let next = test_uuid(41);
+    lanes.renew(SECOND, next);
+    let pending = lanes.pending(SECOND);
+    let [directive] = pending.as_slice() else {
+        panic!("the next occupant hears the queued directive: {pending:?}")
+    };
+    assert_eq!(
+        directive.addressed.map(|addressed| addressed.address),
+        Some(*expired)
     );
     fixture.lanes.finish();
 }
 
-/// An expired address whose lane now seats an occupant the journal proves no
-/// birth for still receives nothing: the redirect follows only a proved
-/// successor, and the author hears the same refusal as before.
+/// A historical code whose lane now seats an occupant the journal proves no
+/// birth for receives nothing: delivery follows only a proved occupant, and
+/// the author hears that the lane's seat is unproved.
 #[test]
-fn an_expired_address_never_follows_an_unproved_successor() {
+fn a_historical_code_never_reaches_an_unproved_occupant() {
     let lanes = Lanes::new("syn-unproved-successor");
     let second = lanes.address(SECOND);
     lanes.vacate(SECOND);
@@ -515,7 +527,7 @@ fn an_expired_address_never_follows_an_unproved_successor() {
             &resolved,
             Err(steering::Unpublished::Refused { reason, detail })
                 if reason == "syn::recipient-unavailable"
-                    && detail.contains(&format!("{second} address::expired"))
+                    && detail.contains(&format!("{second} syn::recipient-unproved"))
         ),
         "{resolved:?}"
     );

@@ -12,7 +12,6 @@ impl Published {
                 lanes,
                 queued,
                 resuming,
-                redirected,
                 unreached,
                 spent,
                 rooms,
@@ -23,7 +22,7 @@ impl Published {
                 lanes: lanes.clone(),
                 queued: queued.clone(),
                 resuming: resuming.clone(),
-                redirected: redirected.clone(),
+                redirected: Vec::new(),
                 unreached: unreached.clone(),
                 spent: spent.clone(),
                 rooms: rooms.clone(),
@@ -441,10 +440,6 @@ fn publish_message(
             .collect(),
         queued: queued(&targets),
         resuming,
-        redirected: targets
-            .iter()
-            .filter_map(|target| target.redirected.as_ref().map(Redirected::note))
-            .collect(),
         unreached,
         spent,
         held_room,
@@ -610,12 +605,13 @@ fn resolve_rooms(
 }
 
 /// Each directed route's target, in route order, and why each invalid,
-/// unproved, removed, or expired address receives nothing. A proved address
-/// whose birth lane is currently vacant opens a lane-scoped queued directive;
-/// one whose birth lane now seats a later proved occupant delivers to that
-/// occupant, keeping the named address beside the route. A route resolving
-/// onto the author's own lane refuses independently. The first route to a
-/// seat wins and each later alias of that seat refuses independently.
+/// unproved, removed, or unlaunchable address receives nothing. Every code a
+/// lane's occupants were born with names that lane: a seated lane delivers to
+/// its proved occupant, keeping the named code beside the route when it is not
+/// that occupant's own, and a vacant lane opens one lane-scoped queued
+/// directive. A route resolving onto the author's own lane refuses
+/// independently. The first route to a lane wins and each later code for that
+/// lane refuses independently.
 pub(super) fn resolve_targets(
     bus: &Bus,
     residency: &[wire::LaneResidency],
@@ -638,82 +634,63 @@ pub(super) fn resolve_targets(
     let mut refused = Vec::new();
     for ((recipient, context, parent), directive) in directed.iter().zip(identities) {
         let room = context_room(context.as_ref());
-        let target = |lane, occupant, redirected| Target {
+        let target = |lane, occupant, seat| Target {
             lane,
             occupant,
             recipient: *recipient,
+            seat,
             directive: *directive,
             parent: *parent,
             room: room.clone(),
-            redirected,
             admission: None,
         };
         let candidate = if let Some((lane, occupant)) = seated.get(recipient) {
             target(*lane, Some(*occupant), None)
         } else {
             let Ok(birth) = occupant_birth(bus, *recipient)? else {
-                unreached.push(unavailable(bus, &lanes, view, *recipient)?);
+                unreached.push(unavailable(bus, &lanes, *recipient)?);
                 continue;
             };
-            let vacant = lanes.get(&birth.lane).is_some_and(Option::is_none)
-                && view.facts().latest_lane_occupant(birth.lane) == Some(birth.occupant);
-            if vacant {
-                let row = residency
-                    .iter()
-                    .find(|row| row.lane == birth.lane)
-                    .expect("a resolved vacant lane remains in its residency");
-                if let Err(failure) = lane_capability(row) {
-                    let (_, detail) = describe(&typed_outcome(failure));
-                    unlaunchable.push(format!("{recipient} {UNLAUNCHABLE} ({detail})"));
+            match lanes.get(&birth.lane) {
+                Some(Some((occupant, Some(address)))) => {
+                    target(birth.lane, Some(*occupant), Some(*address))
+                }
+                Some(None) => {
+                    let row = residency
+                        .iter()
+                        .find(|row| row.lane == birth.lane)
+                        .expect("a resolved vacant lane remains in its residency");
+                    if let Err(failure) = lane_capability(row) {
+                        let (_, detail) = describe(&typed_outcome(failure));
+                        unlaunchable.push(format!("{recipient} {UNLAUNCHABLE} ({detail})"));
+                        continue;
+                    }
+                    target(birth.lane, None, None)
+                }
+                Some(Some((_, None))) | None => {
+                    unreached.push(unavailable(bus, &lanes, *recipient)?);
                     continue;
                 }
-                target(birth.lane, None, None)
-            } else if let Some(successor) = successor_seat(bus, &lanes, &birth)? {
-                let redirected = Redirected {
-                    addressed: birth,
-                    successor,
-                };
-                target(birth.lane, Some(successor.occupant), Some(redirected))
-            } else {
-                unreached.push(unavailable(bus, &lanes, view, *recipient)?);
-                continue;
             }
         };
         if candidate.lane == author {
-            let detail = if candidate.redirected.is_some() {
-                format!(
-                    "{} is an earlier address of the authoring occupant's own lane",
-                    candidate.recipient
-                )
-            } else {
-                format!(
-                    "{} is the authoring occupant's own address",
-                    candidate.recipient
-                )
-            };
             refused.push(RouteRefusal {
                 target: candidate.recipient.to_string(),
                 reason: "syn::recipient-self".to_owned(),
-                detail,
+                detail: format!(
+                    "{} names the authoring occupant's own lane",
+                    candidate.recipient
+                ),
             });
             continue;
         }
-        let repeated = candidate.occupant.and_then(|occupant| {
-            targets
-                .iter()
-                .find(|target| target.lane == candidate.lane && target.occupant == Some(occupant))
-        });
-        if let Some(first) = repeated {
-            let current = [first, &candidate]
-                .into_iter()
-                .find_map(|named| named.redirected.map(|route| route.successor.address))
-                .unwrap_or(candidate.recipient);
+        if let Some(first) = targets.iter().find(|target| target.lane == candidate.lane) {
             refused.push(RouteRefusal {
                 target: candidate.recipient.to_string(),
-                reason: "syn::recipient-same-seat".to_owned(),
+                reason: "syn::recipient-same-lane".to_owned(),
                 detail: format!(
-                    "{} and {} both name the seat {current} holds",
-                    first.recipient, candidate.recipient
+                    "{} and {} both name lane {}",
+                    first.recipient, candidate.recipient, candidate.lane
                 ),
             });
             continue;
@@ -728,23 +705,6 @@ pub(super) fn resolve_targets(
     })
 }
 
-/// The proved occupant now seated on an expired address's birth lane, when the
-/// residency seats one with a proved address of its own.
-fn successor_seat(
-    bus: &Bus,
-    lanes: &Seats,
-    birth: &bus::OccupantBirth,
-) -> Result<Option<bus::OccupantBirth>, Unpublished> {
-    let Some(Some((occupant, Some(address)))) = lanes.get(&birth.lane) else {
-        return Ok(None);
-    };
-    if *occupant == birth.occupant {
-        return Ok(None);
-    }
-    Ok(occupant_birth(bus, *address)?
-        .ok()
-        .filter(|successor| successor.lane == birth.lane && successor.occupant == *occupant))
-}
 /// Stage one `room::messaged` record of the packet in each room, naming the
 /// directives its delivered or queued routes into that room opened.
 pub(super) fn stage_rooms(

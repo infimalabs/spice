@@ -148,16 +148,12 @@ fn every_occupant_code_selects_its_lane_through_vacancy_and_until_removal() {
     let successor = start(&bus, epoch, first.lane, uuid(9_001));
     let latest = start(&bus, epoch, first.lane, uuid(9_002));
 
-    // Every code the first lane has shown selects it, counting the occupants
-    // started since, and each reports the newest code.
-    for (code, since) in [(original, 2), (successor, 1), (latest, 0)] {
+    // Every code the first lane has shown selects it, however many occupants
+    // started since.
+    for code in [original, successor, latest] {
         assert_eq!(
             selected(&bus, epoch, code),
-            LaneSelection {
-                lane: first.lane,
-                code: latest,
-                since,
-            }
+            LaneSelection { lane: first.lane }
         );
     }
     assert_eq!(selected(&bus, epoch, neighbor).lane, second.lane);
@@ -175,14 +171,9 @@ fn every_occupant_code_selects_its_lane_through_vacancy_and_until_removal() {
     });
     assert_eq!(shown(&bus, first.lane), Some(latest));
     assert_eq!(selected(&bus, epoch, original).lane, first.lane);
-    assert_eq!(selected(&bus, epoch, latest).since, 0);
     assert_eq!(
         selected_after(&bus, epoch, original),
-        LaneSelection {
-            lane: first.lane,
-            code: latest,
-            since: 2,
-        }
+        LaneSelection { lane: first.lane }
     );
 
     // A lane may target another lane, not only the operator.
