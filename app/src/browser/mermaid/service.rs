@@ -1,7 +1,7 @@
 //! Page-local singleton scheduling. Cancellation drops subscribers, not running JS.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 
 use gloo_timers::callback::Timeout;
@@ -11,9 +11,6 @@ use super::Theme;
 use super::frame::{Frame, document_route};
 
 const SOURCE_UNITS: usize = 50_000;
-const QUEUE_JOBS: usize = 16;
-const QUEUE_BYTES: usize = 1024 * 1024;
-const SUBSCRIBERS: usize = 64;
 const CACHE_ENTRIES: usize = 32;
 const CACHE_BYTES: usize = 16 * 1024 * 1024;
 const COALESCE_MILLIS: u32 = 80;
@@ -28,7 +25,7 @@ pub(super) struct Render {
 pub(super) type Outcome = Result<Render, AttrValue>;
 pub(super) type Shared = Rc<RefCell<Service>>;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Key {
     pub(super) kind: super::RenderKind,
     pub(super) source: AttrValue,
@@ -38,7 +35,6 @@ pub(super) struct Key {
 }
 
 pub(super) struct Subscriber {
-    pub(super) id: u32,
     pub(super) host: web_sys::Element,
     pub(super) revision: AttrValue,
     pub(super) callback: Callback<Outcome>,
@@ -71,7 +67,7 @@ impl Subscriber {
 pub(super) struct Job {
     pub(super) id: u32,
     pub(super) key: Key,
-    pub(super) subscribers: Vec<Subscriber>,
+    subscribers: BTreeMap<u32, Subscriber>,
     pub(super) decoding: Option<super::frame::DecodedImage>,
 }
 
@@ -80,7 +76,10 @@ pub(super) struct Service {
     pub(super) channel: String,
     pub(super) frame: Option<Frame>,
     pub(super) active: Option<Job>,
-    queue: VecDeque<Job>,
+    // Pending jobs belong to mounted consumers. Their first subscriber's ID
+    // orders them; the key index lets later subscribers share the same job.
+    queue: BTreeMap<u32, Job>,
+    queued_keys: HashMap<Key, u32>,
     cache: VecDeque<(Key, Render)>,
     cache_bytes: usize,
     serial: u32,
@@ -91,12 +90,13 @@ pub(super) struct Service {
 pub(super) struct Lease {
     service: Weak<RefCell<Service>>,
     id: u32,
+    job: u32,
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(service) = self.service.upgrade() {
-            service.borrow_mut().cancel(self.id);
+            service.borrow_mut().cancel(self.job, self.id);
         }
     }
 }
@@ -121,7 +121,8 @@ impl Service {
             channel,
             frame: None,
             active: None,
-            queue: VecDeque::new(),
+            queue: BTreeMap::new(),
+            queued_keys: HashMap::new(),
             cache: VecDeque::new(),
             cache_bytes: 0,
             serial: 0,
@@ -162,15 +163,14 @@ impl Service {
             node_ids,
         };
         let subscriber = Subscriber {
-            id,
             host,
             revision,
             callback,
         };
-        // Rejection must not drop a lease while the mutable service borrow is held.
-        let lease = || Lease {
+        let lease = |job| Lease {
             service: Rc::downgrade(shared),
             id,
+            job,
         };
         if let Some(index) = service.cache.iter().position(|(cached, _)| *cached == key) {
             let entry = service.cache.remove(index).expect("located cache entry");
@@ -178,63 +178,68 @@ impl Service {
             service.cache.push_back(entry);
             drop(service);
             subscriber.deliver(Ok(render));
-            return Ok(lease());
+            return Ok(lease(id));
         }
-        service.prune();
-        let subscribers = service
-            .queue
-            .iter()
-            .chain(service.active.iter())
-            .map(|job| job.subscribers.len())
-            .sum::<usize>();
-        if subscribers >= SUBSCRIBERS {
-            return Err("Renderer has 64 pending subscribers; retry when it is idle".into());
-        }
-        if let Some(job) = service.active.as_mut().filter(|job| job.key == key) {
-            job.subscribers.push(subscriber);
-        } else if let Some(job) = service.queue.iter_mut().find(|job| job.key == key) {
-            job.subscribers.push(subscriber);
-        } else {
-            let bytes = service
-                .queue
-                .iter()
-                .map(|job| job.key.source.len())
-                .sum::<usize>();
-            if service.queue.len() >= QUEUE_JOBS || bytes + key.source.len() > QUEUE_BYTES {
-                return Err("Render queue is full; retry when it is idle".into());
-            }
-            service.queue.push_back(Job {
-                id,
-                key,
-                subscribers: vec![subscriber],
-                decoding: None,
-            });
-        }
+        let job = service.enqueue(key, id, subscriber);
         drop(service);
         Self::schedule(shared);
-        Ok(lease())
+        Ok(lease(job))
     }
 
-    fn prune(&mut self) {
-        for job in self.queue.iter_mut().chain(self.active.iter_mut()) {
-            job.subscribers.retain(Subscriber::attached);
+    fn enqueue(&mut self, key: Key, id: u32, subscriber: Subscriber) -> u32 {
+        if let Some(job) = self.active.as_mut().filter(|job| job.key == key) {
+            job.subscribers.insert(id, subscriber);
+            return job.id;
         }
-        self.queue.retain(|job| !job.subscribers.is_empty());
-    }
-
-    fn cancel(&mut self, id: u32) {
-        for job in self.queue.iter_mut().chain(self.active.iter_mut()) {
-            job.subscribers.retain(|subscriber| subscriber.id != id);
+        if let Some(&job) = self.queued_keys.get(&key) {
+            self.queue
+                .get_mut(&job)
+                .expect("indexed pending render")
+                .subscribers
+                .insert(id, subscriber);
+            return job;
         }
-        self.queue.retain(|job| !job.subscribers.is_empty());
+        self.queued_keys.insert(key.clone(), id);
+        self.queue.insert(
+            id,
+            Job {
+                id,
+                key,
+                subscribers: BTreeMap::from([(id, subscriber)]),
+                decoding: None,
+            },
+        );
+        id
     }
 
-    pub(super) fn schedule(shared: &Shared) {
+    fn cancel(&mut self, job_id: u32, id: u32) {
+        if let Some(job) = self.active.as_mut().filter(|job| job.id == job_id) {
+            job.subscribers.remove(&id);
+        } else if let Some(job) = self.queue.get_mut(&job_id) {
+            job.subscribers.remove(&id);
+            if job.subscribers.is_empty() {
+                self.queued_keys.remove(&job.key);
+                self.queue.remove(&job_id);
+            }
+        }
+    }
+
+    fn next_job(&mut self) -> Option<Job> {
+        while let Some((_, job)) = self.queue.pop_first() {
+            self.queued_keys.remove(&job.key);
+            if Self::has_subscribers(&job) {
+                return Some(job);
+            }
+        }
+        None
+    }
+
+    fn schedule(shared: &Shared) {
         let mut service = shared.borrow_mut();
-        service.prune();
-        if service.queue.is_empty() || service.active.is_some() || service.dispatch.is_some() {
+        if service.active.is_some() || service.dispatch.is_some() {
             return;
         }
+        // Coalesce mounts before starting; replies advance the backlog directly.
         let weak = Rc::downgrade(shared);
         service.dispatch = Some(Timeout::new(COALESCE_MILLIS, move || {
             if let Some(shared) = weak.upgrade() {
@@ -246,7 +251,6 @@ impl Service {
     fn pump(shared: &Shared) {
         let mut service = shared.borrow_mut();
         service.dispatch = None;
-        service.prune();
         if service.queue.is_empty() || service.active.is_some() {
             return;
         }
@@ -266,11 +270,15 @@ impl Service {
         if !service.frame.as_ref().is_some_and(|frame| frame.ready) {
             return;
         }
-        service.active = service.queue.pop_front();
-        let result = service.frame.as_ref().expect("loaded renderer").send(
-            service.active.as_ref().expect("queued render"),
-            &service.channel,
-        );
+        service.active = service.next_job();
+        let Some(job) = &service.active else {
+            return;
+        };
+        let result = service
+            .frame
+            .as_ref()
+            .expect("loaded renderer")
+            .send(job, &service.channel);
         if result.is_err() {
             drop(service);
             Self::fail(shared, "Could not send content to its renderer");
@@ -300,11 +308,11 @@ impl Service {
             service.deadline = None;
         }
         drop(service);
-        Self::schedule(shared);
+        Self::pump(shared);
     }
 
     pub(super) fn has_subscribers(job: &Job) -> bool {
-        job.subscribers.iter().any(Subscriber::attached)
+        job.subscribers.values().any(Subscriber::attached)
     }
 
     pub(super) fn finish(shared: &Shared, id: u32, outcome: Outcome) {
@@ -323,10 +331,10 @@ impl Service {
             service.cache(job.key, render.clone());
         }
         drop(service);
-        for subscriber in job.subscribers {
+        for subscriber in job.subscribers.into_values() {
             subscriber.deliver(outcome.clone());
         }
-        Self::schedule(shared);
+        Self::pump(shared);
     }
 
     fn cache(&mut self, key: Key, render: Render) {
@@ -354,12 +362,13 @@ impl Service {
         service.frame = None;
         service.cache.clear();
         service.cache_bytes = 0;
+        service.queued_keys.clear();
         let active = service.active.take();
         let queue = std::mem::take(&mut service.queue);
         drop(service);
         let error = AttrValue::from(reason);
-        for job in active.into_iter().chain(queue) {
-            for subscriber in job.subscribers {
+        for job in active.into_iter().chain(queue.into_values()) {
+            for subscriber in job.subscribers.into_values() {
                 subscriber.deliver(Err(error.clone()));
             }
         }
