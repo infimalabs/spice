@@ -80,7 +80,8 @@ therefore leave a task unplaced even when preview names a topic. The group
 numbers in a preview are local to the lineage, not durable topic IDs. Below
 its proposal, a preview lists each group on the seat's path, outermost first,
 with its heaviest words that some member wrote, in the order that group's
-segment is named from; a word the previewed title or pitch wrote is marked.
+segment is named from; a word is marked only if the title or pitch wrote the
+displayed spelling, not just another form of it.
 
 The proposal is read from the seat the tree forecasts and carries one topic
 segment for each group on the seat's path, outermost first. A group is named

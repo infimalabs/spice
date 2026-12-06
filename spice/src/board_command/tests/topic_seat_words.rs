@@ -47,7 +47,7 @@ fn a_preview_names_each_level_from_its_listed_words_and_marks_its_own() {
     let tree = TopicTree::default();
     tree.update(&bus.task_snapshot().unwrap());
     let (title, pitch) = (
-        "Rotate the signing key in the hardware vault",
+        "Rotate the signing key in the hardware vaults",
         "Rotate the signing key before it expires.",
     );
     let Outcome::Reply(Reply {
@@ -96,8 +96,12 @@ fn a_preview_names_each_level_from_its_listed_words_and_marks_its_own() {
     }
     assert_eq!(segments.next(), None, "every segment is accounted for");
     assert!(
-        (grouping.seat_words.iter().flatten()).any(|word| !word.own),
-        "a word only the companions wrote is listed unmarked"
+        grouping
+            .seat_words
+            .iter()
+            .flatten()
+            .any(|word| word.word == "vault" && !word.own),
+        "the companion's `vault` is listed but the preview only wrote `vaults`"
     );
     clean(&root, bus);
 }
