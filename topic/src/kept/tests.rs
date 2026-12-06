@@ -309,8 +309,8 @@ fn a_seat_three_groups_deep_is_named_at_every_level_within_the_group_above() {
 #[test]
 fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
     // Three python rows outweigh one readme row in the seat; an arrival that
-    // resembles only the readme row is named by it, one that matches a
-    // python row by the seat as a whole.
+    // resembles only the readme row is named by it, while one that matches a
+    // python row or resembles no member is named by the seat as a whole.
     let prepare = |at: usize, text: &str| {
         prepare_fields(&format!("task{at}"), [&[text.into()], &[], &[], &[]])
     };
@@ -339,23 +339,28 @@ fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
     ]);
     let seat = &partition[&path];
     let rank = |words: &[String], word: &str| words.iter().position(|held| held == word);
-    for (text, weak) in [
+    for (text, weighted) in [
         (
             "storage disk readme checkout guide notes walkthrough onboarding tutorial handbook",
             true,
         ),
         ("storage disk python retire sheets", false),
+        ("zebra quokka walrus", false),
     ] {
         let row = prepare(at, text);
         let nearest = (tree.likeness(&row, &partition, &path, |at| seat.contains(&at)))
             .map(|(_, score)| score)
             .fold(0., f64::max);
-        assert_eq!(nearest < WEAK_FIT, weak, "{text}: nearest {nearest}");
+        assert_eq!(
+            nearest > 0. && nearest < WEAK_FIT,
+            weighted,
+            "{text}: nearest {nearest}"
+        );
         let named = tree.seat_words(&row, &partition);
         let [first, above, leaf] = named.as_slice() else {
             panic!("{text}: one group per level")
         };
-        assert_eq!(first.words[0], "storage");
+        assert_eq!(first.words[0], "storage", "{text}");
         let mut after = tree.clone();
         after.push(row.clone());
         assert_eq!(
@@ -366,7 +371,7 @@ fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
         let whole = ranked_held(&after, &leaf.members, &above.members);
         assert!(rank(&whole, "python") < rank(&whole, "readme"));
         let words: Vec<String> = leaf.words.iter().map(|&word| word.to_owned()).collect();
-        if weak {
+        if weighted {
             assert!(rank(&words, "readme") < rank(&words, "python"), "{words:?}");
         } else {
             assert_eq!(words, whole);

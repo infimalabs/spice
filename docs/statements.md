@@ -92,13 +92,12 @@ segments of one topic, and a group no written word can name ends the topic at
 the segment above it. The arriving statement is a member of every one of
 these fits, and a statement its arrival pushes out of the window is in none.
 When the seat is at least two levels deep and the arriving statement's
-likeness to every other statement in it is below 0.25, the seat's own segment
-is instead weighed by resemblance: each member's words count by the square of
-its likeness to the arrival, and the arrival's own by the square of its
-nearest member's. A loosely seated statement is then named by the members it
-resembles rather than by the seat as a whole; that word may still be one only
-those members wrote. Groups above the seat are named as before.
-The engine
+likeness to every other statement in it is above zero but below 0.25, the
+seat's own segment counts each member's words by the square of its likeness to
+the arrival, and the arrival's by the square of its nearest member's. A loosely
+seated statement is thus named by the members it resembles, possibly by a word
+only they wrote; one resembling none of them, and every group above the seat,
+is named as before. The engine
 matches plural forms as one word, so a name is spelled as a member wrote it; a
 form nobody wrote names nothing. Where the spelling a group wrote names no
 topic at that place but another spelling of the same word does, the proposal
@@ -113,8 +112,8 @@ tail consumes the longest exact overlap with the end of the proposal, once:
 
 A topic with an authored description (`spice topic describe`) is a fixed
 point. The worker seats every public description before replaying statements.
-These fixed seats do not consume the 256 statement seats, and rolling the
-window never evicts them. A statement seated with a description is proposed
+They take none of the 256 statement seats, and the rolling window never
+evicts them. A statement seated with a description is proposed
 that topic. If several descriptions share the seat, the one most similar
 in the fit over its parent wins; equal likeness is resolved in topic path order.
 After a description changes, preview reports
@@ -140,8 +139,8 @@ at most 1,024 eligible arrivals from one board-wide arrival index. Without a
 completed tree, preview returns `topic::preview-catching-up` and inferred
 placement returns no pick. Explicit filing does not wait. Later journal
 changes are batched by the worker; a reader keeps its complete tree until its
-decision finishes, even when the worker publishes a replacement. Restart
-changes no durable filing. A stale projection cannot authorize a filing.
+decision finishes, even when the worker publishes a replacement. A stale
+projection cannot authorize a filing.
 
 A forecast can reuse the last complete tree. The resident checks the journal
 delta, not elapsed seconds. It examines at most one window (256 positions
@@ -167,17 +166,14 @@ neither affect word weights nor compete. The strongest match in the direct
 seat minus the strongest elsewhere in that parent is the lead, in whole
 percentage points. A missing match counts as zero. A lead below the setting
 leaves the task unplaced with `task::placement-weak-match`. A value of 1
-requires the seat to hold the
-nearer neighbour, so a statement that joined no group, which would start a
-topic of its own, is not filed automatically; this is not a probability or
-a quota. Explicit topics, parent inheritance, configured unmatched intake
-and manual `task place --apply` retain their existing rules.
+requires the seat to hold the nearer neighbour, so a statement that joined no
+group is not filed automatically. Explicit topics, parent inheritance,
+configured unmatched intake and manual `task place --apply` retain their
+existing rules.
 
 Approval stores journal node identities, not group numbers. Rebuilding the
 tree changes no existing filing. Moving a durable topic remains an explicit
-operator operation. An automatic route uses its existing command authority;
-it does not waive membership, drive or source checks.
-
+operator operation.
 
 Board replies carry the authoritative projection barrier captured before row
 filtering, covering task statements, workflows and topic metadata.
@@ -190,8 +186,8 @@ changes no phase or claim; `spice task file` advances a placed draft.
 
 An undecided creation preserves its authored tail in a submitted draft, with
 `task::placement-required` in its receipt. In draft, `task modify --topic`
-stores a relative tail or places at a complete topic; `task place` previews
-and applies for both placed and unplaced rows. The
+stores a relative tail or places at a complete topic, and `task place` works
+as above. The
 [phase-zero validator](#phases-and-the-draft) owns placement at activation;
 ownership, carried claims and answer handles then use the resolved topic.
 
@@ -368,8 +364,6 @@ substantive route, and Plan and Design admit only their typed routes with
 draft prepended. No plan phase is prepended for a creation without
 acceptance: the draft holder's contract is to make acceptance explicit or link
 accepted work.
-
-`task file` is a verb, not a separate stored filing state or fact.
 
 A row in draft has one of three standings, none a lifecycle dimension.
 *Controlled*: its preparation names an open controller; it is never allocated
