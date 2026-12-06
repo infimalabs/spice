@@ -852,9 +852,9 @@ impl Rolling {
     /// held. Each is the fit that seated it: the arrival is in it and a
     /// predecessor it evicted is not. A seat at least two levels deep that
     /// the arrival fits weakly is named by the members it resembles: below
-    /// [`WEAK_FIT`] likeness to every other member, each member's words count
-    /// by the square of its likeness to the arrival, and the arrival's by the
-    /// square of its nearest member's.
+    /// [`WEAK_FIT`] likeness to every other member, but resembling at least
+    /// one, each member's words count by the square of its likeness to the
+    /// arrival, and the arrival's by the square of its nearest member's.
     #[must_use]
     pub fn seat_words<'a>(
         &'a self,
@@ -920,7 +920,8 @@ impl Rolling {
     /// Each member's share in naming `seat`, a direct seat at least two
     /// levels deep holding `direct`, when the arrival fits it weakly: the
     /// square of its likeness to the arrival, the arrival's own that of its
-    /// nearest member. `None` when every member counts in full.
+    /// nearest member. `None` when every member counts in full, including
+    /// when the arrival resembles none of them and no share would weigh.
     fn resembled(
         &self,
         row: &Prepared,
@@ -935,7 +936,7 @@ impl Rolling {
             .likeness(row, forecast, seat, |at| direct.binary_search(&at).is_ok())
             .collect();
         let nearest = shares.values().copied().fold(0., f64::max);
-        if nearest >= WEAK_FIT {
+        if nearest >= WEAK_FIT || nearest == 0. {
             return None;
         }
         shares.insert(self.tree.arrived, nearest);
