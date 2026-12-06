@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::{Fitted, Node, Rolling, WEAK_FIT, heaviest};
+use super::{FRINGE_LEAN, Fitted, NOISE_FIT, Node, Rolling, WEAK_FIT, heaviest};
 use crate::CAPACITY;
 use crate::evidence::{Prepared, prepare_fields};
 
@@ -309,8 +309,9 @@ fn a_seat_three_groups_deep_is_named_at_every_level_within_the_group_above() {
 #[test]
 fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
     // Three python rows outweigh one readme row in the seat; an arrival that
-    // resembles only the readme row is named by it, while one that matches a
-    // python row or resembles no member is named by the seat as a whole.
+    // resembles only the readme row is named by it, one that matches a python
+    // row by the seat as a whole, and one on the seat's fringe by the seat
+    // with its own words counted over.
     let prepare = |at: usize, text: &str| {
         prepare_fields(&format!("task{at}"), [&[text.into()], &[], &[], &[]])
     };
@@ -339,23 +340,38 @@ fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
     ]);
     let seat = &partition[&path];
     let rank = |words: &[String], word: &str| words.iter().position(|held| held == word);
-    for (text, weighted) in [
+    // One shared readme among many words of its own: a resemblance too faint
+    // to name the seat by.
+    let faint = (b'a'..=b'z')
+        .flat_map(|first| {
+            [
+                format!("{}lark", first as char),
+                format!("{}wren", first as char),
+            ]
+        })
+        .fold(String::from("readme"), |text, word| text + " " + &word);
+    // On the fringe, an arrival's own words that weigh little beside the
+    // seat's still lean the ranking without taking the lead from them.
+    for (text, fit, leader) in [
         (
             "storage disk readme checkout guide notes walkthrough onboarding tutorial handbook",
-            true,
+            Fit::Weak,
+            None,
         ),
-        ("storage disk python retire sheets", false),
-        ("zebra quokka walrus", false),
+        ("storage disk python retire sheets", Fit::Close, None),
+        ("zebra quokka walrus", Fit::Fringe, Some("quokka")),
+        (faint.as_str(), Fit::Fringe, Some("disk")),
     ] {
         let row = prepare(at, text);
         let nearest = (tree.likeness(&row, &partition, &path, |at| seat.contains(&at)))
             .map(|(_, score)| score)
             .fold(0., f64::max);
-        assert_eq!(
-            nearest > 0. && nearest < WEAK_FIT,
-            weighted,
-            "{text}: nearest {nearest}"
-        );
+        let measured = match nearest {
+            n if n >= WEAK_FIT => Fit::Close,
+            n if n >= NOISE_FIT => Fit::Weak,
+            _ => Fit::Fringe,
+        };
+        assert_eq!(measured, fit, "{text}: nearest {nearest}");
         let named = tree.seat_words(&row, &partition);
         let [first, above, leaf] = named.as_slice() else {
             panic!("{text}: one group per level")
@@ -371,12 +387,34 @@ fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
         let whole = ranked_held(&after, &leaf.members, &above.members);
         assert!(rank(&whole, "python") < rank(&whole, "readme"));
         let words: Vec<String> = leaf.words.iter().map(|&word| word.to_owned()).collect();
-        if weighted {
-            assert!(rank(&words, "readme") < rank(&words, "python"), "{words:?}");
-        } else {
-            assert_eq!(words, whole);
+        match fit {
+            Fit::Weak => assert!(rank(&words, "readme") < rank(&words, "python"), "{words:?}"),
+            Fit::Close => assert_eq!(words, whole),
+            Fit::Fringe => {
+                let leaning = ranked_shared(&after, &above.members, |held| {
+                    (leaf.members.contains(&held)).then_some(if held == at {
+                        FRINGE_LEAN
+                    } else {
+                        1.
+                    })
+                });
+                assert_eq!(words, leaning, "{text}");
+                assert_eq!(Some(words[0].as_str()), leader, "{text}");
+                assert!(
+                    rank(&words, "readme") <= rank(&whole, "readme"),
+                    "{text}: its own words rank no lower"
+                );
+                assert_ne!(words, whole, "{text}: its own words lean the ranking");
+            }
         }
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum Fit {
+    Close,
+    Weak,
+    Fringe,
 }
 
 const AREAS: [[&str; 4]; 4] = [
@@ -414,11 +452,21 @@ fn statement(n: usize) -> Prepared {
 
 /// What `tree`, holding every row of `within`, ranks for `group`.
 fn ranked_held(tree: &Rolling, group: &[usize], within: &[usize]) -> Vec<String> {
+    ranked_shared(tree, within, |at| group.contains(&at).then_some(1.))
+}
+
+/// What `tree`, holding every row of `within`, ranks when each counts by
+/// its `share`.
+fn ranked_shared(
+    tree: &Rolling,
+    within: &[usize],
+    share: impl Fn(usize) -> Option<f64>,
+) -> Vec<String> {
     let set: Vec<Fitted<'_, '_>> = (within.iter())
         .map(|&at| Fitted {
             numbered: tree.words.row(tree.row_index(at)),
             row: &tree.rows[tree.row_index(at)],
-            share: group.contains(&at).then_some(1.),
+            share: share(at),
         })
         .collect();
     (heaviest(&mut tree.words.fits(0), &set).into_iter())
