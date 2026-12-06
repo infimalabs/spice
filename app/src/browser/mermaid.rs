@@ -14,7 +14,7 @@ mod service;
 use super::image_viewer::use_button;
 use service::{Service, Shared};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Theme {
     Light,
     Dark,
@@ -40,7 +40,7 @@ impl Theme {
         }
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum RenderKind {
     Diagram,
     InlineMath,
