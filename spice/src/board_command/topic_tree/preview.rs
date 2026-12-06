@@ -66,6 +66,7 @@ fn forecast(
     let fresh = topic::evidence::prepare_statement("", title, pitch, None, &[]);
     tree.with_current(&observed, |state| {
         let mut seat = seat::forecast(state, &observed, &fresh, &authored, &nodes, false);
+        let words = seat::seat_words(state, &observed, &fresh, &authored);
         let proposal = routing::proposal::decide(
             &authority,
             &roots,
@@ -75,7 +76,7 @@ fn forecast(
             None,
             &nodes,
         );
-        describe(&observed, state, seat, proposal.route)
+        describe(&observed, state, seat, proposal.route, words)
     })
 }
 
@@ -84,6 +85,7 @@ fn describe(
     state: &Generation,
     seat: seat::Seat,
     proposal: wire::intent::TaskRoute,
+    seat_words: Vec<Vec<wire::topic::SeatWord>>,
 ) -> Grouping {
     let tree = state.tree();
     let held = tree.held();
@@ -130,6 +132,7 @@ fn describe(
         proposal,
         groups,
         next_seat,
+        seat_words,
     }
 }
 

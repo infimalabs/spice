@@ -77,7 +77,10 @@ without creating a task or topic. A description or acceptance terms supplied
 at filing can change the proposal. Preview checks the caller's routing
 authority for `todo`, but not `placement_min_lead`: automatic filing can
 therefore leave a task unplaced even when preview names a topic. The group
-numbers in a preview are local to the lineage, not durable topic IDs.
+numbers in a preview are local to the lineage, not durable topic IDs. Below
+its proposal, a preview lists each group on the seat's path, outermost first,
+with its heaviest words that some member wrote, in the order that group's
+segment is named from; a word the previewed title or pitch wrote is marked.
 
 The proposal is read from the seat the tree forecasts and carries one topic
 segment for each group on the seat's path, outermost first. A group is named

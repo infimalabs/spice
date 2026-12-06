@@ -36,6 +36,15 @@ pub enum NextSeat {
     },
 }
 
+/// One word that weighed for a group of the next seat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatWord {
+    /// Spelled as a member wrote it, the spelling a topic segment takes.
+    pub word: String,
+    /// Whether the previewed title or pitch wrote it.
+    pub own: bool,
+}
+
 /// Positions used when a previously completed tree supplies grouping advice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeLag {
@@ -84,6 +93,10 @@ pub struct Grouping {
     pub proposal: TaskRoute,
     pub groups: Vec<Group>,
     pub next_seat: NextSeat,
+    /// The heaviest nameable words of each group on the next seat's path,
+    /// outermost first, in the order that group's segment is named from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seat_words: Vec<Vec<SeatWord>>,
 }
 
 impl fmt::Display for Grouping {
@@ -146,11 +159,25 @@ impl Grouping {
             }
         }
         match &self.proposal {
-            TaskRoute::Pick { topic, .. } => writeln!(f, "proposed filing: {topic}"),
+            TaskRoute::Pick { topic, .. } => writeln!(f, "proposed filing: {topic}")?,
             TaskRoute::Unavailable { reason, detail } => {
-                writeln!(f, "no filing proposed: {reason}: {detail}")
+                writeln!(f, "no filing proposed: {reason}: {detail}")?;
             }
         }
+        if !self.seat_words.is_empty() {
+            writeln!(
+                f,
+                "seat words by weight, outermost group first (* written in this title or pitch):"
+            )?;
+        }
+        for (depth, words) in self.seat_words.iter().enumerate() {
+            write!(f, "  {}:", depth + 1)?;
+            for word in words {
+                write!(f, " {}{}", word.word, if word.own { "*" } else { "" })?;
+            }
+            writeln!(f)?;
+        }
+        Ok(())
     }
 
     fn write_tree(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -114,6 +114,43 @@ pub(in crate::board_command) fn forecast(
     }
 }
 
+/// Most words a preview lists for each group of the seat.
+const SHOWN_WORDS: usize = 5;
+
+/// The words each group on the seat [`forecast`] gives `arriving` is named
+/// from, outermost first: the heaviest that some member wrote, in the order
+/// the proposal tries them, spelled as written and marked when `authored`
+/// wrote them itself.
+pub(super) fn seat_words(
+    pool: &Generation,
+    observed: &TaskSnapshot,
+    arriving: &Prepared,
+    authored: &[&str],
+) -> Vec<Vec<wire::topic::SeatWord>> {
+    let tree = pool.tree();
+    let position = tree.arrived();
+    let forecast = tree.forecast(arriving);
+    (tree.seat_words(arriving, &forecast).iter())
+        .map(|group| {
+            let held: Vec<usize> = (group.members.iter().filter(|&&i| i != position))
+                .map(|&i| tree.row_index(i))
+                .collect();
+            let mut texts = authored_texts(pool, observed, &held);
+            texts.extend_from_slice(authored);
+            (group.words.iter())
+                .filter(|form| label_term(form))
+                .filter_map(|form| {
+                    Some(wire::topic::SeatWord {
+                        word: written(form, &texts)?,
+                        own: written(form, authored).is_some(),
+                    })
+                })
+                .take(SHOWN_WORDS)
+                .collect()
+        })
+        .collect()
+}
+
 /// A seat no fixed point occupies: the word of each group down its path,
 /// outermost first, never spelled a second way beside a topic it already
 /// names. No word names two levels of one topic, and a level no written
