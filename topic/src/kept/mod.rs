@@ -850,7 +850,11 @@ impl Rolling {
     /// within the group above it, the first within everything the forecast
     /// holds. An arrival that joined no group is read alone within everything
     /// held. Each is the fit that seated it: the arrival is in it and a
-    /// predecessor it evicted is not.
+    /// predecessor it evicted is not. A seat at least two levels deep that
+    /// the arrival fits weakly is named by the members it resembles: below
+    /// [`WEAK_FIT`] likeness to every other member, each member's words count
+    /// by the square of its likeness to the arrival, and the arrival's by the
+    /// square of its nearest member's.
     #[must_use]
     pub fn seat_words<'a>(
         &'a self,
@@ -860,25 +864,27 @@ impl Rolling {
         let arriving = self.tree.arrived;
         let foreseen = self.words.foresee(row);
         let mut fits = self.words.fits(foreseen.beyond);
-        let mut read = |members: Vec<usize>, within: &[usize]| {
-            let set: Vec<Fitted<'_, 'a>> = (within.iter())
-                .map(|&at| {
-                    let (numbered, evidence) = if at == arriving {
-                        (&foreseen.row, row)
-                    } else {
-                        let index = self.row_index(at);
-                        (self.words.row(index), &self.rows[index])
-                    };
-                    Fitted {
-                        numbered,
-                        row: evidence,
-                        counted: members.binary_search(&at).is_ok(),
-                    }
-                })
-                .collect();
-            let words = heaviest(&mut fits, &set);
-            Named { members, words }
-        };
+        let mut read =
+            |members: Vec<usize>, within: &[usize], shares: Option<&BTreeMap<usize, f64>>| {
+                let set: Vec<Fitted<'_, 'a>> = (within.iter())
+                    .map(|&at| {
+                        let (numbered, evidence) = if at == arriving {
+                            (&foreseen.row, row)
+                        } else {
+                            let index = self.row_index(at);
+                            (self.words.row(index), &self.rows[index])
+                        };
+                        Fitted {
+                            numbered,
+                            row: evidence,
+                            share: (members.binary_search(&at).is_ok())
+                                .then(|| shares.map_or(1., |shares| shares[&at])),
+                        }
+                    })
+                    .collect();
+                let words = heaviest(&mut fits, &set);
+                Named { members, words }
+            };
         let beneath = |group: &[usize]| -> Vec<usize> {
             let mut members: Vec<usize> = (forecast.iter())
                 .filter(|(path, _)| path.starts_with(group))
@@ -892,22 +898,51 @@ impl Rolling {
             .find(|(_, members)| members.contains(&arriving))
             .filter(|(path, _)| !path.is_empty())
         else {
-            return vec![read(vec![arriving], &everything)];
+            return vec![read(vec![arriving], &everything, None)];
         };
+        let resembled = self.resembled(row, forecast, path, direct);
         let mut named: Vec<Named<'a>> = Vec::with_capacity(path.len());
         for depth in 1..=path.len() {
-            let members = if depth > 1 && depth == path.len() {
-                direct.clone()
+            let (members, shares) = if depth > 1 && depth == path.len() {
+                (direct.clone(), resembled.as_ref())
             } else {
-                beneath(&path[..depth])
+                (beneath(&path[..depth]), None)
             };
             let group = match named.last() {
-                Some(above) => read(members, &above.members),
-                None => read(members, &everything),
+                Some(above) => read(members, &above.members, shares),
+                None => read(members, &everything, shares),
             };
             named.push(group);
         }
         named
+    }
+
+    /// Each member's share in naming `seat`, a direct seat at least two
+    /// levels deep holding `direct`, when the arrival fits it weakly: the
+    /// square of its likeness to the arrival, the arrival's own that of its
+    /// nearest member. `None` when every member counts in full.
+    fn resembled(
+        &self,
+        row: &Prepared,
+        forecast: &BTreeMap<Vec<usize>, Vec<usize>>,
+        seat: &[usize],
+        direct: &[usize],
+    ) -> Option<BTreeMap<usize, f64>> {
+        if seat.len() < 2 || direct.len() < 2 {
+            return None;
+        }
+        let mut shares: BTreeMap<usize, f64> = self
+            .likeness(row, forecast, seat, |at| direct.binary_search(&at).is_ok())
+            .collect();
+        let nearest = shares.values().copied().fold(0., f64::max);
+        if nearest >= WEAK_FIT {
+            return None;
+        }
+        shares.insert(self.tree.arrived, nearest);
+        for share in shares.values_mut() {
+            *share *= *share;
+        }
+        Some(shares)
     }
 
     /// Cosine to prior rows in the parent that formed `seat`. All rows
@@ -973,23 +1008,31 @@ pub struct Named<'a> {
     pub words: Vec<&'a str>,
 }
 
+/// Below this likeness to every other member of its seat, an arrival belongs
+/// to it only loosely, and the seat's words that name the group as a whole
+/// need not describe the arrival.
+const WEAK_FIT: f64 = 0.25;
+
 /// One task of a set being read for its words.
 struct Fitted<'n, 'a> {
     numbered: &'n Numbered,
     row: &'a Prepared,
-    /// Whether its words count toward the group being named.
-    counted: bool,
+    /// How much its words count toward the group being named; `None` when it
+    /// is not a member.
+    share: Option<f64>,
 }
 
 /// Words by the weight they carry for the counted tasks when `set` is fitted
-/// as a set of its own: the fit that seats tasks, read for its words.
+/// as a set of its own: the fit that seats tasks, read for its words, each
+/// task's weight scaled by its share.
 fn heaviest<'a>(fits: &mut Fits, set: &[Fitted<'_, 'a>]) -> Vec<&'a str> {
     let tasks: Vec<&Numbered> = set.iter().map(|task| task.numbered).collect();
     let fitted = fits.graph(&tasks);
     let mut weights = BTreeMap::new();
-    for (task, fitted) in set.iter().zip(&fitted).filter(|(task, _)| task.counted) {
+    for (task, fitted) in set.iter().zip(&fitted) {
+        let Some(share) = task.share else { continue };
         for (word, (_, weight)) in task.row.admitted.iter().zip(fitted.entries()) {
-            *weights.entry(word.as_str()).or_default() += weight;
+            *weights.entry(word.as_str()).or_default() += share * weight;
         }
     }
     ranked(weights)
