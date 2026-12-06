@@ -92,15 +92,12 @@ segments of one topic, and a group no written word can name ends the topic at
 the segment above it. The arriving statement is a member of every one of
 these fits, and a statement its arrival pushes out of the window is in none.
 When the seat is at least two levels deep and the arriving statement's best
-likeness to any other member is at least 0.05 but below 0.25, the
+likeness to any other member is above zero but below 0.25, the
 seat's own segment counts each member's words by the square of its likeness to
 the arrival, and the arrival's by the square of its nearest member's. A loosely
 seated statement is thus named by the members it resembles, possibly by a word
-only they wrote. Below 0.05 the statement is on the seat's fringe and its
-likeness cannot tell the members apart: every member's words count in full and
-the statement's own four times over, so a word it wrote is favoured while the
-group's words can still name the seat. Every group above the seat is named as
-before. The engine
+only they wrote; one resembling none of them, and every group above the seat,
+is named as before. The engine
 matches plural forms as one word, so a name is spelled as a member wrote it; a
 form nobody wrote names nothing. Where the spelling a group wrote names no
 topic at that place but another spelling of the same word does, the proposal
