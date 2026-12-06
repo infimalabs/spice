@@ -91,8 +91,8 @@ below in the fit within the group directly above it. No word names two
 segments of one topic, and a group no written word can name ends the topic at
 the segment above it. The arriving statement is a member of every one of
 these fits, and a statement its arrival pushes out of the window is in none.
-When the seat is at least two levels deep and the arriving statement's
-likeness to every other statement in it is above zero but below 0.25, the
+When the seat is at least two levels deep and the arriving statement's best
+likeness to any other member is above zero but below 0.25, the
 seat's own segment counts each member's words by the square of its likeness to
 the arrival, and the arrival's by the square of its nearest member's. A loosely
 seated statement is thus named by the members it resembles, possibly by a word
