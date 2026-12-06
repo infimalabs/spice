@@ -17,7 +17,7 @@ pub use operations::{TopicAnswer, TopicChange, TopicDescribed, TopicEdit, TopicN
 mod grouping;
 pub use grouping::{
     Group, GroupMember, Grouping, GroupingFreshness, GroupingRebuild, GroupingRecovery, NextSeat,
-    TreeLag,
+    SeatWord, TreeLag,
 };
 
 /// UUID-shaped roots carry 32 hexadecimal digits with or without separators.
