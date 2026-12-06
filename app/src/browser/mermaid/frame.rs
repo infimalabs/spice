@@ -159,13 +159,9 @@ fn matches(data: &JsValue, name: &str, expected: &str) -> bool {
 
 fn receive(shared: &Shared, event: web_sys::MessageEvent) {
     let service = shared.borrow();
-    if !service
-        .frame
-        .as_ref()
-        .is_some_and(|frame| frame.owns(&event))
-    {
+    let Some(worker) = (service.workers.iter()).find(|worker| worker.frame.owns(&event)) else {
         return;
-    }
+    };
     let data = event.data();
     if property(&data, "protocol") != JsValue::from_f64(PROTOCOL)
         || !matches(&data, "generation", &service.generation)
@@ -173,11 +169,12 @@ fn receive(shared: &Shared, event: web_sys::MessageEvent) {
         return;
     }
     if matches(&data, "type", "ready") {
+        let id = worker.id;
         drop(service);
-        Service::ready(shared);
+        Service::ready(shared, id);
         return;
     }
-    let Some(job) = service.active.as_ref() else {
+    let Some(job) = worker.active.as_ref() else {
         return;
     };
     if job.decoding.is_some()
@@ -289,8 +286,7 @@ fn decode(shared: &Shared, id: u32, url: AttrValue, geometry: crate::mermaid_geo
     };
     shared
         .borrow_mut()
-        .active
-        .as_mut()
+        .active_job_mut(id)
         .expect("admitted render")
         .decoding = Some(DecodedImage { image, render });
     let weak = Rc::downgrade(shared);
@@ -300,7 +296,7 @@ fn decode(shared: &Shared, id: u32, url: AttrValue, geometry: crate::mermaid_geo
             return;
         };
         let service = shared.borrow();
-        let Some(job) = service.active.as_ref().filter(|job| job.id == id) else {
+        let Some(job) = service.active_job(id) else {
             return;
         };
         let Some(decoded) = &job.decoding else {
