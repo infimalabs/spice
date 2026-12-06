@@ -135,16 +135,10 @@ pub(super) fn seat_words(
             let held: Vec<usize> = (group.members.iter().filter(|&&i| i != position))
                 .map(|&i| tree.row_index(i))
                 .collect();
-            let mut texts = authored_texts(pool, observed, &held);
-            texts.extend_from_slice(authored);
+            let texts = authored_texts(pool, observed, &held);
             (group.words.iter())
                 .filter(|form| label_term(form))
-                .filter_map(|form| {
-                    Some(wire::topic::SeatWord {
-                        word: written(form, &texts)?,
-                        own: written(form, authored).is_some(),
-                    })
-                })
+                .filter_map(|form| written_marked(form, &texts, authored))
                 .take(SHOWN_WORDS)
                 .collect()
         })
@@ -258,20 +252,31 @@ fn label_term(s: &str) -> bool {
 /// a member wrote it, otherwise its most common written spelling. A form
 /// nobody wrote names nothing.
 fn written(form: &str, texts: &[&str]) -> Option<String> {
-    let mut spellings = BTreeMap::<String, usize>::new();
-    for text in texts {
+    written_marked(form, texts, &[]).map(|word| word.word)
+}
+
+/// Count both sets in the fit's spelling vote, but mark only the selected
+/// spelling, not any other spelling of the same matching form.
+fn written_marked(form: &str, texts: &[&str], authored: &[&str]) -> Option<wire::topic::SeatWord> {
+    let mut spellings = BTreeMap::<String, (usize, bool)>::new();
+    for (text, own) in texts
+        .iter()
+        .map(|text| (text, false))
+        .chain(authored.iter().map(|text| (text, true)))
+    {
         for word in topic::evidence::spellings(text, form) {
-            *spellings.entry(word).or_default() += 1;
+            let (count, wrote) = spellings.entry(word).or_default();
+            *count += 1;
+            *wrote |= own;
         }
     }
-    if spellings.contains_key(form) {
-        return Some(form.to_owned());
-    }
-    spellings
-        .into_iter()
-        .filter(|(word, _)| label_term(word))
-        .max_by(|(a, n), (b, m)| n.cmp(m).then_with(|| b.cmp(a)))
-        .map(|(word, _)| word)
+    let (word, (_, own)) = spellings.remove_entry(form).or_else(|| {
+        spellings
+            .into_iter()
+            .filter(|(word, _)| label_term(word))
+            .max_by(|(a, (n, _)), (b, (m, _))| n.cmp(m).then_with(|| b.cmp(a)))
+    })?;
+    Some(wire::topic::SeatWord { word, own })
 }
 
 #[cfg(test)]
