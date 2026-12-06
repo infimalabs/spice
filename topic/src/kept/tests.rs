@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::{Fitted, Node, Rolling, heaviest};
+use super::{Fitted, Node, Rolling, WEAK_FIT, heaviest};
 use crate::CAPACITY;
 use crate::evidence::{Prepared, prepare_fields};
 
@@ -306,6 +306,74 @@ fn a_seat_three_groups_deep_is_named_at_every_level_within_the_group_above() {
     );
 }
 
+#[test]
+fn a_weakly_fitted_seat_is_named_by_the_members_its_arrival_resembles() {
+    // Three python rows outweigh one readme row in the seat; an arrival that
+    // resembles only the readme row is named by it, one that matches a
+    // python row by the seat as a whole.
+    let prepare = |at: usize, text: &str| {
+        prepare_fields(&format!("task{at}"), [&[text.into()], &[], &[], &[]])
+    };
+    let mut tree = Rolling::default();
+    for (at, text) in [
+        "compiler parser tokens",
+        "compiler parser syntax",
+        "storage pages budget",
+        "storage pages ledger",
+        "storage disk python retire sheets",
+        "storage disk python retire scripts",
+        "storage disk python retire tables",
+        "storage disk readme example crate",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tree.push(prepare(at, text));
+    }
+    let at = tree.arrived();
+    let path = vec![1, 2, 3];
+    let partition = std::collections::BTreeMap::from([
+        (vec![9], vec![0, 1]),
+        (vec![1, 8], vec![2, 3]),
+        (path.clone(), vec![4, 5, 6, 7, at]),
+    ]);
+    let seat = &partition[&path];
+    let rank = |words: &[String], word: &str| words.iter().position(|held| held == word);
+    for (text, weak) in [
+        (
+            "storage disk readme checkout guide notes walkthrough onboarding tutorial handbook",
+            true,
+        ),
+        ("storage disk python retire sheets", false),
+    ] {
+        let row = prepare(at, text);
+        let nearest = (tree.likeness(&row, &partition, &path, |at| seat.contains(&at)))
+            .map(|(_, score)| score)
+            .fold(0., f64::max);
+        assert_eq!(nearest < WEAK_FIT, weak, "{text}: nearest {nearest}");
+        let named = tree.seat_words(&row, &partition);
+        let [first, above, leaf] = named.as_slice() else {
+            panic!("{text}: one group per level")
+        };
+        assert_eq!(first.words[0], "storage");
+        let mut after = tree.clone();
+        after.push(row.clone());
+        assert_eq!(
+            above.words,
+            ranked_held(&after, &above.members, &first.members),
+            "{text}: the level above is read as before"
+        );
+        let whole = ranked_held(&after, &leaf.members, &above.members);
+        assert!(rank(&whole, "python") < rank(&whole, "readme"));
+        let words: Vec<String> = leaf.words.iter().map(|&word| word.to_owned()).collect();
+        if weak {
+            assert!(rank(&words, "readme") < rank(&words, "python"), "{words:?}");
+        } else {
+            assert_eq!(words, whole);
+        }
+    }
+}
+
 const AREAS: [[&str; 4]; 4] = [
     ["compiler", "parser", "syntax", "tokens"],
     ["storage", "disk", "pages", "segments"],
@@ -345,7 +413,7 @@ fn ranked_held(tree: &Rolling, group: &[usize], within: &[usize]) -> Vec<String>
         .map(|&at| Fitted {
             numbered: tree.words.row(tree.row_index(at)),
             row: &tree.rows[tree.row_index(at)],
-            counted: group.contains(&at),
+            share: group.contains(&at).then_some(1.),
         })
         .collect();
     (heaviest(&mut tree.words.fits(0), &set).into_iter())

@@ -91,6 +91,13 @@ below in the fit within the group directly above it. No word names two
 segments of one topic, and a group no written word can name ends the topic at
 the segment above it. The arriving statement is a member of every one of
 these fits, and a statement its arrival pushes out of the window is in none.
+When the seat is at least two levels deep and the arriving statement's
+likeness to every other statement in it is below 0.25, the seat's own segment
+is instead weighed by resemblance: each member's words count by the square of
+its likeness to the arrival, and the arrival's own by the square of its
+nearest member's. A loosely seated statement is then named by the members it
+resembles rather than by the seat as a whole; that word may still be one only
+those members wrote. Groups above the seat are named as before.
 The engine
 matches plural forms as one word, so a name is spelled as a member wrote it; a
 form nobody wrote names nothing. Where the spelling a group wrote names no
