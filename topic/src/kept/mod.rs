@@ -852,9 +852,12 @@ impl Rolling {
     /// held. Each is the fit that seated it: the arrival is in it and a
     /// predecessor it evicted is not. A seat at least two levels deep that
     /// the arrival fits weakly is named by the members it resembles: below
-    /// [`WEAK_FIT`] likeness to every other member, but resembling at least
-    /// one, each member's words count by the square of its likeness to the
-    /// arrival, and the arrival's by the square of its nearest member's.
+    /// [`WEAK_FIT`] likeness to every other member, but at least
+    /// [`NOISE_FIT`] to one, each member's words count by the square of its
+    /// likeness to the arrival, and the arrival's by the square of its nearest
+    /// member's. Below [`NOISE_FIT`] the arrival resembles none of them
+    /// enough to tell: every member counts in full and the arrival
+    /// [`FRINGE_LEAN`] times over.
     #[must_use]
     pub fn seat_words<'a>(
         &'a self,
@@ -900,11 +903,11 @@ impl Rolling {
         else {
             return vec![read(vec![arriving], &everything, None)];
         };
-        let resembled = self.resembled(row, forecast, path, direct);
+        let shares = self.shares(row, forecast, path, direct);
         let mut named: Vec<Named<'a>> = Vec::with_capacity(path.len());
         for depth in 1..=path.len() {
             let (members, shares) = if depth > 1 && depth == path.len() {
-                (direct.clone(), resembled.as_ref())
+                (direct.clone(), shares.as_ref())
             } else {
                 (beneath(&path[..depth]), None)
             };
@@ -920,9 +923,10 @@ impl Rolling {
     /// Each member's share in naming `seat`, a direct seat at least two
     /// levels deep holding `direct`, when the arrival fits it weakly: the
     /// square of its likeness to the arrival, the arrival's own that of its
-    /// nearest member. `None` when every member counts in full, including
-    /// when the arrival resembles none of them and no share would weigh.
-    fn resembled(
+    /// nearest member. Below [`NOISE_FIT`], one for every member and
+    /// [`FRINGE_LEAN`] for the arrival. `None` when every member counts in
+    /// full.
+    fn shares(
         &self,
         row: &Prepared,
         forecast: &BTreeMap<Vec<usize>, Vec<usize>>,
@@ -936,8 +940,13 @@ impl Rolling {
             .likeness(row, forecast, seat, |at| direct.binary_search(&at).is_ok())
             .collect();
         let nearest = shares.values().copied().fold(0., f64::max);
-        if nearest >= WEAK_FIT || nearest == 0. {
+        if nearest >= WEAK_FIT {
             return None;
+        }
+        if nearest < NOISE_FIT {
+            shares.values_mut().for_each(|share| *share = 1.);
+            shares.insert(self.tree.arrived, FRINGE_LEAN);
+            return Some(shares);
         }
         shares.insert(self.tree.arrived, nearest);
         for share in shares.values_mut() {
@@ -1013,6 +1022,16 @@ pub struct Named<'a> {
 /// to it only loosely, and the seat's words that name the group as a whole
 /// need not describe the arrival.
 const WEAK_FIT: f64 = 0.25;
+
+/// Below this likeness to every member of its seat, an arrival's resemblance
+/// to any of them is noise: weighing by it would let a member it edges out on
+/// a few hundredths name the seat.
+const NOISE_FIT: f64 = 0.05;
+
+/// How many times over an arrival on its seat's fringe, below [`NOISE_FIT`],
+/// counts its own words: the group's words can still name the seat, but the
+/// arrival's are favoured.
+const FRINGE_LEAN: f64 = 4.;
 
 /// One task of a set being read for its words.
 struct Fitted<'n, 'a> {
