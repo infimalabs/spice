@@ -111,7 +111,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["install"],
-        "install [--package PACKAGE] [--apply=<digest>|--unapply]",
+        "install [--package PACKAGE] [--apply=<digest>|--unapply] [--resume-from EXECUTABLE]",
         Local,
         None,
         [],

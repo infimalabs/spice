@@ -101,6 +101,11 @@ const OPTIONS: &[(&str, &str, &str)] = &[
         "unapply",
         "Reverse the installed receipt and remove Spice",
     ),
+    (
+        "install",
+        "resume-from",
+        "Finish an interrupted apply using the original executable and its assets as input",
+    ),
     ("sweep", "until", "Defer the filed Plan until this instant"),
     ("sweep", "apply", "File the preview with this exact digest"),
     (
@@ -216,6 +221,13 @@ pub(super) fn describe(mut command: Command, path: &[&str]) -> Result<Command, S
             ));
         }
         command = command.mut_arg(option, |argument| argument.help(help));
+    }
+    if path == ["install"] {
+        command = command.mut_arg("resume-from", |argument| {
+            argument
+                .requires("apply")
+                .conflicts_with_all(["package", "unapply"])
+        });
     }
     Ok(command)
 }

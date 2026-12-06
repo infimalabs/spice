@@ -108,15 +108,23 @@ pub(crate) fn run(matches: &clap::ArgMatches, ambient: &Ambient) -> Answer {
                     )));
                 }
             };
-            let executable = match executable(ambient) {
-                Ok(executable) => executable,
-                Err(outcome) => return Answer::Receipt(outcome),
+            let resume_from = matches.get_one::<String>("resume-from");
+            let invoked;
+            let executable = if let Some(source) = resume_from {
+                Path::new(source)
+            } else {
+                invoked = match executable(ambient) {
+                    Ok(executable) => executable,
+                    Err(outcome) => return Answer::Receipt(outcome),
+                };
+                invoked.as_path()
             };
             Answer::Receipt(apply_with_keeper(
                 &repository,
-                &executable,
+                executable,
                 &digest,
                 ambient,
+                resume_from.is_some(),
             ))
         }
         Request::Unapply => Answer::Receipt(unapply_with_keeper(&repository, ambient)),
@@ -162,6 +170,7 @@ fn apply_with_keeper(
     executable: &Path,
     expected: &Digest,
     ambient: &Ambient,
+    resume_only: bool,
 ) -> Outcome<InstallReceipt> {
     if let Err(outcome) = crate::resident::keeper::admit_owner(repository) {
         return cast_outcome(outcome);
@@ -175,6 +184,17 @@ fn apply_with_keeper(
             Ok(prepared) => prepared,
             Err(error) => return failure(error),
         };
+    if resume_only && !prepared.is_resuming() {
+        return Outcome::Refusal(Refusal::bare(
+            wire::RefusalDiagnostic::new(
+                "install::no-apply-to-resume".to_owned(),
+                Some("install-receipt".to_owned()),
+                Some("an interrupted apply".to_owned()),
+                None,
+            )
+            .with_detail("omit `--resume-from` to preview a new install"),
+        ));
+    }
     if prepared.digest() != expected {
         return failure(InstallError::DigestMismatch {
             expected: expected.clone(),
