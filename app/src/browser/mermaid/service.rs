@@ -1,4 +1,10 @@
-//! Page-local singleton scheduling. Cancellation drops subscribers, not running JS.
+//! Page-local singleton scheduling over a small pool of isolated renderers.
+//! Cancellation drops subscribers, not running JS.
+//!
+//! Renderers open only while renders wait for one and close again once idle,
+//! down to a single warm renderer; a page without equations or diagrams opens
+//! none. A failed renderer takes only its own render with it unless it was the
+//! last one, which fails everything still waiting.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -11,10 +17,13 @@ use super::Theme;
 use super::frame::{Frame, document_route};
 
 const SOURCE_UNITS: usize = 50_000;
-const CACHE_ENTRIES: usize = 32;
-const CACHE_BYTES: usize = 16 * 1024 * 1024;
+const WORKERS: usize = 4;
+// Bytes bound the cache; the entry count only stops a flood of tiny renders.
+const CACHE_ENTRIES: usize = 1024;
+const CACHE_BYTES: usize = 32 * 1024 * 1024;
 const COALESCE_MILLIS: u32 = 80;
 const RESPONSE_MILLIS: u32 = 30_000;
+const IDLE_MILLIS: u32 = 10_000;
 
 #[derive(Clone)]
 pub(super) struct Render {
@@ -71,11 +80,21 @@ pub(super) struct Job {
     pub(super) decoding: Option<super::frame::DecodedImage>,
 }
 
+/// One isolated renderer and the render it is working on.
+pub(super) struct Worker {
+    pub(super) id: u32,
+    pub(super) frame: Frame,
+    pub(super) active: Option<Job>,
+    /// Response deadline for its load or its active render.
+    deadline: Option<Timeout>,
+    /// Closes it after it has sat idle beside another renderer.
+    idle: Option<Timeout>,
+}
+
 pub(super) struct Service {
     pub(super) generation: AttrValue,
     pub(super) channel: String,
-    pub(super) frame: Option<Frame>,
-    pub(super) active: Option<Job>,
+    pub(super) workers: Vec<Worker>,
     // Pending jobs belong to mounted consumers. Their first subscriber's ID
     // orders them; the key index lets later subscribers share the same job.
     queue: BTreeMap<u32, Job>,
@@ -83,8 +102,8 @@ pub(super) struct Service {
     cache: VecDeque<(Key, Render)>,
     cache_bytes: usize,
     serial: u32,
+    opened: u32,
     dispatch: Option<Timeout>,
-    deadline: Option<Timeout>,
 }
 
 pub(super) struct Lease {
@@ -119,15 +138,14 @@ impl Service {
         Ok(Rc::new(RefCell::new(Self {
             generation: generation.to_string().into(),
             channel,
-            frame: None,
-            active: None,
+            workers: Vec::new(),
             queue: BTreeMap::new(),
             queued_keys: HashMap::new(),
             cache: VecDeque::new(),
             cache_bytes: 0,
             serial: 0,
+            opened: 0,
             dispatch: None,
-            deadline: None,
         })))
     }
 
@@ -187,7 +205,7 @@ impl Service {
     }
 
     fn enqueue(&mut self, key: Key, id: u32, subscriber: Subscriber) -> u32 {
-        if let Some(job) = self.active.as_mut().filter(|job| job.key == key) {
+        if let Some(job) = self.active_jobs_mut().find(|job| job.key == key) {
             job.subscribers.insert(id, subscriber);
             return job.id;
         }
@@ -212,8 +230,26 @@ impl Service {
         id
     }
 
+    fn active_jobs_mut(&mut self) -> impl Iterator<Item = &mut Job> {
+        self.workers
+            .iter_mut()
+            .filter_map(|worker| worker.active.as_mut())
+    }
+
+    /// Render `id` while a renderer works on it.
+    pub(super) fn active_job(&self, id: u32) -> Option<&Job> {
+        self.workers
+            .iter()
+            .filter_map(|worker| worker.active.as_ref())
+            .find(|job| job.id == id)
+    }
+
+    pub(super) fn active_job_mut(&mut self, id: u32) -> Option<&mut Job> {
+        self.active_jobs_mut().find(|job| job.id == id)
+    }
+
     fn cancel(&mut self, job_id: u32, id: u32) {
-        if let Some(job) = self.active.as_mut().filter(|job| job.id == job_id) {
+        if let Some(job) = self.active_job_mut(job_id) {
             job.subscribers.remove(&id);
         } else if let Some(job) = self.queue.get_mut(&job_id) {
             job.subscribers.remove(&id);
@@ -236,7 +272,7 @@ impl Service {
 
     fn schedule(shared: &Shared) {
         let mut service = shared.borrow_mut();
-        if service.active.is_some() || service.dispatch.is_some() {
+        if service.dispatch.is_some() {
             return;
         }
         // Coalesce mounts before starting; replies advance the backlog directly.
@@ -248,65 +284,145 @@ impl Service {
         }));
     }
 
+    /// Hand waiting renders to idle renderers, open renderers for the rest of
+    /// the backlog up to [`WORKERS`], and let spare idle renderers close.
     fn pump(shared: &Shared) {
         let mut service = shared.borrow_mut();
-        service.dispatch = None;
-        if service.queue.is_empty() || service.active.is_some() {
-            return;
-        }
-        if service.frame.is_none() {
-            match Frame::open(shared, &service.generation) {
-                Ok(frame) => {
-                    service.frame = Some(frame);
-                    service.arm_deadline(shared);
-                }
-                Err(_) => {
-                    drop(service);
-                    Self::fail(shared, "Could not load the isolated renderer");
-                }
+        let this = &mut *service;
+        this.dispatch = None;
+        let mut unsent = Vec::new();
+        while let Some(index) =
+            (this.workers.iter()).position(|worker| worker.frame.ready && worker.active.is_none())
+        {
+            let Some(job) = this.next_job() else {
+                break;
+            };
+            let worker = &mut this.workers[index];
+            if worker.frame.send(&job, &this.channel).is_err() {
+                let mut worker = this.workers.remove(index);
+                worker.active = Some(job);
+                unsent.push(worker);
+                continue;
             }
-            return;
+            worker.active = Some(job);
+            worker.idle = None;
+            worker.deadline = Some(Self::deadline(shared, worker.id));
         }
-        if !service.frame.as_ref().is_some_and(|frame| frame.ready) {
-            return;
+        let mut loading = this.workers.iter().filter(|w| !w.frame.ready).count();
+        let mut unopened = false;
+        while this.queue.len() > loading && this.workers.len() < WORKERS {
+            let Ok(frame) = Frame::open(shared, &this.generation) else {
+                unopened = true;
+                break;
+            };
+            this.opened += 1;
+            let id = this.opened;
+            this.workers.push(Worker {
+                id,
+                frame,
+                active: None,
+                deadline: Some(Self::deadline(shared, id)),
+                idle: None,
+            });
+            loading += 1;
         }
-        service.active = service.next_job();
-        let Some(job) = &service.active else {
+        let spare = this.workers.len() > 1;
+        for worker in &mut this.workers {
+            if spare && worker.frame.ready && worker.active.is_none() && worker.idle.is_none() {
+                worker.idle = Some(Self::idle(shared, worker.id));
+            }
+        }
+        let empty = this.workers.is_empty();
+        drop(service);
+        for worker in unsent {
+            Self::lost(shared, worker, "Could not send content to its renderer");
+        }
+        if unopened && empty {
+            Self::fail(shared, "Could not load the isolated renderer");
+        }
+    }
+
+    /// A response deadline for renderer `id`, not a CPU interrupt. An iframe
+    /// can block this event loop; recovery runs only once the browser can
+    /// execute it.
+    fn deadline(shared: &Shared, id: u32) -> Timeout {
+        let weak = Rc::downgrade(shared);
+        Timeout::new(RESPONSE_MILLIS, move || {
+            if let Some(shared) = weak.upgrade() {
+                Self::retire(
+                    &shared,
+                    id,
+                    "Renderer did not respond; retry or reload spice",
+                );
+            }
+        })
+    }
+
+    fn idle(shared: &Shared, id: u32) -> Timeout {
+        let weak = Rc::downgrade(shared);
+        Timeout::new(IDLE_MILLIS, move || {
+            if let Some(shared) = weak.upgrade() {
+                Self::evict(&shared, id);
+            }
+        })
+    }
+
+    /// Close renderer `id` if it is still idle and another idle renderer
+    /// remains; a busy renderer may yet stop responding.
+    fn evict(shared: &Shared, id: u32) {
+        let mut service = shared.borrow_mut();
+        let idle = |worker: &Worker| worker.frame.ready && worker.active.is_none();
+        let Some(index) =
+            (service.workers.iter()).position(|worker| worker.id == id && idle(worker))
+        else {
             return;
         };
-        let result = service
-            .frame
-            .as_ref()
-            .expect("loaded renderer")
-            .send(job, &service.channel);
-        if result.is_err() {
-            drop(service);
-            Self::fail(shared, "Could not send content to its renderer");
+        if !(service.workers.iter()).any(|worker| worker.id != id && idle(worker)) {
             return;
         }
-        service.arm_deadline(shared);
+        let worker = service.workers.remove(index);
+        drop(service);
+        drop(worker);
     }
 
-    fn arm_deadline(&mut self, shared: &Shared) {
-        let weak = Rc::downgrade(shared);
-        // This is a response deadline, not a CPU interrupt. An iframe can block
-        // this event loop; recovery runs only once the browser can execute it.
-        self.deadline = Some(Timeout::new(RESPONSE_MILLIS, move || {
-            if let Some(shared) = weak.upgrade() {
-                Self::fail(&shared, "Renderer did not respond; retry or reload spice");
-            }
-        }));
-    }
-
-    pub(super) fn ready(shared: &Shared) {
+    /// Drop renderer `id` after it failed, failing its render with `reason`.
+    fn retire(shared: &Shared, id: u32, reason: &'static str) {
         let mut service = shared.borrow_mut();
-        if let Some(frame) = &mut service.frame {
-            if frame.ready {
-                return;
+        let Some(index) = service.workers.iter().position(|worker| worker.id == id) else {
+            return;
+        };
+        let worker = service.workers.remove(index);
+        drop(service);
+        Self::lost(shared, worker, reason);
+    }
+
+    /// Fail a removed renderer's render. Losing the last renderer fails every
+    /// waiting render too; otherwise the others carry on with the backlog.
+    fn lost(shared: &Shared, worker: Worker, reason: &'static str) {
+        shared.borrow().probe_retired();
+        let error = AttrValue::from(reason);
+        if let Some(job) = worker.active {
+            for subscriber in job.subscribers.into_values() {
+                subscriber.deliver(Err(error.clone()));
             }
-            frame.ready = true;
-            service.deadline = None;
         }
+        if shared.borrow().workers.is_empty() {
+            Self::close(shared, reason);
+        } else {
+            Self::pump(shared);
+        }
+    }
+
+    pub(super) fn ready(shared: &Shared, id: u32) {
+        let mut service = shared.borrow_mut();
+        let Some(worker) = service.workers.iter_mut().find(|worker| worker.id == id) else {
+            return;
+        };
+        if worker.frame.ready {
+            return;
+        }
+        worker.frame.ready = true;
+        worker.deadline = None;
         drop(service);
         Self::pump(shared);
     }
@@ -317,14 +433,16 @@ impl Service {
 
     pub(super) fn finish(shared: &Shared, id: u32, outcome: Outcome) {
         let mut service = shared.borrow_mut();
-        if !service.active.as_ref().is_some_and(|job| job.id == id) {
+        let Some(worker) = (service.workers.iter_mut())
+            .find(|worker| worker.active.as_ref().is_some_and(|job| job.id == id))
+        else {
             return;
-        }
-        service.deadline = None;
+        };
+        worker.deadline = None;
+        let job = worker.active.take().expect("matched active render");
         if outcome.is_err() {
             service.probe_retired();
         }
-        let job = service.active.take().expect("matched active render");
         if Self::has_subscribers(&job)
             && let Ok(render) = &outcome
         {
@@ -358,16 +476,15 @@ impl Service {
     pub(super) fn close(shared: &Shared, reason: &'static str) {
         let mut service = shared.borrow_mut();
         service.dispatch = None;
-        service.deadline = None;
-        service.frame = None;
         service.cache.clear();
         service.cache_bytes = 0;
         service.queued_keys.clear();
-        let active = service.active.take();
+        let workers = std::mem::take(&mut service.workers);
         let queue = std::mem::take(&mut service.queue);
         drop(service);
         let error = AttrValue::from(reason);
-        for job in active.into_iter().chain(queue.into_values()) {
+        let active = workers.into_iter().filter_map(|worker| worker.active);
+        for job in active.chain(queue.into_values()) {
             for subscriber in job.subscribers.into_values() {
                 subscriber.deliver(Err(error.clone()));
             }
