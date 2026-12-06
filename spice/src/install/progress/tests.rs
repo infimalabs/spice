@@ -786,6 +786,66 @@ fn unapply_retains_preexisting_directories_and_operator_content_after_refresh() 
 }
 
 #[test]
+fn resume_creates_only_the_missing_directories_owned_by_publication() {
+    let (scratch, repository) = repository("owned-publication-parent");
+    let root = repository.common_dir().join(".spice-install");
+    fs::create_dir(&root).unwrap();
+    let operator_file = root.join("operator.txt");
+    fs::write(&operator_file, b"keep").unwrap();
+    let binary = scratch.0.join("source-spice");
+    let app = Digest::compute(Domain::DistArtifact, b"fixture app");
+    write_mode(
+        &binary,
+        &super::super::canvas::linked(&app),
+        EXECUTABLE_MODE,
+    );
+
+    let mut plan = prepare(&repository, Some(&binary), None)
+        .unwrap()
+        .into_plan();
+    let hook = &mut plan.operations[0];
+    // An inherited reversal binding can coincide with the current parent
+    // binding when the directories it owns are absent again.
+    hook.publication_parent = Some(hook.parent.clone());
+    let record = InstallRecord::new(plan).unwrap();
+    record.plan.validate_pristine(&repository).unwrap();
+    write_initial_record(&repository, &record).unwrap();
+    let digest = &record.plan_digest;
+
+    let other = scratch.0.join("other-spice");
+    fs::write(&other, b"another executable").unwrap();
+    assert!(matches!(
+        apply_expected(&repository, Some(&other), digest, None),
+        Err(InstallError::BinaryContextChanged),
+    ));
+    let wrong = Digest::compute(Domain::InstallPlan, b"unapproved plan");
+    assert!(matches!(
+        apply_expected(&repository, Some(&binary), &wrong, None),
+        Err(InstallError::DigestMismatch { .. }),
+    ));
+
+    let target = repository.common_dir().join(GIT_PRE_COMMIT_PATH);
+    let owned_parent = target.parent().unwrap();
+    fs::create_dir(owned_parent).unwrap();
+    assert!(matches!(
+        apply_expected(&repository, Some(&binary), digest, None),
+        Err(InstallError::ParentChanged(_)),
+    ));
+    assert!(!target.exists());
+    fs::remove_dir(owned_parent).unwrap();
+
+    let resumed = prepare(&repository, Some(&binary), None).unwrap();
+    assert!(resumed.is_resuming());
+    let receipt = apply_expected(&repository, Some(&binary), digest, None).unwrap();
+    assert_eq!(receipt.status(), InstallStatus::Complete);
+    assert_eq!(receipt.digest(), digest);
+    assert!(target.is_file());
+    unapply_record(&repository).unwrap();
+    assert!(!owned_parent.exists());
+    assert_eq!(fs::read(operator_file).unwrap(), b"keep");
+}
+
+#[test]
 fn preserved_payloads_stay_out_of_checkpoints_and_survive_both_resume_frontiers() {
     let (_scratch, repository) = repository("reversal-payload");
     let target = repository.common_dir().join(GIT_PRE_COMMIT_PATH);

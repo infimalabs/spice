@@ -463,12 +463,17 @@ impl Operation {
         self.publication_parent.as_ref().unwrap_or(&self.parent)
     }
 
+    /// The contiguous suffix this publication may create. Reversal ownership
+    /// can include already-present parents or come from a retired asset whose
+    /// owned directories now need to be created again.
     pub(super) fn publication_introduced(&self) -> usize {
-        if self.publication_parent.is_some() {
-            0
-        } else {
-            self.introduced_parents.len()
-        }
+        let anchor = Path::new(&self.publication_parent().ancestor);
+        Path::new(&self.destination)
+            .ancestors()
+            .skip(1)
+            .zip(self.introduced_parents.iter().rev())
+            .take_while(|(parent, owned)| *parent != anchor && *parent == Path::new(owned))
+            .count()
     }
 
     pub(super) fn destination(&self, repository: &Repository) -> PathBuf {

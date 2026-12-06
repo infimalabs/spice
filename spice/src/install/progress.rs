@@ -39,6 +39,12 @@ impl PreparedInstall {
     pub fn converged(&self) -> bool {
         !self.fresh && self.record.status == InstallStatus::Complete
     }
+
+    /// Whether this plan resumes a receipt that already started applying.
+    #[must_use]
+    pub const fn is_resuming(&self) -> bool {
+        !self.fresh && matches!(self.record.status, InstallStatus::Applying)
+    }
 }
 
 pub(super) fn apply_expected(

@@ -708,6 +708,13 @@ fn contract_syntax_drives_argument_registration() {
         &[
             "spice",
             "install",
+            "--apply=digest",
+            "--resume-from",
+            "/tmp/original-spice",
+        ],
+        &[
+            "spice",
+            "install",
             "symbols",
             "--sample",
             "/tmp/spice-sample.txt",
@@ -798,6 +805,16 @@ fn contract_syntax_rejects_unregistered_arguments() {
         &["spice", "task", "depends", "TASK"],
         &["spice", "lane", "add", "--life", "Sprint"],
         &["spice", "install", "--apply=digest", "--unapply"],
+        &["spice", "install", "--resume-from", "/tmp/original-spice"],
+        &[
+            "spice",
+            "install",
+            "--apply=digest",
+            "--package",
+            "/tmp/spice-package",
+            "--resume-from",
+            "/tmp/original-spice",
+        ],
         &["spice", "run", "cargo", "test"],
     ] {
         assert!(

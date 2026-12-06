@@ -101,6 +101,17 @@ The apply copies that appliance, which carries its app, into the target
 repository's Git common directory with its hook launchers and shell assets,
 and leaves the source installation unchanged.
 
+If an interrupted apply needs a newer installer to finish it, keep the original
+executable and any symbol bundle or package assets that preview used. Invoke
+the newer installer from the target checkout with the original plan digest:
+
+```sh
+/absolute/path/to/new/spice install --apply=ORIGINAL_DIGEST --resume-from "$SOURCE_SPICE"
+```
+
+This only resumes an existing apply. It checks the original executable and
+assets against the receipt; it does not replace them with the newer installer.
+
 Select and verify the target repository's installed appliance:
 
 ```sh
