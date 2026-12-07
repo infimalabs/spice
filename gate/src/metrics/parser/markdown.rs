@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock};
 
@@ -168,10 +169,21 @@ pub fn scan_markdown_links(
         let Some(target) = resolve_target(&source_path, &destination)? else {
             continue;
         };
-        let Some(expected_path) = tracked.get(&target.path.to_ascii_lowercase()) else {
+        let line = source_line(text, range.start);
+        let folded = target.path.to_ascii_lowercase();
+        let Some(expected_path) = tracked.get(&folded) else {
+            if !tracked_directory(&tracked, &folded) {
+                findings.push(MarkdownLinkFinding {
+                    source_path: source_path.clone(),
+                    line,
+                    raw_target: destination,
+                    resolved_path: target.path,
+                    expected: "a tracked file or directory".to_owned(),
+                    fragment: target.fragment,
+                });
+            }
             continue;
         };
-        let line = source_line(text, range.start);
         if expected_path != &target.path {
             findings.push(MarkdownLinkFinding {
                 source_path: source_path.clone(),
@@ -420,6 +432,19 @@ fn explicit_anchor_regex() -> &'static Regex {
     &REGEX
 }
 
+/// Whether a folded link target names the repository root or a directory
+/// holding at least one tracked file.
+fn tracked_directory(tracked: &BTreeMap<String, String>, folded: &str) -> bool {
+    if folded == "." {
+        return true;
+    }
+    let prefix = format!("{folded}/");
+    tracked
+        .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+        .next()
+        .is_some_and(|(path, _)| path.starts_with(&prefix))
+}
+
 fn tracked_case_map(paths: &[String]) -> Result<BTreeMap<String, String>, ParseError> {
     let mut tracked = BTreeMap::new();
     for path in paths {
@@ -487,7 +512,7 @@ fn resolve_target(source: &str, raw: &str) -> Result<Option<ResolvedTarget>, Par
         .map_or((stripped, None), |(path, fragment)| (path, Some(fragment)));
     let fragment = raw_fragment
         .filter(|fragment| !fragment.is_empty())
-        .map(decode_fragment)
+        .map(|fragment| percent_decode(fragment, "Markdown link fragment"))
         .transpose()?;
     let path_target = without_fragment
         .split_once('?')
@@ -499,17 +524,18 @@ fn resolve_target(source: &str, raw: &str) -> Result<Option<ResolvedTarget>, Par
             fragment: Some(fragment),
         }));
     }
-    require_ascii_path(path_target, "markdown link target")?;
+    let path_target = percent_decode(path_target, "markdown link target")?;
+    require_ascii_path(&path_target, "markdown link target")?;
     let parent = Path::new(source).parent().unwrap_or_else(|| Path::new(""));
-    Ok(normalize_relative(&parent.to_string_lossy(), path_target)?
+    Ok(normalize_relative(&parent.to_string_lossy(), &path_target)?
         .map(|path| ResolvedTarget { path, fragment }))
 }
 
-fn decode_fragment(fragment: &str) -> Result<String, ParseError> {
-    if !fragment.as_bytes().contains(&b'%') {
-        return Ok(fragment.to_owned());
+fn percent_decode(value: &str, field: &str) -> Result<String, ParseError> {
+    if !value.as_bytes().contains(&b'%') {
+        return Ok(value.to_owned());
     }
-    let bytes = fragment.as_bytes();
+    let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut offset = 0;
     while offset < bytes.len() {
@@ -520,20 +546,20 @@ fn decode_fragment(fragment: &str) -> Result<String, ParseError> {
         }
         let Some(pair) = bytes.get(offset + 1..offset + 3) else {
             return Err(ParseError::malformed(
-                "Markdown link fragment",
-                format!("{fragment:?} ends with an incomplete percent escape"),
+                field,
+                format!("{value:?} ends with an incomplete percent escape"),
             ));
         };
         let Some(high) = hex_value(pair[0]) else {
             return Err(ParseError::malformed(
-                "Markdown link fragment",
-                format!("{fragment:?} contains a nonhex percent escape"),
+                field,
+                format!("{value:?} contains a nonhex percent escape"),
             ));
         };
         let Some(low) = hex_value(pair[1]) else {
             return Err(ParseError::malformed(
-                "Markdown link fragment",
-                format!("{fragment:?} contains a nonhex percent escape"),
+                field,
+                format!("{value:?} contains a nonhex percent escape"),
             ));
         };
         decoded.push((high << 4) | low);
@@ -541,8 +567,8 @@ fn decode_fragment(fragment: &str) -> Result<String, ParseError> {
     }
     String::from_utf8(decoded).map_err(|error| {
         ParseError::malformed(
-            "Markdown link fragment",
-            format!("{fragment:?} does not decode as UTF-8: {error}"),
+            field,
+            format!("{value:?} does not decode as UTF-8: {error}"),
         )
     })
 }

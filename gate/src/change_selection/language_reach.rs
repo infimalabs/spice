@@ -82,6 +82,17 @@ pub fn compile_language_reach(
                 &sources,
                 "the environment name ledger compares one global declaration/reference inventory",
             ),
+            GateId::MarkdownLinks
+                if sources
+                    .iter()
+                    .any(|source| is_markdown(source) || !tracked_sources.contains(source)) =>
+            {
+                exhaustive(
+                    gate_id,
+                    &sources,
+                    "a removed path or changed Markdown anchors can break a link in any tracked source",
+                )
+            }
             GateId::JavascriptUnused => expand_graph(
                 gate_id,
                 &sources,
@@ -1064,6 +1075,10 @@ fn is_csharp(path: &str) -> bool {
 
 fn is_python(path: &str) -> bool {
     matches!(extension(path), Some("py" | "pyi"))
+}
+
+fn is_markdown(path: &str) -> bool {
+    extension(path).is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
 fn extension(path: &str) -> Option<&str> {

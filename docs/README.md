@@ -51,4 +51,6 @@ Start with [value](value.md) and [loops](loops.md), then use the
 
 The markdown-links gate checks relative link targets against tracked files and
 validates fragments against heading slugs and explicit anchor IDs. Mermaid
-fences remain unchecked.
+fences remain unchecked. A change that removes a path or edits Markdown can
+break a link in a file it never touched, so either one has the gate check
+every tracked Markdown file and Rust doc citation, not only the changed ones.
