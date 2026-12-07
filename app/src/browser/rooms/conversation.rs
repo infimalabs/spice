@@ -233,7 +233,7 @@ pub(super) fn render_inbox(
                         .principal_input(entry.input.principal)
                         .is_some_and(|root| root.directive == directive)
                 });
-                let retained_card = root_route
+                let retained = root_route
                     .then_some(entry.conversation)
                     .flatten()
                     .and_then(|conversation| match conversation.publication.source() {
@@ -241,11 +241,9 @@ pub(super) fn render_inbox(
                         _ => None,
                     })
                     .and_then(|message| {
-                        transcript_cards
+                        let (team_lane, card) = transcript_cards
                             .get(&crate::browser::watchband::agent_message_source_id(message))
-                            .cloned()
-                    })
-                    .and_then(|(team_lane, card)| {
+                            .cloned()?;
                         crate::browser::watchband::render_inbox_agent_card(
                             team_lane,
                             card,
@@ -253,8 +251,9 @@ pub(super) fn render_inbox(
                             open_task,
                             agents,
                         )
+                        .map(|card| (message, card))
                     });
-                render_inbox_item(act, entry, root_route, retained_card)
+                render_inbox_item(act, entry, root_route, retained)
             })}
         </>
     };
@@ -265,7 +264,7 @@ fn render_inbox_item(
     act: Act<'_>,
     entry: PrincipalInboxItem<'_>,
     root_route: bool,
-    retained_card: Option<Html>,
+    retained: Option<(&wire::AgentMessage, Html)>,
 ) -> Html {
     let runtime = act.runtime;
     let directive = entry.input.directive;
@@ -281,17 +280,6 @@ fn render_inbox_item(
             RoomSource::Transcript(hunk) => transcript_card_href(runtime, hunk),
             _ => None,
         });
-    let message_body = retained_card.unwrap_or_else(|| {
-        let words = if root_route {
-            conversation.map_or_else(
-                || delivery.text.clone(),
-                |conversation| inbox_words(runtime, conversation),
-            )
-        } else {
-            delivery.text.clone()
-        };
-        super::card::render_words(runtime, &words, None, None)
-    });
     let (concern, direction) = if root_route {
         principal_concern(
             runtime,
@@ -307,6 +295,26 @@ fn render_inbox_item(
             None,
         )
     };
+    // A retained card quoting the direction already shows its words.
+    let direction = direction.filter(|direction| {
+        retained
+            .as_ref()
+            .is_none_or(|(message, _)| !quotes_direction(message, &direction.key))
+    });
+    let message_body = retained.map_or_else(
+        || {
+            let words = if root_route {
+                conversation.map_or_else(
+                    || delivery.text.clone(),
+                    |conversation| inbox_words(runtime, conversation),
+                )
+            } else {
+                delivery.text.clone()
+            };
+            super::card::render_words(runtime, &words, None, None)
+        },
+        |(_, card)| card,
+    );
     let citation = if root_route {
         conversation
             .expect("a root route has its publication")
@@ -397,6 +405,32 @@ fn principal_concern<'a>(
         );
     }
     ("Direct principal input".to_owned(), None)
+}
+
+/// Whether an agent card shows the steering direction `key`'s words: as one of
+/// its directive contexts, or as a resolved quote anywhere in its text.
+fn quotes_direction(message: &wire::AgentMessage, key: &str) -> bool {
+    fn names(target: &wire::QuoteTarget, key: &str) -> bool {
+        matches!(target, wire::QuoteTarget::Steering { key: quoted, .. } if quoted == key)
+    }
+    fn resolved(quotes: &[wire::QuotePresentation], key: &str) -> bool {
+        quotes.iter().any(|quote| match quote {
+            wire::QuotePresentation::Resolved { target, quotes, .. } => {
+                target
+                    .parse::<wire::QuoteTarget>()
+                    .is_ok_and(|target| names(&target, key))
+                    || resolved(quotes, key)
+            }
+            wire::QuotePresentation::Media { .. } | wire::QuotePresentation::Unavailable { .. } => {
+                false
+            }
+        })
+    }
+    message
+        .directive_contexts
+        .iter()
+        .any(|context| names(&context.quote_target, key))
+        || resolved(&message.quotes, key)
 }
 
 /// The principal's own direction as sent: its text with every `attachment:`
