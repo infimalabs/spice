@@ -120,6 +120,11 @@ type SharedCollapse = Rc<RefCell<CollapseState>>;
 pub(super) struct ComposerCollapse(SharedCollapse);
 
 impl ComposerCollapse {
+    /// The plane's subpixel scroll position.
+    pub(super) fn scroll_top(&self, scroller: &Element) -> f64 {
+        self.0.borrow().plane_scroll_top(scroller)
+    }
+
     /// Write a programmatic scroll position without moving the composer.
     pub(super) fn correct_scroll(&self, scroller: &Element, top: i32) {
         let before = self.0.borrow().plane_scroll_top(scroller);

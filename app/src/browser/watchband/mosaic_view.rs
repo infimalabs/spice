@@ -703,12 +703,17 @@ fn use_plane_scroll(
     let anchor = use_mut_ref(|| None::<ScrollAnchor>);
     {
         let anchor = anchor.clone();
+        let composer = composer.clone();
         use_effect_with(host.clone(), move |host| {
             let registration = host.cast::<web_sys::Element>().and_then(|scroller| {
                 let live_scroller = scroller.clone();
                 let live_anchor = anchor.clone();
+                let live_composer = composer.clone();
                 let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-                    *live_anchor.borrow_mut() = current_scroll_anchor(&live_scroller);
+                    *live_anchor.borrow_mut() = current_scroll_anchor(
+                        &live_scroller,
+                        live_composer.scroll_top(&live_scroller),
+                    );
                 });
                 if scroller
                     .add_event_listener_with_callback("scroll", listener.as_ref().unchecked_ref())
@@ -732,7 +737,8 @@ fn use_plane_scroll(
                     );
                     return None;
                 }
-                *anchor.borrow_mut() = current_scroll_anchor(&scroller);
+                *anchor.borrow_mut() =
+                    current_scroll_anchor(&scroller, composer.scroll_top(&scroller));
                 Some((scroller, listener))
             });
             move || {
@@ -754,62 +760,60 @@ fn use_plane_scroll(
         let Some(scroller) = host.cast::<web_sys::Element>() else {
             return;
         };
+        let scroll_top = composer.scroll_top(&scroller);
         if plane.is_none()
-            || (open_card_menu_anchor(&scroller).is_none()
-                && !crate::mosaic::pane_is_scrolled(f64::from(scroller.scroll_top()), None))
+            || (open_card_menu_anchor(&scroller, scroll_top).is_none()
+                && !crate::mosaic::pane_is_scrolled(scroll_top, None))
         {
             *anchor.borrow_mut() = None;
             return;
         }
         if let Some(previous) = anchor.borrow().clone()
-            && let Some(current_offset) = scroll_anchor_offset(&scroller, &previous.key)
+            && let Some(current_top) = scroll_anchor_top(&scroller, &previous.key, scroll_top)
         {
-            let delta = current_offset - previous.offset;
+            // Content coordinates count only layout motion: a scroll the
+            // operator made since the anchor was recorded, whose event has not
+            // yet arrived, is theirs to keep, not a shift to undo.
+            let delta = current_top - previous.top;
             if delta.abs() >= 0.5 {
                 // The correction keeps cards visually still, so the composer
                 // fused to them must not move either.
-                composer.correct_scroll(
-                    &scroller,
-                    (f64::from(scroller.scroll_top()) + delta).round() as i32,
-                );
+                composer.correct_scroll(&scroller, (scroll_top + delta).round() as i32);
             }
         }
-        *anchor.borrow_mut() = current_scroll_anchor(&scroller);
+        *anchor.borrow_mut() = current_scroll_anchor(&scroller, composer.scroll_top(&scroller));
     });
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct ScrollAnchor {
     key: String,
-    offset: f64,
+    /// The card's top edge in the plane's scroll content, independent of the
+    /// plane's scroll position.
+    top: f64,
 }
 
 /// The card whose action drawer currently owns the operator's focus. Unlike a
 /// normal viewport anchor, this exists at the live edge too: new work may
 /// arrive, but it must not move an open action out from under the pointer.
-fn open_card_menu_anchor(scroller: &web_sys::Element) -> Option<ScrollAnchor> {
+fn open_card_menu_anchor(scroller: &web_sys::Element, scroll_top: f64) -> Option<ScrollAnchor> {
     let menu = scroller
         .query_selector("details.message-actions-drawer[open]")
         .ok()??;
     let card = menu
         .closest(".mosaic-message-card[data-layout-phase=\"committed\"]")
         .ok()??;
-    scroll_anchor_for_card(scroller, &card)
-}
-
-fn current_scroll_anchor(scroller: &web_sys::Element) -> Option<ScrollAnchor> {
-    open_card_menu_anchor(scroller).or_else(|| visible_scroll_anchor(scroller))
-}
-
-fn scroll_anchor_for_card(
-    scroller: &web_sys::Element,
-    card: &web_sys::Element,
-) -> Option<ScrollAnchor> {
     let key = card.get_attribute("data-mosaic-card-key")?;
     Some(ScrollAnchor {
         key,
-        offset: card.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top(),
+        top: card.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top()
+            + scroll_top,
     })
+}
+
+fn current_scroll_anchor(scroller: &web_sys::Element, scroll_top: f64) -> Option<ScrollAnchor> {
+    open_card_menu_anchor(scroller, scroll_top)
+        .or_else(|| visible_scroll_anchor(scroller, scroll_top))
 }
 
 fn committed_scroll_cards(scroller: &web_sys::Element) -> Vec<web_sys::Element> {
@@ -822,8 +826,8 @@ fn committed_scroll_cards(scroller: &web_sys::Element) -> Vec<web_sys::Element> 
         .collect()
 }
 
-fn visible_scroll_anchor(scroller: &web_sys::Element) -> Option<ScrollAnchor> {
-    if !crate::mosaic::pane_is_scrolled(f64::from(scroller.scroll_top()), None) {
+fn visible_scroll_anchor(scroller: &web_sys::Element, scroll_top: f64) -> Option<ScrollAnchor> {
+    if !crate::mosaic::pane_is_scrolled(scroll_top, None) {
         return None;
     }
     let viewport = scroller.get_bounding_client_rect();
@@ -833,23 +837,28 @@ fn visible_scroll_anchor(scroller: &web_sys::Element) -> Option<ScrollAnchor> {
             let rect = card.get_bounding_client_rect();
             (rect.bottom() > viewport.top() && rect.top() < viewport.bottom()).then(|| {
                 let offset = rect.top() - viewport.top();
-                let distance = offset.abs();
                 let key = card
                     .get_attribute("data-mosaic-card-key")
                     .expect("a committed Mosaic card has a stable key");
-                (distance, ScrollAnchor { key, offset })
+                (
+                    offset.abs(),
+                    ScrollAnchor {
+                        key,
+                        top: offset + scroll_top,
+                    },
+                )
             })
         })
         .min_by(|left, right| left.0.total_cmp(&right.0))
         .map(|(_, anchor)| anchor)
 }
 
-fn scroll_anchor_offset(scroller: &web_sys::Element, key: &str) -> Option<f64> {
+fn scroll_anchor_top(scroller: &web_sys::Element, key: &str, scroll_top: f64) -> Option<f64> {
     let viewport_top = scroller.get_bounding_client_rect().top();
     committed_scroll_cards(scroller)
         .into_iter()
         .find(|card| card.get_attribute("data-mosaic-card-key").as_deref() == Some(key))
-        .map(|card| card.get_bounding_client_rect().top() - viewport_top)
+        .map(|card| card.get_bounding_client_rect().top() - viewport_top + scroll_top)
 }
 
 #[hook]
