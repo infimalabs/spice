@@ -62,9 +62,9 @@ const RUST_COMPILER_INPUT: [GateId; 2] = [GateId::RustTypecheck, GateId::AppWebT
 ///
 /// Returns the exact staged path and classification failure for any unknown
 /// class or source outside the compiled current-source roots. A changed path
-/// absent from `tracked_sources` that no class names is a removal and owes the
-/// compile arms instead. Known selector authorities conservatively select
-/// direct exhaustive execution.
+/// absent from `tracked_sources` is a removal: it owes the link arm, and when
+/// no class names it, the compile arms too. Known selector authorities
+/// conservatively select direct exhaustive execution.
 pub fn select_current_source_change_gates(
     source: Digest,
     tracked_sources: &[String],
@@ -115,6 +115,10 @@ pub(crate) fn gates_for_path(
             ))
         })?;
     let mut gates = BTreeSet::from([GateId::LocalPaths]);
+    if !tracked {
+        // A surviving link anywhere may still name the removed path.
+        gates.insert(GateId::MarkdownLinks);
+    }
     if matches_any(generated_paths, path) {
         if repository_document {
             gates.insert(GateId::RepoDocs);

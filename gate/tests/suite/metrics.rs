@@ -616,6 +616,47 @@ fn markdown_links_resolve_heading_slugs_duplicate_suffixes_and_explicit_anchors(
 }
 
 #[test]
+fn markdown_links_report_targets_absent_from_the_tracked_inventory() {
+    let tracked = vec![
+        "README.md".to_owned(),
+        "docs/my guide.md".to_owned(),
+        "research/phase/kept.py".to_owned(),
+    ];
+    let source = concat!(
+        "[Removed](research/phase/pump_reset.py)\n",
+        "[Directory](research/)\n",
+        "[Nested directory](research/phase)\n",
+        "[Root](.)\n",
+        "[Encoded](docs/my%20guide.md)\n",
+        "[Outside](../sibling/README.md)\n",
+        "[Missing document](docs/gone.md#intro)\n",
+        "[Directory prefix only](research/pha)\n",
+    );
+    let mut anchors = MarkdownAnchorInventory::default();
+    anchors
+        .insert("README.md", source)
+        .expect("source anchors index");
+    anchors
+        .insert("docs/my guide.md", "# Guide")
+        .expect("target anchors index");
+
+    let findings = scan_markdown_links("README.md", source, &tracked, &anchors)
+        .expect("tracked Markdown scans");
+    let absent = findings
+        .iter()
+        .map(|finding| (finding.line(), finding.resolved_path()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        absent,
+        [
+            (1, "research/phase/pump_reset.py"),
+            (7, "docs/gone.md"),
+            (8, "research/pha"),
+        ]
+    );
+}
+
+#[test]
 fn rust_doc_markdown_citations_use_live_inventory_and_refuse_the_unfixed_arm() {
     let tracked = vec!["README.md".to_owned()];
     let unfixed = scan_rust_doc_markdown_citations(

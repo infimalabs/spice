@@ -7,7 +7,8 @@
 //! execution; without repository-authored policy, an ordinary path class this
 //! build does not understand retains only the generic local-path arm. An
 //! unclassified path the staged tree no longer holds is a removal that owes
-//! the compile arms proving nothing still includes it. The explicit xtask
+//! the compile arms proving nothing still includes it, and every removal owes
+//! the link arm proving no surviving link names it. The explicit xtask
 //! current-source selector retains its richer source-tree
 //! knowledge in a separate module under the same local-only contract.
 
@@ -586,5 +587,68 @@ mod tests {
             assert_eq!(current.gate_ids().contains(&GateId::RepoDocs), document);
             assert_eq!(current.gate_ids().contains(&GateId::FileShape), file_shape);
         }
+    }
+
+    /// A removal or a Markdown edit can break a link in a file the change never
+    /// touched, so either one checks every link; a Rust edit checks only its own.
+    #[test]
+    fn markdown_links_reach_every_source_a_change_can_break() {
+        let tracked = ["docs/guide.md".to_owned(), "topic/src/lib.rs".to_owned()];
+        let removed = "research/phase/pump_reset.py";
+        let rules = crate::repository_rule_policy(None).expect("packaged rule policy");
+        let policy = ChangeSelectionPolicy::new(ChangeSelectionPolicyInputs {
+            tracked_sources: &tracked,
+            policy_authorities: &[],
+            configured: false,
+            rules: &rules,
+            file_shape_suffixes: None,
+            complexity_suffixes: None,
+            magic_suffixes: None,
+            package_roots: &[],
+            declared_rust_sources: &[],
+            generated_paths: &[],
+            test_paths: &[],
+        })
+        .expect("fixture policy compiles");
+        let packaged = select_change_gates(
+            Digest::compute(wire::Domain::GateTree, removed.as_bytes()),
+            &[removed.to_owned()],
+            &policy,
+        )
+        .expect("packaged selection");
+        assert!(packaged.gate_ids().contains(&GateId::MarkdownLinks));
+
+        let link_reach = |path: &str| {
+            let changed = [path.to_owned()];
+            let report = select_current_source_change_gates(
+                Digest::compute(wire::Domain::GateTree, path.as_bytes()),
+                &tracked,
+                &changed,
+                &[],
+                &rules,
+            )
+            .expect("current-source selection");
+            let report = compile_language_reach(
+                std::path::Path::new("absent-root"),
+                &tracked,
+                &[],
+                &[],
+                report,
+            )
+            .expect("compiled reach");
+            report
+                .reach_for(GateId::MarkdownLinks)
+                .map(|reach| reach.mode().clone())
+        };
+        for path in [removed, "docs/guide.md"] {
+            assert!(
+                matches!(link_reach(path), Some(ChangeReachMode::Exhaustive { .. })),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            link_reach("topic/src/lib.rs"),
+            Some(ChangeReachMode::Focused)
+        );
     }
 }

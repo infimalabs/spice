@@ -148,7 +148,17 @@ impl ChangeSelectionPolicy {
         &self.test_paths
     }
 
+    /// Gates one changed path owes: its class's, and for a path the staged
+    /// tree no longer holds, the link arm proving no surviving link names it.
     pub(super) fn gates_for_path(&self, path: &str) -> Result<Vec<GateId>, ChangeSelectionError> {
+        let mut gates = self.class_gates(path)?;
+        if !contains_exact(&self.tracked_sources, path) && !gates.contains(&GateId::MarkdownLinks) {
+            gates.push(GateId::MarkdownLinks);
+        }
+        Ok(gates)
+    }
+
+    fn class_gates(&self, path: &str) -> Result<Vec<GateId>, ChangeSelectionError> {
         if self.policy_authority(path) {
             return Err(ChangeSelectionError::new(format!(
                 "{path:?} changes packaged selection policy"
@@ -641,7 +651,7 @@ mod tests {
         assert!(policy.gates_for_path("OTHER").is_err());
         assert_eq!(
             policy.gates_for_path(".gitignore").expect("ignore rules"),
-            [GateId::RepoShape]
+            [GateId::RepoShape, GateId::MarkdownLinks]
         );
     }
 
@@ -714,6 +724,7 @@ mod tests {
             .into_iter()
             .chain([
                 GateId::LocalPaths,
+                GateId::MarkdownLinks,
                 GateId::RustTypecheck,
                 GateId::AppWebTypecheck,
             ])
@@ -793,7 +804,7 @@ mod tests {
             policy
                 .gates_for_path("generated/removed.txt")
                 .expect("removed generated path"),
-            [GateId::LocalPaths]
+            [GateId::LocalPaths, GateId::MarkdownLinks]
         );
     }
 
