@@ -387,6 +387,13 @@ configuration_registry! {
         class: Policy,
         flag: None,
     }
+    fixed "policy.commit_message.task_trailers" {
+        kind: Boolean,
+        builtin: Some(Builtin::Boolean(false)),
+        layers: TRACKED,
+        class: Policy,
+        flag: None,
+    }
     fixed "policy.repo_truth.docs" {
         kind: StringList,
         builtin: Some(Builtin::Absent),

@@ -754,9 +754,10 @@ fn publish_inner(
             0,
         ));
     };
+    let (resolved, message) = landing_message(repository, meta)?;
+    let policy = resolved.root().policy();
     if let Some((active, preflight)) = resolution {
         let local_commits = ahead_count(root, &upstream_head)?;
-        let message = compose_message(meta)?;
         let integrated = resolution::complete(
             root,
             meta,
@@ -768,7 +769,7 @@ fn publish_inner(
             },
             &message,
         )?;
-        let admission = Admission::resolve(repository, ambient, &integrated)?;
+        let admission = Admission::resolve(repository, ambient, policy, &integrated)?;
         let (integrated, published_upstream) = publish_with_retry(
             root,
             &target,
@@ -796,10 +797,9 @@ fn publish_inner(
         observed_head
     };
     let local_commits = ahead_count(root, &upstream_head)?;
-    let message = compose_message(meta)?;
     // Bind the authored tree and any non-empty lane command before the merge.
     // An empty lane declaration deliberately defers to each integrated tree.
-    let admission = Admission::resolve(repository, ambient, &agent_head)?;
+    let admission = Admission::resolve(repository, ambient, policy, &agent_head)?;
     let integrated = integrate(root, &agent_head, &upstream_head, &message, meta.label)?;
     let (integrated, published_upstream) = publish_with_retry(
         root,
@@ -821,6 +821,18 @@ fn publish_inner(
         Some(published_upstream),
         local_commits,
     ))
+}
+
+/// The lane's configuration and the landing message its policy composes.
+fn landing_message(
+    repository: &Repository,
+    meta: Metadata<'_>,
+) -> Result<(crate::config::Resolved, String), Error> {
+    let resolved = crate::config::load_repository(repository, &[])
+        .map_err(|error| Error::fault("git::configuration-unreadable", error.to_string()))?;
+    let trailers = resolved.root().policy().commit_message().task_trailers();
+    let message = compose_message(meta, trailers)?;
+    Ok((resolved, message))
 }
 
 /// The holder's routes for dirty completion; planning phases admit no commit.
