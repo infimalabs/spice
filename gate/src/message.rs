@@ -17,7 +17,7 @@ const TASK_FIELD: &str = " task=";
 /// identity is case-insensitive. `None` means that side of the key policy is
 /// unrestricted; `Some([])` is therefore a meaningful allow-nothing
 /// declaration.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CommitMessagePolicy {
     #[serde(
@@ -33,16 +33,6 @@ pub struct CommitMessagePolicy {
     )]
     blocked_trailers: Option<Vec<String>>,
     task_trailers: bool,
-}
-
-impl Default for CommitMessagePolicy {
-    fn default() -> Self {
-        Self {
-            allowed_trailers: None,
-            blocked_trailers: None,
-            task_trailers: true,
-        }
-    }
 }
 
 impl CommitMessagePolicy {
@@ -79,8 +69,8 @@ impl CommitMessagePolicy {
     }
 
     /// Whether task landing commits append their informational `Task-Phase`,
-    /// `Task-Stamp`, and `Task-Topic` trailer block; on unless a project opts
-    /// out.
+    /// `Task-Stamp`, and `Task-Topic` trailer block; off unless a project opts
+    /// in.
     #[must_use]
     pub const fn task_trailers(&self) -> bool {
         self.task_trailers

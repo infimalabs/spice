@@ -604,7 +604,7 @@ boundary_underscore_pattern = "^[a-z][a-z0-9_]*$"
 [policy.commit_message]
 allowed_trailers = ["Spice-Origin"]
 blocked_trailers = ["Co-Authored-By"]
-task_trailers = false
+task_trailers = true
 
 
 [consent]
