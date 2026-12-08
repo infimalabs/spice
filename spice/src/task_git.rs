@@ -754,7 +754,9 @@ fn publish_inner(
             0,
         ));
     };
-    let (resolved, message) = landing_message(repository, meta)?;
+    let resolved = crate::config::load_repository(repository, &[])
+        .map_err(|error| Error::fault("git::configuration-unreadable", error.to_string()))?;
+    let message = compose_message(meta)?;
     let policy = resolved.root().policy();
     if let Some((active, preflight)) = resolution {
         let local_commits = ahead_count(root, &upstream_head)?;
@@ -821,22 +823,6 @@ fn publish_inner(
         Some(published_upstream),
         local_commits,
     ))
-}
-
-/// The lane's configuration and the landing message its policy composes.
-fn landing_message(
-    repository: &Repository,
-    meta: Metadata<'_>,
-) -> Result<(crate::config::Resolved, String), Error> {
-    let resolved = crate::config::load_repository(repository, &[])
-        .map_err(|error| Error::fault("git::configuration-unreadable", error.to_string()))?;
-    let message = compose_message(meta, task_trailers(resolved.root()))?;
-    Ok((resolved, message))
-}
-
-/// Whether this repository opted its landing commits into task trailers.
-fn task_trailers(root: &crate::config::Root) -> bool {
-    root.policy().commit_message().task_trailers()
 }
 
 /// The holder's routes for dirty completion; planning phases admit no commit.
