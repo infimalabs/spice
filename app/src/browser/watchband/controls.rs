@@ -442,15 +442,14 @@ pub(super) fn render_team_controls(
             policy_pending={control.pending_drive.is_some() || control.pending_drain.is_some()}
             {turbo}
             {menu}
-        >
-            {speech_slider(
+            upper={policy_switches(render, team_row, control)}
+            lower={speech_slider(
                 team,
                 speech,
                 team_controls.clone(),
                 set_automatic_speech.clone(),
             )}
-            {policy_switches(render, team_row, control)}
-        </ControlsFrame>
+        />
     }
 }
 

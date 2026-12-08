@@ -21,7 +21,7 @@
   /* SEND's backlight: an even diffuse field with no drawn ring or hotspot. */
   --team-send-emitter: radial-gradient(closest-side, color-mix(in srgb, var(--app-highlight-source) 26%, transparent) 0 72%, color-mix(in srgb, var(--app-highlight-source) 18%, transparent) 86%, transparent 100%);
 }
-/* The panel holds utility buttons, speech, SEND, and a policy pill; gaps
+/* The panel holds utility buttons, a policy pill, SEND, and speech; gaps
    separate every row and the final inset clears the panel rule. */
 .team-composer .team-composer-controls {
   --team-control-inset: 4px;
@@ -34,11 +34,11 @@
   --team-slider-thumb-inset: calc((var(--team-slider-groove-block) - var(--team-slider-thumb-block)) / 2);
   --team-control-upper-gap: 12px;
   --team-control-send-gap: 12px;
-  --team-control-policy-gap: 12px;
+  --team-control-lower-gap: 12px;
   --team-control-bottom-inset: 8px;
   position: relative; display: grid; row-gap: 0; column-gap: 0; inline-size: var(--team-control-inline-size);
   margin-block-start: 0; padding-block-start: var(--team-control-inset); block-size: var(--team-composer-block-size);
-  grid-template: var(--team-control-button-size) var(--team-control-upper-gap) var(--team-slider-groove-block) var(--team-control-send-gap) var(--team-control-send-size) var(--team-control-policy-gap) var(--team-slider-groove-block) var(--team-control-bottom-inset) / repeat(2, minmax(0, 1fr));
+  grid-template: var(--team-control-button-size) var(--team-control-upper-gap) var(--team-slider-groove-block) var(--team-control-send-gap) var(--team-control-send-size) var(--team-control-lower-gap) var(--team-slider-groove-block) var(--team-control-bottom-inset) / repeat(2, minmax(0, 1fr));
   border: 0; border-radius: 0;
   isolation: isolate;
   box-shadow:
@@ -148,9 +148,9 @@
 .team-slider[data-stop="2"] { --team-slider-position: 1; --team-slider-accent: #efc36b; }
 /* Pill flyers use the same flush face and fine optical edge as the buttons. */
 .team-composer .team-slider { grid-column: 1 / -1; }
-.team-composer .team-speech { grid-row: 3; }
+.team-composer .team-speech { grid-row: 7; }
 .team-composer .team-policy-switches {
-  --app-turbo-accent: #efc36b; grid-row: 7; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  --app-turbo-accent: #efc36b; grid-row: 3; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   place-self: center; box-sizing: border-box; inline-size: calc(100% - 2 * var(--team-slider-inset)); block-size: var(--team-slider-groove-block);
   overflow: hidden; border: var(--app-control-edge-width) solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: var(--app-radius-pill); background: color-mix(in srgb, var(--control) 5%, transparent);
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--app-shadow-source) 20%, transparent), 0 1px 0 color-mix(in srgb, var(--app-highlight-source) 12%, transparent), 0 0 6px transparent; transition: box-shadow var(--app-motion-settle) var(--app-ease-standard);

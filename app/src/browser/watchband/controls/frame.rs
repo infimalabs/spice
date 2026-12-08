@@ -50,7 +50,10 @@ pub(in crate::browser) struct FrameProps {
     /// The paired round controls in the first row.
     pub turbo: Html,
     pub menu: Html,
-    pub children: Html,
+    /// The row between the round controls and SEND.
+    pub upper: Html,
+    /// The row beneath SEND.
+    pub lower: Html,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -158,7 +161,7 @@ pub(in crate::browser) fn controls_frame(props: &FrameProps) -> Html {
         >
             {props.turbo.clone()}
             {props.menu.clone()}
-            {props.children.clone()}
+            {props.upper.clone()}
             {send_button(SendButton {
                 send,
                 // While a send is in flight, a press with nothing else
@@ -171,6 +174,7 @@ pub(in crate::browser) fn controls_frame(props: &FrameProps) -> Html {
                 verb: props.verb,
                 noun: props.noun,
             })}
+            {props.lower.clone()}
         </aside>
     }
 }
