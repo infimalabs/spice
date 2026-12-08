@@ -11,11 +11,12 @@ use wire::{CanonicalUuid, TaskHandle};
 const PREFIX: &str = "Spice-Origin: v1 repo=";
 const TASK_FIELD: &str = " task=";
 
-/// Repository policy governing ordinary Git trailer keys.
+/// Repository policy governing Git commit message trailers.
 ///
-/// Keys are admitted and stored in lower case because Git trailer identity is
-/// case-insensitive. `None` means that side of the policy is unrestricted;
-/// `Some([])` is therefore a meaningful allow-nothing declaration.
+/// Trailer keys are admitted and stored in lower case because Git trailer
+/// identity is case-insensitive. `None` means that side of the key policy is
+/// unrestricted; `Some([])` is therefore a meaningful allow-nothing
+/// declaration.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CommitMessagePolicy {
@@ -31,6 +32,8 @@ pub struct CommitMessagePolicy {
         skip_serializing_if = "Option::is_none"
     )]
     blocked_trailers: Option<Vec<String>>,
+    #[serde(default)]
+    task_trailers: bool,
 }
 
 impl CommitMessagePolicy {
@@ -64,6 +67,13 @@ impl CommitMessagePolicy {
     #[must_use]
     pub fn blocked_trailers(&self) -> Option<&[String]> {
         self.blocked_trailers.as_deref()
+    }
+
+    /// Whether task landing commits append their informational `Task-Phase`,
+    /// `Task-Stamp`, and `Task-Topic` trailer block.
+    #[must_use]
+    pub const fn task_trailers(&self) -> bool {
+        self.task_trailers
     }
 }
 

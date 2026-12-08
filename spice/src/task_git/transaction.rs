@@ -439,7 +439,7 @@ pub(super) fn recovered_lane_head(
     let Some(message) = try_read(root, &["show", "-s", "--format=%B", head])? else {
         return Ok(None);
     };
-    if !landing_message_matches(&message, meta)? {
+    if !landing_message_matches(&message, meta) {
         return Ok(None);
     }
     let Some(candidate) = merge_second_parent(root, head)? else {
@@ -448,64 +448,65 @@ pub(super) fn recovered_lane_head(
     Ok(is_ancestor(root, &candidate, head)?.then_some(candidate))
 }
 
-fn landing_message_matches(message: &str, meta: Metadata<'_>) -> Result<bool, Error> {
-    let message = message.trim_end_matches(['\r', '\n']);
-    let lines = message.lines().collect::<Vec<_>>();
-    let start = lines
-        .iter()
-        .rposition(|line| line.trim().is_empty())
-        .map_or(0, |index| index + 1);
-    let Some(trailer_separator) = start.checked_sub(1) else {
-        return Ok(false);
+/// Recognize this task's landing from its subject and pitch body alone.
+///
+/// The journal supplies the expected topic scope, task stamp, phase, and pitch.
+/// The title is not compared, so a retitled task still recovers its landing.
+/// Whatever follows the pitch paragraph, including any trailer block, is
+/// informational and never read.
+fn landing_message_matches(message: &str, meta: Metadata<'_>) -> bool {
+    let mut lines = message
+        .trim_end_matches(['\r', '\n'])
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    let (Some(subject), Some(separator), Some(body)) = (lines.next(), lines.next(), lines.next())
+    else {
+        return false;
     };
-    let narrative = &lines[..trailer_separator];
-    let Some(body_separator) = narrative.iter().rposition(|line| line.trim().is_empty()) else {
-        return Ok(false);
-    };
-    let body = &narrative[body_separator + 1..];
-    if body.len() != 1 || body[0].strip_suffix('\r').unwrap_or(body[0]) != meta.pitch {
-        return Ok(false);
-    }
-    let mut fields = BTreeMap::new();
-    for line in &lines[start..] {
-        let Some((name, value)) = line.strip_suffix('\r').unwrap_or(line).split_once(": ") else {
-            return Ok(false);
-        };
-        if matches!(name, "Task-Phase" | "Task-Stamp" | "Task-Topic")
-            && fields.insert(name, value).is_some()
-        {
-            return Err(Error::fault(
-                "git::landing-evidence-invalid",
-                format!("duplicate {name} trailer"),
-            ));
-        }
-    }
-    Ok(landing_fields_match(&fields, meta))
+    separator.trim().is_empty()
+        && body == meta.pitch
+        && lines.next().is_none_or(|line| line.trim().is_empty())
+        && landing_subject_matches(subject, meta)
 }
 
-fn landing_fields_match(fields: &BTreeMap<&str, &str>, meta: Metadata<'_>) -> bool {
-    landing_task_stamp(fields) == Some(task_stamp(meta.label))
-        && trailer_matches(fields, "Task-Phase", meta.phase)
-        && trailer_matches(fields, "Task-Topic", meta.topic)
-}
-
-fn landing_task_stamp<'a>(fields: &BTreeMap<&str, &'a str>) -> Option<&'a str> {
-    fields.get("Task-Stamp").copied()
-}
-
-fn trailer_matches(fields: &BTreeMap<&str, &str>, name: &str, expected: &str) -> bool {
-    if expected.is_empty() {
-        !fields.contains_key(name)
-    } else {
-        fields.get(name) == Some(&expected)
-    }
+fn landing_subject_matches(subject: &str, meta: Metadata<'_>) -> bool {
+    subject
+        .strip_prefix(&landing_scope(meta.topic))
+        .and_then(|rest| rest.strip_suffix(&landing_phase(meta.phase)))
+        .and_then(|rest| rest.rsplit_once(' '))
+        .and_then(|(_, label)| label.rsplit_once('-'))
+        .is_some_and(|(_, stamp)| stamp == task_stamp(meta.label))
 }
 
 fn task_stamp(label: &str) -> &str {
     label.rsplit_once('-').map_or(label, |(_, stamp)| stamp)
 }
 
-pub(super) fn compose_message(meta: Metadata<'_>) -> Result<String, Error> {
+/// The subject's `scope: ` prefix, naming the topic root.
+fn landing_scope(topic: &str) -> String {
+    if topic.is_empty() {
+        return String::new();
+    }
+    let topic = topic.trim_start_matches('/');
+    let scope = topic.split_once('/').map_or(topic, |(scope, _)| scope);
+    format!("{scope}: ")
+}
+
+/// The subject's ` (phase)` suffix; todo needs none.
+fn landing_phase(phase: &str) -> String {
+    if phase == "todo" || phase.is_empty() {
+        String::new()
+    } else {
+        format!(" ({phase})")
+    }
+}
+
+/// Compose a landing message: subject, blank line, and the pitch line.
+///
+/// With `trailers`, the repository opted into an informational block of sorted
+/// `Task-Phase`, `Task-Stamp`, and `Task-Topic` trailers appended after the
+/// pitch; nothing else about the message changes.
+pub(super) fn compose_message(meta: Metadata<'_>, trailers: bool) -> Result<String, Error> {
     wire::pitch::admit(meta.pitch).map_err(|error| {
         Error::refusal(
             "git::task-pitch-unavailable",
@@ -513,41 +514,37 @@ pub(super) fn compose_message(meta: Metadata<'_>) -> Result<String, Error> {
             error.remedy(),
         )
     })?;
-    let prefix = if meta.topic.is_empty() {
-        String::new()
-    } else {
-        let topic = meta.topic.trim_start_matches('/');
-        let scope = topic.split_once('/').map_or(topic, |(scope, _)| scope);
-        format!("{scope}: ")
-    };
-    let phase = if meta.phase == "todo" || meta.phase.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", meta.phase)
-    };
     let title = if meta.title.trim().is_empty() {
         meta.label
     } else {
         meta.title.trim()
     };
-    let mut trailers = vec![
-        ("Task-Phase", meta.phase),
-        ("Task-Stamp", task_stamp(meta.label)),
-        ("Task-Topic", meta.topic),
-    ];
-    trailers.retain(|(_, value)| !value.is_empty());
-    trailers.sort_unstable_by_key(|(name, _)| *name);
-    let trailers = trailers
-        .into_iter()
-        .map(|(name, value)| format!("{name}: {value}"))
-        .collect::<Vec<_>>()
-        .join("\n");
     // A pitch is admitted as one content line. Presentation, not durable Git
     // history, owns wrapping it to the reader's viewport.
-    Ok(format!(
-        "{prefix}{title} {}{phase}\n\n{}\n\n{trailers}",
-        meta.label, meta.pitch
-    ))
+    let mut message = format!(
+        "{}{title} {}{}\n\n{}",
+        landing_scope(meta.topic),
+        meta.label,
+        landing_phase(meta.phase),
+        meta.pitch
+    );
+    if trailers {
+        // Listed in the sorted order the block keeps.
+        let fields = [
+            ("Task-Phase", meta.phase),
+            ("Task-Stamp", task_stamp(meta.label)),
+            ("Task-Topic", meta.topic),
+        ];
+        let mut separator = "\n\n";
+        for (name, value) in fields.into_iter().filter(|(_, value)| !value.is_empty()) {
+            message.push_str(separator);
+            message.push_str(name);
+            message.push_str(": ");
+            message.push_str(value);
+            separator = "\n";
+        }
+    }
+    Ok(message)
 }
 
 pub(super) fn recover_pending(root: Worktree<'_>) -> Result<(), Error> {
@@ -861,19 +858,35 @@ mod tests {
     }
 
     #[test]
-    fn landing_message_emits_one_canonical_trailer_block() {
-        let message = compose_message(landing_metadata()).expect("admitted pitch");
+    fn trailers_only_append_their_sorted_block_to_the_two_line_message() {
+        let plain = compose_message(landing_metadata(), false).expect("admitted pitch");
         assert_eq!(
-            message,
+            plain,
             concat!(
                 "task: Finish task landing trailer cleanup GIT-1kQb17Ytx\n\n",
-                "Automatic landings need durable task rationale.\n\n",
-                "Task-Phase: todo\n",
-                "Task-Stamp: 1kQb17Ytx\n",
-                "Task-Topic: /task/git",
+                "Automatic landings need durable task rationale.",
             )
         );
-        assert!(!message.contains("00000000-0000-4000-8000-000000000123"));
+        let trailed = compose_message(landing_metadata(), true).expect("admitted pitch");
+        assert_eq!(
+            trailed,
+            format!("{plain}\n\nTask-Phase: todo\nTask-Stamp: 1kQb17Ytx\nTask-Topic: /task/git")
+        );
+        assert!(!trailed.contains("00000000-0000-4000-8000-000000000123"));
+
+        let review = Metadata {
+            phase: "review",
+            ..landing_metadata()
+        };
+        let plain = compose_message(review, false).expect("admitted pitch");
+        assert_eq!(
+            plain.lines().next(),
+            Some("task: Finish task landing trailer cleanup GIT-1kQb17Ytx (review)")
+        );
+        assert_eq!(
+            compose_message(review, true).expect("admitted pitch"),
+            format!("{plain}\n\nTask-Phase: review\nTask-Stamp: 1kQb17Ytx\nTask-Topic: /task/git")
+        );
     }
 
     #[test]
@@ -889,88 +902,101 @@ mod tests {
                 pitch,
                 ..landing_metadata()
             };
-            let message = compose_message(meta).expect("admitted pitch");
-            let lines = message.lines().collect::<Vec<_>>();
-            assert_eq!(lines.len(), 7, "the pitch stays one body line");
-            assert_eq!(lines[2], pitch);
-            assert!(lines[2].chars().count() > crate::commit_message::WRAP_LIMIT);
-            assert!(landing_message_matches(&message, meta).unwrap());
+            for trailers in [false, true] {
+                let message = compose_message(meta, trailers).expect("admitted pitch");
+                let lines = message.lines().collect::<Vec<_>>();
+                assert_eq!(lines[2], pitch, "the pitch stays one body line");
+                assert!(lines.get(3).is_none_or(|line| line.is_empty()));
+                assert!(lines[2].chars().count() > crate::commit_message::WRAP_LIMIT);
+                assert!(landing_message_matches(&message, meta));
 
-            let folded =
-                message.replace(pitch, &crate::commit_message::fold_prose(pitch).join("\n"));
-            assert!(!landing_message_matches(&folded, meta).unwrap());
+                let folded =
+                    message.replace(pitch, &crate::commit_message::fold_prose(pitch).join("\n"));
+                assert!(!landing_message_matches(&folded, meta));
+            }
         }
     }
 
     #[test]
-    fn landing_reader_accepts_only_the_canonical_terminal_stamp() {
-        let meta = landing_metadata();
+    fn landing_reader_recognizes_scope_stamp_phase_and_pitch_from_the_subject() {
+        let meta = Metadata {
+            phase: "review",
+            ..landing_metadata()
+        };
         let canonical = concat!(
+            "task: Retitled landing GIT-1kQb17Ytx (review)\n\n",
+            "Automatic landings need durable task rationale.\n",
+        );
+        assert!(landing_message_matches(canonical, meta));
+        let renamed = canonical.replace("GIT-1kQb17Ytx", "TASK-1kQb17Ytx");
+        assert!(landing_message_matches(&renamed, meta));
+
+        for mismatch in [
+            canonical.replace("GIT-1kQb17Ytx", "GIT-2kQb17Ytx"),
+            canonical.replace("GIT-1kQb17Ytx", "1kQb17Ytx"),
+            canonical.replace(" (review)", ""),
+            canonical.replace(" (review)", " (todo)"),
+            canonical.replace("task: ", "gate: "),
+            canonical.replace(
+                "Automatic landings need durable task rationale.",
+                "Different rationale.",
+            ),
+            canonical.replace("\n\n", "\n"),
+        ] {
+            assert!(!landing_message_matches(&mismatch, meta), "{mismatch:?}");
+        }
+    }
+
+    #[test]
+    fn landing_reader_never_reads_trailers() {
+        let meta = landing_metadata();
+        let plain = compose_message(meta, false).expect("admitted pitch");
+        let contradicting = format!(
+            "{plain}\n\nTask-Phase: review\nTask-Stamp: 2kQb17Ytx\nTask-Stamp: 3kQb17Ytx\nTask-Topic: /gate"
+        );
+        assert!(landing_message_matches(&plain, meta));
+        assert!(landing_message_matches(&contradicting, meta));
+
+        let trailers_without_subject = concat!(
             "task: Independently authored landing\n\n",
             "Automatic landings need durable task rationale.\n\n",
             "Task-Phase: todo\n",
             "Task-Stamp: 1kQb17Ytx\n",
             "Task-Topic: /task/git\n",
         );
-        assert!(landing_message_matches(canonical, meta).unwrap());
-
-        let mismatched = canonical.replace("Task-Stamp: 1kQb17Ytx", "Task-Stamp: 2kQb17Ytx");
-        assert!(!landing_message_matches(&mismatched, meta).unwrap());
-        let prefixed = canonical.replace("Task-Stamp: 1kQb17Ytx", "Task-Stamp: GIT-1kQb17Ytx");
-        assert!(!landing_message_matches(&prefixed, meta).unwrap());
-        let moved_pitch = canonical.replace(
-            "Automatic landings need durable task rationale.",
-            "Different rationale.",
-        );
-        assert!(!landing_message_matches(&moved_pitch, meta).unwrap());
-    }
-
-    #[test]
-    fn landing_reader_uses_one_unambiguous_terminal_block() {
-        let meta = landing_metadata();
-        let body_only = concat!(
-            "Task-Phase: todo\n",
-            "Task-Stamp: 1kQb17Ytx\n",
-            "Task-Topic: /task/git\n\n",
-            "ordinary final paragraph",
-        );
-        assert!(!landing_message_matches(body_only, meta).unwrap());
-
-        let duplicate = concat!(
-            "task: Duplicate landing\n\n",
-            "Automatic landings need durable task rationale.\n\n",
-            "Task-Phase: todo\n",
-            "Task-Stamp: 1kQb17Ytx\n",
-            "Task-Stamp: 1kQb17Ytx\n",
-            "Task-Topic: /task/git",
-        );
-        assert!(landing_message_matches(duplicate, meta).is_err());
+        assert!(!landing_message_matches(trailers_without_subject, meta));
     }
 
     #[test]
     fn landing_subject_uses_the_topic_root_as_its_scope() {
-        let message = compose_message(Metadata {
-            label: "GATE-1kQb17Ytx",
-            title: "Refresh topic contracts",
-            pitch: PITCH,
-            topic: "/gate/dialect/steer",
-            phase: "todo",
-            actor: "lane:00000000-0000-4000-8000-000000000123",
-        })
+        let message = compose_message(
+            Metadata {
+                label: "GATE-1kQb17Ytx",
+                title: "Refresh topic contracts",
+                pitch: PITCH,
+                topic: "/gate/dialect/steer",
+                phase: "todo",
+                actor: "lane:00000000-0000-4000-8000-000000000123",
+            },
+            false,
+        )
         .expect("admitted pitch");
         assert_eq!(
             message.lines().next(),
             Some("gate: Refresh topic contracts GATE-1kQb17Ytx")
         );
 
-        let message = compose_message(Metadata {
-            label: "GATE-1kQb17Ytx",
-            title: "Refresh topic contracts",
-            pitch: PITCH,
-            topic: "/gate",
-            phase: "todo",
-            actor: "lane:00000000-0000-4000-8000-000000000123",
-        })
+        let message = compose_message(
+            Metadata {
+                label: "GATE-1kQb17Ytx",
+                title: "Refresh topic contracts",
+                pitch: PITCH,
+                topic: "/gate",
+                phase: "todo",
+                actor: "lane:00000000-0000-4000-8000-000000000123",
+            },
+            false,
+        )
         .expect("admitted pitch");
         assert_eq!(
             message.lines().next(),
@@ -982,7 +1008,7 @@ mod tests {
     fn landing_message_refuses_an_unavailable_pitch() {
         let mut meta = landing_metadata();
         meta.pitch = "";
-        let error = compose_message(meta).expect_err("missing pitch must refuse");
+        let error = compose_message(meta, false).expect_err("missing pitch must refuse");
         assert_eq!(error.reason(), "git::task-pitch-unavailable");
         assert_eq!(error.class(), ErrorClass::Refusal);
     }

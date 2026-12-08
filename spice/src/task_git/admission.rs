@@ -40,12 +40,11 @@ impl Admission {
     pub(super) fn resolve(
         repository: &Repository,
         ambient: &Ambient,
+        lane_policy: &crate::config::WorkspacePolicy,
         agent_head: &str,
     ) -> Result<Self, Error> {
-        let resolved = crate::config::load_repository(repository, &[])
-            .map_err(|error| Error::fault("git::admission-unreadable", error.to_string()))?;
         Ok(Self {
-            lane_argv: resolved.root().policy().admission().to_vec(),
+            lane_argv: lane_policy.admission().to_vec(),
             authored_tree: tree_of(
                 Worktree::new(repository.worktree_root(), ambient),
                 agent_head,

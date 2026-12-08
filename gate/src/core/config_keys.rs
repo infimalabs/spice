@@ -54,6 +54,7 @@ pub const CONFIG_KEY_DECLARATIONS: &[ConfigKeyDeclaration] = &[
     ConfigKeyDeclaration::new("policy.test_engines", TRACKED),
     ConfigKeyDeclaration::new("policy.commit_message.allowed_trailers", TRACKED),
     ConfigKeyDeclaration::new("policy.commit_message.blocked_trailers", TRACKED),
+    ConfigKeyDeclaration::new("policy.commit_message.task_trailers", TRACKED),
     ConfigKeyDeclaration::new("policy.repo_truth.docs", TRACKED),
     ConfigKeyDeclaration::new("policy.file_shape.source_suffixes", TRACKED),
     ConfigKeyDeclaration::new("policy.languages.complexity", TRACKED),
