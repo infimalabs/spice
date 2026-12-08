@@ -830,9 +830,13 @@ fn landing_message(
 ) -> Result<(crate::config::Resolved, String), Error> {
     let resolved = crate::config::load_repository(repository, &[])
         .map_err(|error| Error::fault("git::configuration-unreadable", error.to_string()))?;
-    let trailers = resolved.root().policy().commit_message().task_trailers();
-    let message = compose_message(meta, trailers)?;
+    let message = compose_message(meta, task_trailers(resolved.root()))?;
     Ok((resolved, message))
+}
+
+/// Whether this repository opted its landing commits into task trailers.
+fn task_trailers(root: &crate::config::Root) -> bool {
+    root.policy().commit_message().task_trailers()
 }
 
 /// The holder's routes for dirty completion; planning phases admit no commit.

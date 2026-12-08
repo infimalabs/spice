@@ -136,6 +136,11 @@ magic = [
     ".m", ".mm", ".py", ".rs", ".scala", ".swift", ".ts",
 ]
 
+# Spice's own landing commits keep their Task-Phase, Task-Stamp and Task-Topic
+# trailers. They are informational: nothing in Spice reads them.
+[policy.commit_message]
+task_trailers = true
+
 [taste.polling]
 words = ["delay", "delays", "delayed", "delaying", "poll", "polls", "polled", "polling", "sleep", "sleeps", "sleeping", "slept"]
 message = "Respond to the real event, signal, or completion notification through a blocking call, watcher, or callback, or restructure the flow so nothing remains to await."
