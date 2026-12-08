@@ -65,6 +65,17 @@ A content conflict installs a complete recoverable merge state or leaves the
 pre-merge tree untouched, never stranded markers. A publish race preserves peer
 paths, re-integrates against the new baseline, and retries within a bound.
 
+## Landing commits
+
+A mutating landing commit's subject scope is the root of the task topic, its
+subject ends with the task handle and any non-todo phase in parentheses, and
+its sole body line is the exact admitted task pitch, unwrapped. Missing or
+malformed pitch data refuses the landing. A sorted `Task-Phase`, `Task-Stamp`,
+and `Task-Topic` trailer block follows the pitch unless tracked
+`policy.commit_message.task_trailers` is `false`; the toggle changes nothing
+else. Trailers are informational and never read: interrupted-landing recovery
+recognizes its commit from the subject, pitch body, and journal.
+
 ## The rewind guard
 
 A checked-out branch reference update cannot abandon commits already merged
