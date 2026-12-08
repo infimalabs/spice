@@ -32,7 +32,6 @@ pub struct CommitMessagePolicy {
         skip_serializing_if = "Option::is_none"
     )]
     blocked_trailers: Option<Vec<String>>,
-    task_trailers: bool,
 }
 
 impl CommitMessagePolicy {
@@ -66,14 +65,6 @@ impl CommitMessagePolicy {
     #[must_use]
     pub fn blocked_trailers(&self) -> Option<&[String]> {
         self.blocked_trailers.as_deref()
-    }
-
-    /// Whether task landing commits append their informational `Task-Phase`,
-    /// `Task-Stamp`, and `Task-Topic` trailer block; off unless a project opts
-    /// in.
-    #[must_use]
-    pub const fn task_trailers(&self) -> bool {
-        self.task_trailers
     }
 }
 

@@ -67,14 +67,12 @@ paths, re-integrates against the new baseline, and retries within a bound.
 
 ## Landing commits
 
-A mutating landing commit's subject scope is the root of the task topic, its
-subject ends with the task handle and any non-todo phase in parentheses, and
-its sole body line is the exact admitted task pitch, unwrapped. Missing or
-malformed pitch data refuses the landing. Tracked
-`policy.commit_message.task_trailers`, off by default, appends a sorted
-`Task-Phase`, `Task-Stamp`, and `Task-Topic` trailer block and changes nothing
-else. Trailers are informational and never read: interrupted-landing recovery
-recognizes its commit from the subject, pitch body, and journal.
+A landing commit starts with the full task topic without its leading slash
+and a colon, then the title, task handle, and any non-todo phase in
+parentheses. After a blank line comes the exact admitted task pitch,
+unwrapped. Missing or malformed pitch data refuses the landing. Spice adds
+no trailers. Interrupted-landing recovery checks the scoped title block and
+pitch against the journal, including when the title spans multiple lines.
 
 ## The rewind guard
 
