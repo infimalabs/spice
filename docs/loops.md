@@ -152,15 +152,9 @@ flowchart LR
 - Unowned-path/loose-commit refusals name both recovery forms. Planning and
   Design claims refuse implementation adoption before quarantine or claim.
 - Every phase transition is a journal fact on the board, even one that
-  changes no tree. A mutating landing commit's subject scope is the root of the
-  task topic, its subject ends with the task handle and any non-todo phase in
-  parentheses, and its sole body line is the exact admitted task pitch,
-  unwrapped. Tracked `policy.commit_message.task_trailers`, off by default,
-  appends a sorted `Task-Phase`, `Task-Stamp`, and `Task-Topic` trailer block
-  and changes nothing else. Trailers are informational and never read:
-  interrupted-landing recovery recognizes its commit from the subject, pitch
-  body, and journal. Missing or malformed pitch data refuses the landing;
-  first-parent history records mutating landings, not every transition.
+  changes no tree. First-parent history records mutating landings, not every
+  transition; [landing commits](model/boundaries.md#landing-commits) own their
+  message form.
 - Work controls project current tasks into durable `#/work...` links over Chat;
   the [task overview](../app/OVERVIEW.md#task-overview) owns their grammar.
   Topic-wide, task, relationship, and composed selections stay browser-local.

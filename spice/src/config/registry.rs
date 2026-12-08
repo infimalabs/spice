@@ -389,7 +389,7 @@ configuration_registry! {
     }
     fixed "policy.commit_message.task_trailers" {
         kind: Boolean,
-        builtin: Some(Builtin::Boolean(false)),
+        builtin: Some(Builtin::Boolean(true)),
         layers: TRACKED,
         class: Policy,
         flag: None,
