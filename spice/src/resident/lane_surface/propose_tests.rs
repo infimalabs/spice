@@ -234,7 +234,7 @@ fn seating_appends_the_lane_without_reordering_teams_or_members() {
         team,
         formed_at: None,
         drive: true,
-        drain: false,
+        drain: true,
         name: None,
         fast_mode: false,
     };
@@ -318,18 +318,25 @@ fn seating_appends_the_lane_without_reordering_teams_or_members() {
     ));
 
     let head = bus.task_snapshot().expect("residency reads");
-    let placed = head
-        .residency()
-        .expect("residency remains")
-        .body()
-        .lanes
-        .iter()
-        .map(|row| (row.lane, row.team))
-        .collect::<Vec<_>>();
+    let body = head.residency().expect("residency remains").body();
+    let placed = body.lanes.iter().map(|row| (row.lane, row.team));
     assert_eq!(
-        placed,
+        placed.collect::<Vec<_>>(),
         vec![(lead, lead), (joiner, lead), (lone, lone), (seated, seated)],
         "a seat whose lane id sorts first still stands after every existing row"
+    );
+    let switches = body
+        .subscriptions
+        .iter()
+        .map(|row| (row.team, row.drive, row.drain));
+    assert_eq!(
+        switches.collect::<Vec<_>>(),
+        vec![
+            (seated, true, false),
+            (lone, true, true),
+            (lead, true, true)
+        ],
+        "a fresh team files but does not drain; existing teams keep their switches"
     );
     bus.shutdown().expect("fixture bus stops");
 }

@@ -194,7 +194,10 @@ ownership, carried claims and answer handles then use the resolved topic.
 ## Team policy
 
 Runtime drive and drain switches govern creation and automatic pulling.
-Turning drain on enables drive; turning drive off disables drain. Rules live
+Turning drain on enables drive; turning drive off disables drain. A lane seated
+into a team of its own starts with drive on and drain off, so it pulls no queued
+work until the operator turns drain on; every other team change carries its
+source team's switches. Rules live
 only in tracked configuration: `[team.default]` applies to unnamed teams, and
 `[team.NAME]` applies only to the team explicitly bound to that name. Named
 tables inherit nothing from `default`; even an empty named table is bindable.
