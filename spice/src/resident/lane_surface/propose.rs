@@ -26,11 +26,13 @@ pub(super) fn propose_seat(
                 "an existing team has no durable runtime subscription",
             ));
         }
+        // A fresh team may file work but pulls none until the operator turns
+        // drain on, so a new lane can be configured before it takes work.
         next.subscriptions.push(wire::TeamSubscription {
             team: request.team,
             formed_at: None,
             drive: true,
-            drain: true,
+            drain: false,
             name: None,
             fast_mode: false,
         });
