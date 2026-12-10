@@ -253,6 +253,11 @@ fn resume(
     if submission.packets.iter().all(Option::is_some) {
         return Ok(());
     }
+    if submission.body.invitation.is_none()
+        && submission.body.packet_grammar != steer::ack::scan::CURRENT_GRAMMAR
+    {
+        return packets::refuse_retired_grammar(bus, epoch, submission);
+    }
     let text = text(paths, &submission.body)?;
     if let Some(invitation) = &submission.body.invitation {
         if submission.packets.len() != 1 {
@@ -264,9 +269,6 @@ fn resume(
         return packets::settle_invitation(
             bus, epoch, config, submission, invitation, &text, effects,
         );
-    }
-    if submission.body.packet_grammar != steer::ack::scan::CURRENT_GRAMMAR {
-        return packets::refuse_retired_grammar(bus, epoch, submission);
     }
     let packets = packets::scan(&text);
     if packets.len() != submission.packets.len() {
