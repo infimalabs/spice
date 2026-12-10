@@ -547,11 +547,20 @@ fn check_retired_grammar_recovery(grammar: Option<&str>, release: &str) {
     }
     let pending = lanes.pending(SENDER);
     assert!(
-        [key, second_key]
-            .iter()
+        [&key, &second_key]
+            .into_iter()
             .all(|key| pending.iter().any(|head| head.key == *key)),
         "refused packets retire nothing"
     );
+
+    let repeated = receipt(submit(&lanes, SENDER, &request));
+    assert_eq!(repeated.submission, recovered.submission);
+    assert_eq!(repeated.decided, recovered.decided);
+    let unfinished = captured(&lanes, SENDER, &format!("ACK {key}\nACK {second_key}"));
+    let retried = receipt(submit(&lanes, SENDER, &unfinished));
+    assert_ne!(retried.submission, recovered.submission);
+    assert!(lanes.pending(SENDER).is_empty(), "{retried:?}");
+    assert_eq!(lanes.messages().len(), 1, "no duplicate SYN");
     lanes.finish();
 }
 
