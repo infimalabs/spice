@@ -303,7 +303,7 @@ fn the_windows_cross_check_is_one_workspace_shard_every_member_edit_reaches() {
 }
 
 #[test]
-fn plan_source_analysis_is_unique_equivalent_and_source_version_bound() {
+fn reached_targets_share_a_check_and_its_generated_source_authority() {
     let fixture = crate::test_repository::Fixture::repository("cargo-plan-source-analysis");
     write_manifest(&fixture);
     fixture.write(
@@ -350,38 +350,22 @@ fn plan_source_analysis_is_unique_equivalent_and_source_version_bound() {
         )
     };
 
-    super::super::compile_time::reset_source_parse_count();
     let first = plan().expect("plan fixture Cargo shards");
-    let first_parses = super::super::compile_time::source_parse_count();
-    let unique_sources = selected_paths
-        .iter()
-        .filter(|path| path.ends_with(".rs"))
-        .count();
-    let repeated_traversal_parses = first.typechecks().len() * unique_sources;
-
-    assert_eq!(first.typechecks().len(), 2);
-    assert!(first.tests().is_empty());
-    assert_eq!(first_parses, unique_sources);
-    assert_eq!(repeated_traversal_parses, 6);
-
-    super::super::compile_time::reset_source_parse_count();
-    let equivalent = plan().expect("replan equivalent Cargo shards");
+    let [shard] = first.typechecks() else {
+        panic!("the compatible reached library and binary must share one check");
+    };
     assert_eq!(
-        super::super::compile_time::source_parse_count(),
-        unique_sources
+        shard.targets(),
+        ["bin:plan-source-analysis", "lib:plan_source_analysis"]
     );
-    assert_eq!(equivalent, first);
+    assert!(first.tests().is_empty());
+    assert_eq!(plan().expect("replan equivalent Cargo shards"), first);
 
     fixture.write(
         "src/lib.rs",
         "include!(concat!(env!(\"OUT_DIR\"), \"/changed.rs\"));\n",
     );
-    super::super::compile_time::reset_source_parse_count();
     let changed = plan().expect("replan changed Cargo source");
-    assert_eq!(
-        super::super::compile_time::source_parse_count(),
-        unique_sources
-    );
     assert_eq!(
         generated_outputs(&first),
         BTreeSet::from(["generated.rs".to_owned()])

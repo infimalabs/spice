@@ -191,6 +191,24 @@ fn a_changed_target_source_compiles_only_its_own_target() {
             "clippy --locked --package planted --bin tool {tail}"
         )],
     );
+    assert_eq!(
+        units(&inventory, &fixture, "Cargo.toml"),
+        [
+            format!("clippy --locked --package planted --bin tool {tail}"),
+            format!(
+                "clippy --locked --package planted --lib --test selected --profile test {tail}"
+            ),
+            format!(
+                "clippy --locked --package planted --test guarded --features planted/guarded \
+                 --profile test {tail}"
+            ),
+            format!(
+                "clippy --locked --package planted --test unrelated --features planted/unrelated \
+                 --profile test {tail}"
+            ),
+            format!("clippy --locked --package consumer --lib --profile test {tail}"),
+        ],
+    );
 }
 
 /// Fixture data a test reads at run time is owned by no Cargo target, so

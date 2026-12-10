@@ -45,6 +45,14 @@ const WORK_RUNTIME: Duration = Duration::from_secs(584);
 const TERMINATION_GRACE: Duration = Duration::from_secs(5);
 const REAP_DEADLINE: Duration = Duration::from_secs(5);
 const OUTPUT_DRAIN: Duration = Duration::from_secs(5);
+const _: () = assert!(
+    WORK_RUNTIME.as_secs()
+        + TERMINATION_GRACE.as_secs()
+        + REAP_DEADLINE.as_secs()
+        + OUTPUT_DRAIN.as_secs()
+        < HARD_DEADLINE.as_secs(),
+    "pre-commit cleanup must finish inside the hard deadline"
+);
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 const DISPATCH_LOCK: &str = "pre-commit.lock";
 const APPLIANCE_GENERATION_FENCE_VERSION: u64 = 1;

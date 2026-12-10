@@ -33,10 +33,10 @@ manifest, or typed result: the lease wait before execution, per-phase wall time
 execution), Cargo's fresh and rebuilt artifact counts, a bounded tail of the
 trunk log, and a producer naming the executing appliance's executable digest,
 target, profile, and run. Phase time belongs to the receipt whose execution
-spent it, so a prebuild an earlier shard already completed shows as fresh units
-rather than a share of that shard's compile. Two receipts that differ only in
-diagnostics prove the same thing, and a receipt without diagnostics still
-decodes and reuses.
+spent it. Cargo test shards in one proof share one workspace prebuild; only the
+shard that ran Cargo records its compile time and artifact counts. Two receipts
+that differ only in diagnostics prove the same thing, and a receipt without
+diagnostics still decodes and reuses.
 
 A packaged toolchain arm's action specification carries the commands its
 declaration states, so changing what an arm runs changes its key. The app arm
@@ -57,6 +57,10 @@ input, is live-only; it never emits an under-keyed reusable receipt.
 Cargo test proof actions are planned by `plan_cargo_gate_shards_at` and executed
 by `run_cargo_gate_shard_at` against the selected source tree. Each shard retains
 its own action identity, input closure, and receipt.
+
+Reached host targets of one package share a typecheck when they use the same
+features, profile, and development dependencies. The receipt includes the inputs
+of every target in the group.
 
 Within one aggregate proof, contiguous typecheck actions (`app-web-typecheck`
 and Cargo typecheck) and contiguous Cargo test actions may run two at a time.

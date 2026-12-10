@@ -1,5 +1,7 @@
 //! Canonical Cargo proof shard preparation and execution.
 
+use std::sync::Arc;
+
 use super::*;
 
 pub(super) const RUNNER: &str = "spice-cargo-proof-shard";
@@ -12,6 +14,7 @@ pub(super) struct Execution {
     writable_root: PathBuf,
     environment: Environment,
     cargo: PathBuf,
+    prebuild: Arc<gate::CargoGatePrebuild>,
     source: SourceExecution,
 }
 
@@ -96,6 +99,7 @@ pub(super) fn prepare(
         writable_root,
         environment: &environment,
         cargo: &authority.cargo,
+        prebuild: Arc::new(gate::CargoGatePrebuild::default()),
         source: &source_execution,
     };
     shards
@@ -136,6 +140,7 @@ struct ShardPreparation<'a, 'arm> {
     writable_root: &'a Path,
     environment: &'a Environment,
     cargo: &'a Path,
+    prebuild: Arc<gate::CargoGatePrebuild>,
     source: &'a SourceExecution,
 }
 
@@ -151,6 +156,7 @@ fn prepare_action(
         writable_root,
         environment: execution_environment,
         cargo,
+        ref prebuild,
         source,
     } = *preparation;
     require_reusable_shard(&shard)?;
@@ -239,6 +245,7 @@ fn prepare_action(
             writable_root: writable_root.to_path_buf(),
             environment: execution_environment,
             cargo: cargo.to_path_buf(),
+            prebuild: Arc::clone(prebuild),
             source: source.clone(),
         })),
     })
@@ -350,6 +357,7 @@ pub(super) fn execute(
         writable_root,
         environment,
         cargo,
+        prebuild,
         source,
     } = execution;
     let mut capture = Vec::new();
@@ -359,6 +367,7 @@ pub(super) fn execute(
         environment,
         cargo.as_os_str(),
         &shard,
+        &prebuild,
         &mut capture,
     )
     .map_err(|error| {
