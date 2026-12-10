@@ -67,10 +67,12 @@ fn current_standing(
 
 pub(super) fn scan(text: &str) -> Vec<Packet> {
     let acknowledgements = scan_acknowledgements(text, &Syntax);
+    // A key written as an assignment is refused on its own and never
+    // supersedes, or is superseded by, a control for the same key.
     let mut last = BTreeMap::new();
     for header in &acknowledgements {
         for recognition in &header.recognitions {
-            if recognition.outcome.placed() {
+            if recognition.outcome.placed() && !assignment(&recognition.outcome) {
                 last.insert(recognition.outcome.token(), recognition.locus);
             }
         }
@@ -88,7 +90,8 @@ pub(super) fn scan(text: &str) -> Vec<Packet> {
             }
             packets.push(Packet::Ack {
                 start: header.start,
-                superseded: last.get(recognition.outcome.token()) != Some(&recognition.locus),
+                superseded: !assignment(&recognition.outcome)
+                    && last.get(recognition.outcome.token()) != Some(&recognition.locus),
                 recognition: recognition.clone(),
                 tokens: tokens.clone(),
             });
@@ -102,16 +105,8 @@ pub(super) fn scan(text: &str) -> Vec<Packet> {
     packets
 }
 
-/// The judgment a keyed packet earns from its header alone: superseded by a
-/// later header naming the same key, or refused for writing the key as an
-/// assignment.
-fn header_judgment(outcome: &ScanOutcome, superseded: bool) -> Option<data::PacketOutcome> {
-    let key = outcome.token();
-    if superseded {
-        return Some(data::PacketOutcome::Superseded {
-            key: key.to_owned(),
-        });
-    }
+/// Whether one keyed recognition names its key written as an assignment.
+const fn assignment(outcome: &ScanOutcome) -> bool {
     matches!(
         outcome,
         ScanOutcome::Missed {
@@ -119,11 +114,23 @@ fn header_judgment(outcome: &ScanOutcome, superseded: bool) -> Option<data::Pack
             ..
         }
     )
-    .then(|| data::PacketOutcome::Refused {
-        reason: KEY_ASSIGNMENT.to_owned(),
-        detail: format!(
-            "`{key}=` is written as an assignment; a header names keys only, as `ACK {key}: BODY`"
-        ),
+}
+
+/// The judgment a keyed packet earns from its header alone: refused for
+/// writing the key as an assignment, or superseded by a later control naming
+/// the same key.
+fn header_judgment(outcome: &ScanOutcome, superseded: bool) -> Option<data::PacketOutcome> {
+    let key = outcome.token();
+    if assignment(outcome) {
+        return Some(data::PacketOutcome::Refused {
+            reason: KEY_ASSIGNMENT.to_owned(),
+            detail: format!(
+                "`{key}=` is written as an assignment; a header names keys only, as `ACK {key}: BODY`"
+            ),
+        });
+    }
+    superseded.then(|| data::PacketOutcome::Superseded {
+        key: key.to_owned(),
     })
 }
 

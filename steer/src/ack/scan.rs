@@ -195,8 +195,10 @@ pub fn scan(prose: &str, standing: &impl Standing) -> Vec<Recognition> {
 /// An authored clause outranks a quoted mention of the same token wherever the
 /// two sit in the prose. The header is the marker an operator reads; a later
 /// citation of it in backticks is prose about the header, not a retraction of
-/// it. Between clauses of the same rank the later one decides. `None` when
-/// nothing in the prose names the token.
+/// it. A key written as an assignment is a refused packet of its own, never a
+/// rival control, so any other authored clause for the token outranks it,
+/// before or after. Between clauses of the same rank the later one decides.
+/// `None` when nothing in the prose names the token.
 #[must_use]
 pub fn decisive(prose: &str, token: &str, standing: &impl Standing) -> Option<Recognition> {
     scan_acknowledgements(prose, standing)
@@ -204,8 +206,23 @@ pub fn decisive(prose: &str, token: &str, standing: &impl Standing) -> Option<Re
         .flat_map(|acknowledgement| acknowledgement.recognitions)
         .enumerate()
         .filter(|(_, recognition)| recognition.outcome.token() == token)
-        .max_by_key(|(index, recognition)| (recognition.outcome.placed(), *index))
+        .max_by_key(|(index, recognition)| (rank(&recognition.outcome), *index))
         .map(|(_, recognition)| recognition)
+}
+
+/// How strongly one recognition speaks for its token: a quoted mention least,
+/// then a key written as an assignment, then every other authored clause.
+const fn rank(outcome: &Outcome) -> u8 {
+    match outcome {
+        Outcome::Missed {
+            miss: Miss::Quoted, ..
+        } => 0,
+        Outcome::Missed {
+            miss: Miss::Assignment,
+            ..
+        } => 1,
+        Outcome::Retired { .. } | Outcome::Missed { .. } => 2,
+    }
 }
 
 /// Whether an ACK response is a seen reaction rather than peer payload.
