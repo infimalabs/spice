@@ -38,29 +38,10 @@ const CARGO_ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 /// Cargo's separator between `CARGO_ENCODED_RUSTFLAGS` elements.
 const ENCODED_RUSTFLAGS_SEPARATOR: &str = "\u{1f}";
 const WINDOWS_TOOLCHAIN_PIN: &str = "dist/windows/msvc.toml";
-const WINDOWS_TYPECHECKS: [WindowsTypecheck; 3] = [
-    WindowsTypecheck {
-        package: "spice",
-        identity: "windows-x86_64-pc-windows-msvc-bin:spice",
-        selectors: &["--bin", "spice"],
-    },
-    WindowsTypecheck {
-        package: "spice",
-        identity: "windows-x86_64-pc-windows-msvc-tests",
-        selectors: &["--tests"],
-    },
-    WindowsTypecheck {
-        package: "sill",
-        identity: "windows-x86_64-pc-windows-msvc-tests",
-        selectors: &["--tests"],
-    },
-];
+/// The Windows shard's action scope: the whole workspace, not one package.
+const WINDOWS_TYPECHECK_SCOPE: &str = "workspace";
+const WINDOWS_TYPECHECK_IDENTITY: &str = "windows-x86_64-pc-windows-msvc-all-targets";
 
-struct WindowsTypecheck {
-    package: &'static str,
-    identity: &'static str,
-    selectors: &'static [&'static str],
-}
 /// Whether one complete staged tree declares the repository Windows toolchain.
 #[must_use]
 pub fn windows_typechecks_declared_at(root: &Path) -> bool {
@@ -294,7 +275,7 @@ fn plan_cargo_gate_shards(
         external_source.as_ref(),
     )?;
     if include_windows_typechecks {
-        typechecks.extend(windows_typecheck_shards(
+        typechecks.push(windows_typecheck_shard(
             &inventory,
             root,
             &provenance,
@@ -386,74 +367,66 @@ fn typecheck_shards(
     Ok(shards)
 }
 
-/// A Windows shard's changed-source provenance is every source whose host
-/// check selection reaches any target of its package: the same attribution
-/// host typecheck trusts, so an edit no Windows-checked package compiles
-/// leaves its receipt reusable. Files the package reads at compile time stay
-/// inputs through its declared path sources whatever changed.
-fn windows_typecheck_shards(
+/// Windows is checked by one Cargo invocation over every workspace target.
+/// Per-package invocations each re-resolved features and rebuilt the shared
+/// dependency graph; one invocation checks the graph once and leaves no
+/// crate's Windows-only code or tests unchecked. Its changed-source
+/// provenance is every source a host check selection reaches; files any
+/// package reads at compile time stay inputs whatever changed.
+fn windows_typecheck_shard(
     inventory: &Inventory,
     root: &Path,
     provenance: &BTreeMap<(String, String), Vec<String>>,
     selected_paths: &[String],
     source_analysis: &mut CompileTimeSourceAnalysis,
     external_source: Option<&CargoExternalSourceAuthority>,
-) -> Result<Vec<CargoGateShard>, WorkspaceTestError> {
-    WINDOWS_TYPECHECKS
-        .iter()
-        .map(|check| {
-            let mut argv = vec![
-                "check".to_owned(),
-                "--locked".to_owned(),
-                "--package".to_owned(),
-                check.package.to_owned(),
-            ];
-            argv.extend(
-                check
-                    .selectors
-                    .iter()
-                    .map(|selector| (*selector).to_owned()),
-            );
-            argv.extend([
-                "--target".to_owned(),
-                WINDOWS_TARGET.to_owned(),
-                "--message-format=json-render-diagnostics".to_owned(),
-            ]);
-            let changed_sources = provenance
-                .iter()
-                .filter(|((package, _), _)| package == check.package)
-                .flat_map(|(_, sources)| sources.iter().cloned())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
-            let mut authority = package_input_authority(
-                inventory,
-                root,
-                check.package,
-                selected_paths,
-                &changed_sources,
-                source_analysis,
-                external_source,
-            )?;
-            authority.input_paths.push(WINDOWS_TOOLCHAIN_PIN.to_owned());
-            authority.input_paths.sort();
-            authority.input_paths.dedup();
-            Ok(CargoGateShard {
-                kind: CargoGateShardKind::Typecheck,
-                action_id: format!("cargo:typecheck:{}::{}", check.package, check.identity),
-                package: check.package.to_owned(),
-                manifest: None,
-                targets: vec![check.identity.to_owned()],
-                argv,
-                appended_rustflags: WINDOWS_DENY_WARNINGS.map(str::to_owned).to_vec(),
-                input_paths: authority.input_paths,
-                compile_time_producers: authority.producers,
-                compile_time_authorities: authority.compile_time,
-                external_source: authority.external_source,
-                reuse: authority.reuse,
-            })
-        })
-        .collect()
+) -> Result<CargoGateShard, WorkspaceTestError> {
+    let changed_sources = provenance
+        .values()
+        .flatten()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let packages = inventory.packages.iter().collect::<Vec<_>>();
+    let mut authority = packages_input_authority(
+        inventory,
+        root,
+        &packages,
+        selected_paths,
+        &changed_sources,
+        source_analysis,
+        external_source,
+    )?;
+    authority.input_paths.push(WINDOWS_TOOLCHAIN_PIN.to_owned());
+    authority.input_paths.sort();
+    authority.input_paths.dedup();
+    Ok(CargoGateShard {
+        kind: CargoGateShardKind::Typecheck,
+        action_id: format!(
+            "cargo:typecheck:{WINDOWS_TYPECHECK_SCOPE}::{WINDOWS_TYPECHECK_IDENTITY}"
+        ),
+        package: WINDOWS_TYPECHECK_SCOPE.to_owned(),
+        manifest: None,
+        targets: vec![WINDOWS_TYPECHECK_IDENTITY.to_owned()],
+        argv: [
+            "check",
+            "--locked",
+            "--workspace",
+            "--all-targets",
+            "--target",
+            WINDOWS_TARGET,
+            "--message-format=json-render-diagnostics",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        appended_rustflags: WINDOWS_DENY_WARNINGS.map(str::to_owned).to_vec(),
+        input_paths: authority.input_paths,
+        compile_time_producers: authority.producers,
+        compile_time_authorities: authority.compile_time,
+        external_source: authority.external_source,
+        reuse: authority.reuse,
+    })
 }
 
 fn typecheck_provenance(
@@ -582,7 +555,6 @@ fn package_input_authority(
     source_analysis: &mut CompileTimeSourceAnalysis,
     external_source: Option<&CargoExternalSourceAuthority>,
 ) -> Result<CargoPackageInputAuthority, WorkspaceTestError> {
-    let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let package = inventory
         .packages
         .iter()
@@ -590,8 +562,39 @@ fn package_input_authority(
         .ok_or_else(|| {
             WorkspaceTestError::new(format!("Cargo package {package_name:?} vanished"))
         })?;
-    let (roots, external_local_dependencies) =
-        reached_local_package_roots(inventory, &canonical_root, package);
+    packages_input_authority(
+        inventory,
+        root,
+        &[package],
+        selected_paths,
+        changed_sources,
+        source_analysis,
+        external_source,
+    )
+}
+
+/// The selected-tree closure one Cargo invocation over `packages` compiles.
+fn packages_input_authority(
+    inventory: &Inventory,
+    root: &Path,
+    packages: &[&PackageInventory],
+    selected_paths: &[String],
+    changed_sources: &[String],
+    source_analysis: &mut CompileTimeSourceAnalysis,
+    external_source: Option<&CargoExternalSourceAuthority>,
+) -> Result<CargoPackageInputAuthority, WorkspaceTestError> {
+    let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut roots = BTreeSet::new();
+    let mut external_local_dependencies = BTreeSet::new();
+    let mut producers = Vec::new();
+    for package in packages {
+        let (reached, external) = reached_local_package_roots(inventory, &canonical_root, package);
+        roots.extend(reached);
+        external_local_dependencies.extend(external);
+        producers.extend(resolved_compile_time_producers(inventory, &package.id)?);
+    }
+    producers.sort();
+    producers.dedup();
     let mut inputs = selected_package_input_paths(
         inventory,
         &canonical_root,
@@ -599,7 +602,6 @@ fn package_input_authority(
         selected_paths,
         changed_sources,
     )?;
-    let producers = resolved_compile_time_producers(inventory, &package.id)?;
     let unsafe_authorities = unsafe_compile_time_authorities(
         &producers,
         CompileTimeExternal {

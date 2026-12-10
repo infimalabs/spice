@@ -16,6 +16,10 @@ pub(super) fn declare(arguments: &[OsString]) -> Result<bool, String> {
     Ok(true)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the smoke command is the binary rim and exits with its requested code"
+)]
 pub(super) fn smoke_argv(arguments: &[OsString]) -> Result<(), String> {
     let mut exit = 0;
     for argument in arguments {

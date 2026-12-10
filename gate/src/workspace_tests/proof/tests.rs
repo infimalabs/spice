@@ -164,140 +164,51 @@ fn write_manifest(fixture: &crate::test_repository::Fixture) {
     );
 }
 
+const WINDOWS_FIXTURE_PACKAGES: [&str; 3] = ["app", "sill", "spice"];
+
 fn windows_fixture_metadata(root: &Path) -> serde_json::Value {
     let path = |relative: &str| root.join(relative);
-    let spice = format!("path+file://{}/spice#spice@0.0.0", root.display());
-    let sill = format!("path+file://{}/sill#sill@0.0.0", root.display());
-    let app = format!("path+file://{}/app#app@0.0.0", root.display());
+    let id = |package: &str| format!("path+file://{}/{package}#{package}@0.0.0", root.display());
+    let packages = WINDOWS_FIXTURE_PACKAGES.map(|package| {
+        let mut targets = vec![serde_json::json!(
+            {"kind": ["lib"], "name": package, "test": true,
+             "src_path": path(&format!("{package}/src/lib.rs"))}
+        )];
+        if package == "spice" {
+            targets.push(serde_json::json!(
+                {"kind": ["bin"], "name": "spice", "test": true,
+                 "src_path": path("spice/src/main.rs")}
+            ));
+        }
+        serde_json::json!({
+            "id": id(package),
+            "name": package,
+            "version": "0.0.0",
+            "edition": "2024",
+            "source": null,
+            "dependencies": [],
+            "targets": targets,
+            "features": {},
+            "manifest_path": path(&format!("{package}/Cargo.toml")),
+            "metadata": {"spice": {"cargo-proof": {"version": 1, "complete": true}}},
+        })
+    });
+    let members = WINDOWS_FIXTURE_PACKAGES.map(id);
+    let nodes = members
+        .iter()
+        .map(|member| serde_json::json!({"id": member, "dependencies": []}))
+        .collect::<Vec<_>>();
     serde_json::json!({
-        "packages": [
-            {
-                "id": spice,
-                "name": "spice",
-                "version": "0.0.0",
-                "edition": "2024",
-                "source": null,
-                "dependencies": [],
-                "targets": [
-                    {"kind": ["lib"], "name": "spice", "test": true,
-                     "src_path": path("spice/src/lib.rs")},
-                    {"kind": ["bin"], "name": "spice", "test": true,
-                     "src_path": path("spice/src/main.rs")},
-                ],
-                "features": {},
-                "manifest_path": path("spice/Cargo.toml"),
-                "metadata": {"spice": {"cargo-proof": {"version": 1, "complete": true}}},
-            },
-            {
-                "id": sill,
-                "name": "sill",
-                "version": "0.0.0",
-                "edition": "2024",
-                "source": null,
-                "dependencies": [],
-                "targets": [
-                    {"kind": ["lib"], "name": "sill", "test": true,
-                     "src_path": path("sill/src/lib.rs")},
-                ],
-                "features": {},
-                "manifest_path": path("sill/Cargo.toml"),
-                "metadata": {"spice": {"cargo-proof": {"version": 1, "complete": true}}},
-            },
-            {
-                "id": app,
-                "name": "app",
-                "version": "0.0.0",
-                "edition": "2024",
-                "source": null,
-                "dependencies": [],
-                "targets": [
-                    {"kind": ["lib"], "name": "app", "test": true,
-                     "src_path": path("app/src/lib.rs")},
-                ],
-                "features": {},
-                "manifest_path": path("app/Cargo.toml"),
-                "metadata": {"spice": {"cargo-proof": {"version": 1, "complete": true}}},
-            },
-        ],
-        "workspace_members": [spice, sill, app],
-        "resolve": {"nodes": [
-            {"id": spice, "dependencies": []},
-            {"id": sill, "dependencies": []},
-            {"id": app, "dependencies": []},
-        ]},
+        "packages": packages,
+        "workspace_members": members,
+        "resolve": {"nodes": nodes},
         "target_directory": path("target"),
         "build_directory": path("target"),
     })
 }
 
-fn assert_windows_typecheck_contract(shards: &[CargoGateShard]) {
-    assert_eq!(shards.len(), 3);
-    assert_eq!(
-        shards[0].action_id(),
-        "cargo:typecheck:spice::windows-x86_64-pc-windows-msvc-bin:spice"
-    );
-    assert_eq!(
-        shards[0].argv(),
-        [
-            "check",
-            "--locked",
-            "--package",
-            "spice",
-            "--bin",
-            "spice",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--message-format=json-render-diagnostics",
-        ]
-    );
-    assert_eq!(
-        shards[1].action_id(),
-        "cargo:typecheck:spice::windows-x86_64-pc-windows-msvc-tests"
-    );
-    assert_eq!(
-        shards[1].argv(),
-        [
-            "check",
-            "--locked",
-            "--package",
-            "spice",
-            "--tests",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--message-format=json-render-diagnostics",
-        ]
-    );
-    assert_eq!(
-        shards[2].action_id(),
-        "cargo:typecheck:sill::windows-x86_64-pc-windows-msvc-tests"
-    );
-    assert_eq!(
-        shards[2].argv(),
-        [
-            "check",
-            "--locked",
-            "--package",
-            "sill",
-            "--tests",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--message-format=json-render-diagnostics",
-        ]
-    );
-    assert!(shards.iter().all(|shard| {
-        shard
-            .input_paths()
-            .iter()
-            .any(|path| path == WINDOWS_TOOLCHAIN_PIN)
-    }));
-    assert!(shards.iter().all(|shard| {
-        shard_rustflags(&[(RUSTFLAGS, "-C debuginfo=0")], &shard.appended_rustflags).0
-            == Some(OsString::from("-C\u{1f}debuginfo=0\u{1f}-D\u{1f}warnings"))
-    }));
-}
-
 #[test]
-fn rust_reach_adds_complete_appliance_cross_checks_scoped_to_package_reach() {
+fn the_windows_cross_check_is_one_workspace_shard_every_member_edit_reaches() {
     let fixture = crate::test_repository::Fixture::repository("cargo-windows-typecheck");
     fixture.write(
         "Cargo.toml",
@@ -305,27 +216,23 @@ fn rust_reach_adds_complete_appliance_cross_checks_scoped_to_package_reach() {
     );
     fixture.write("Cargo.lock", "version = 4\n");
     fixture.write(WINDOWS_TOOLCHAIN_PIN, "version = 1\n");
-    for package in ["app", "sill", "spice"] {
+    let mut selected_paths = vec![
+        "Cargo.lock".to_owned(),
+        "Cargo.toml".to_owned(),
+        WINDOWS_TOOLCHAIN_PIN.to_owned(),
+        "spice/src/main.rs".to_owned(),
+    ];
+    for package in WINDOWS_FIXTURE_PACKAGES {
         fixture.write(
             &format!("{package}/Cargo.toml"),
             format!("[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n"),
         );
         fixture.write(&format!("{package}/src/lib.rs"), "pub fn library() {}\n");
+        selected_paths.push(format!("{package}/Cargo.toml"));
+        selected_paths.push(format!("{package}/src/lib.rs"));
     }
     fixture.write("spice/src/main.rs", "fn main() {}\n");
-    let selected_paths = [
-        "Cargo.lock",
-        "Cargo.toml",
-        WINDOWS_TOOLCHAIN_PIN,
-        "app/Cargo.toml",
-        "app/src/lib.rs",
-        "sill/Cargo.toml",
-        "sill/src/lib.rs",
-        "spice/Cargo.toml",
-        "spice/src/lib.rs",
-        "spice/src/main.rs",
-    ]
-    .map(str::to_owned);
+    selected_paths.sort();
     let root = fs::canonicalize(fixture.path()).expect("canonical fixture root");
     let metadata = serde_json::from_value(windows_fixture_metadata(&root))
         .expect("fixture metadata has Cargo's shape");
@@ -338,7 +245,7 @@ fn rust_reach_adds_complete_appliance_cross_checks_scoped_to_package_reach() {
             .collect::<Vec<_>>();
         let provenance =
             typecheck_provenance(&inventory, &root, &changed).expect("attribute changes");
-        windows_typecheck_shards(
+        windows_typecheck_shard(
             &inventory,
             &root,
             &provenance,
@@ -346,47 +253,51 @@ fn rust_reach_adds_complete_appliance_cross_checks_scoped_to_package_reach() {
             &mut CompileTimeSourceAnalysis::default(),
             None,
         )
-        .expect("plan Windows cross-target checks")
+        .expect("plan the Windows cross-target check")
     };
     let carries = |shard: &CargoGateShard, wanted: &str| {
         shard.input_paths().iter().any(|path| path == wanted)
     };
 
+    let shard = plan(&["spice/src/lib.rs"], &selected_paths);
+    assert_eq!(
+        shard.argv(),
+        [
+            "check",
+            "--locked",
+            "--workspace",
+            "--all-targets",
+            "--target",
+            "x86_64-pc-windows-msvc",
+            "--message-format=json-render-diagnostics",
+        ]
+    );
+    assert_eq!(
+        shard_rustflags(&[(RUSTFLAGS, "-C debuginfo=0")], &shard.appended_rustflags).0,
+        Some(OsString::from("-C\u{1f}debuginfo=0\u{1f}-D\u{1f}warnings"))
+    );
     let without_pin = selected_paths
         .iter()
         .filter(|path| path.as_str() != WINDOWS_TOOLCHAIN_PIN)
         .cloned()
         .collect::<Vec<_>>();
     assert!(windows_typechecks_declared_at(&root));
-    let shards = plan(&["spice/src/lib.rs"], &without_pin);
-    assert_windows_typecheck_contract(&shards);
-    assert_eq!(plan(&["spice/src/lib.rs"], &selected_paths), shards);
-
-    let app_only = plan(&["app/src/lib.rs"], &selected_paths);
-    assert!(
-        app_only.iter().all(|shard| shard
-            .input_paths()
-            .iter()
-            .all(|path| !path.starts_with("app/"))),
-        "an edit no Windows-checked package compiles is no Windows input"
-    );
     assert_eq!(
-        app_only,
-        plan(&[], &selected_paths),
-        "an app-only edit leaves every Windows receipt key as it was"
+        plan(&["spice/src/lib.rs"], &without_pin),
+        shard,
+        "the toolchain pin is the shard's input whether or not the selection names it"
     );
 
-    let sill = plan(&["sill/src/lib.rs"], &selected_paths);
-    assert!(carries(&sill[2], "sill/src/lib.rs"));
-    assert!(!carries(&sill[0], "sill/src/lib.rs"));
-    assert!(!carries(&sill[1], "sill/src/lib.rs"));
-
+    for member in ["app/src/lib.rs", "sill/src/lib.rs", "spice/src/main.rs"] {
+        assert!(
+            carries(&plan(&[member], &selected_paths), member),
+            "an edit to {member} reaches the Windows check of every workspace target"
+        );
+    }
     for global in ["Cargo.lock", WINDOWS_TOOLCHAIN_PIN] {
         assert!(
-            plan(&[global], &selected_paths)
-                .iter()
-                .all(|shard| carries(shard, global)),
-            "{global} is every Windows shard's input"
+            carries(&plan(&[global], &selected_paths), global),
+            "{global} is the Windows shard's input"
         );
     }
 }

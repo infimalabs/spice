@@ -152,7 +152,7 @@ pub enum RefreshError {
         /// Startup failure that would otherwise trigger rollback.
         cause: String,
         /// Exact read-only schema inspection failure.
-        error: spice::journal_schema::InspectionError,
+        error: Box<spice::journal_schema::InspectionError>,
     },
     /// The resident exited before it was ready.
     ResidentExited(Option<i32>),

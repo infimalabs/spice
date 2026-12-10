@@ -160,7 +160,7 @@ pub(super) fn grant_identity_mode(path: &Path, identity: &str, mode: u32) -> io:
         ));
     }
     let inheritance = if directory {
-        u32::from(CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE)
+        CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
     } else {
         0
     };

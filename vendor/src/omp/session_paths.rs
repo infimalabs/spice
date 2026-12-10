@@ -20,16 +20,17 @@ pub fn session_directory(home: Option<&Path>, temp: Option<&Path>, cwd: &Path) -
             };
         }
     }
-    let absolute = cwd.to_string_lossy();
+    let lossy = cwd.to_string_lossy();
+    let absolute: &str = &lossy;
     // Rust canonicalization emits verbatim paths; Node's ordinary Windows
     // realpath spelling does not include this namespace marker in the slug.
     #[cfg(windows)]
-    let absolute = absolute.strip_prefix(r"\\?\").unwrap_or(&absolute);
+    let absolute = absolute.strip_prefix(r"\\?\").unwrap_or(absolute);
     #[cfg(windows)]
     if let Some(unc) = absolute.strip_prefix(r"UNC\") {
         return format!("---{}--", dashed(unc));
     }
-    let absolute = absolute.strip_prefix(['/', '\\']).unwrap_or(&absolute);
+    let absolute = absolute.strip_prefix(['/', '\\']).unwrap_or(absolute);
     format!("--{}--", dashed(absolute))
 }
 

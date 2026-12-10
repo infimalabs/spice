@@ -60,9 +60,10 @@ pub(super) fn verify_package_system(
 ) -> Result<(), VerifyError> {
     let cancellation = CancellationToken::new();
     let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let signal_guard = SignalGuard::install(cancellation.clone(), Arc::clone(&interrupted))?;
-    let result = verify_package_with_control(package, ambient, output, &cancellation);
-    drop(signal_guard);
+    let result = {
+        let _signal_guard = SignalGuard::install(cancellation.clone(), Arc::clone(&interrupted))?;
+        verify_package_with_control(package, ambient, output, &cancellation)
+    };
     if interrupted.load(std::sync::atomic::Ordering::Acquire) {
         Err(VerifyError::Interrupted)
     } else {
