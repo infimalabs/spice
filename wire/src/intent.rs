@@ -650,7 +650,7 @@ pub struct PendingDirective {
     /// whether or not that occupant still sits there. Empty when the
     /// direction reached this lane alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cc: Vec<crate::OccupantAddress>,
+    pub others: Vec<crate::OccupantAddress>,
 }
 
 /// Pending direction for one lane at a resident snapshot.

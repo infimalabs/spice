@@ -21,7 +21,7 @@ fn directive(ordinal: u128, stage: SteeringStage, text: &str) -> PendingDirectiv
         directive: uuid(0x1000 + ordinal),
         key: format!("k{ordinal:04}"),
         fanout: None,
-        cc: Vec::new(),
+        others: Vec::new(),
         text: text.to_owned(),
         from: None,
         sender: None,

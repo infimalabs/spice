@@ -7,15 +7,17 @@
 //! SYN selector+ [separator] body
 //! ```
 //!
-//! The packet shares the structural rules of keyed controls: one token run,
-//! one optional separator from the shared set, then the body. Quotation, code,
-//! and rendered-source context decide whether a structurally valid header
-//! speaks. It retires nothing; its body is the source hunk the packet owns.
+//! The packet reads its header through the shared [`super::header`] reader:
+//! one token run, one optional separator from the shared set, then the body.
+//! Quotation, code, and rendered-source context decide whether a structurally
+//! valid header speaks. It retires nothing; its body is the source hunk the
+//! packet owns.
 //!
 //! The run starts only at a first token that is a selector or is shaped like a
 //! mistaken one, so a mistaken room or key is refused aloud rather than read as
 //! prose. Each later token extends the run only when it spells a selector or
 //! carries a room-shaped `#` qualifier; the first other token begins the body.
+//! A selector written as an assignment (`cc=ADDRESS`) refuses the packet.
 //!
 //! An explicit audience is one [`OccupantAddress`]. A bare task handle records
 //! only in that task's room. A pointer-only selector names an exact input first
@@ -31,10 +33,9 @@
 
 use std::ops::Range;
 
-use wire::outbox::PacketGrammar;
 use wire::{OccupantAddress, OccupantAddressError, TaskHandle, TaskHandleError};
 
-use super::{separator_after, skip_emphasis, skip_header_space, token_delimited};
+use super::header::{Run, Spelling};
 use crate::Key;
 
 /// The word an authored publication packet leads with.
@@ -159,6 +160,11 @@ pub enum MessageRefusal {
         /// Byte range of the later selector.
         span: Range<usize>,
     },
+    /// A selector is written as an assignment, touching `=`.
+    Assignment {
+        /// Byte range of the selector before its `=`.
+        span: Range<usize>,
+    },
     /// Nothing but whitespace lies between the header and the next boundary.
     EmptyBody,
 }
@@ -174,90 +180,42 @@ impl MessageRefusal {
             Self::KeyRecipient { .. } => KEY_RECIPIENT,
             Self::Repeated { .. } => "syn::recipient-repeated",
             Self::RepeatedContext { .. } => "syn::context-repeated",
+            Self::Assignment { .. } => "syn::selector-assignment",
             Self::EmptyBody => "syn::body-empty",
         }
     }
 }
 
-pub(super) struct Header {
-    /// Each selector as a half-open byte range.
-    pub(super) tokens: Vec<(usize, usize)>,
-    /// Header end: past the separator and its closing emphasis, or past the
-    /// last selector.
-    pub(super) end: usize,
-}
-
-/// The selector run after one SYN marker, if the marker opens an attempt.
+/// What a SYN header token must spell.
 ///
-/// A selector is an ASCII-alphanumeric-or-hyphen run, optionally followed by
-/// `#` and another such run; selectors are separated by header space or a
-/// comma. The first selector opens an attempt anywhere authored prose can
-/// place a packet when it spells a route (an address, a task handle, a
-/// steering key, or a task or input context) or is shaped like a mistaken
-/// room (a hyphen, or a `#` qualifier with a letter or hyphen), so that
-/// mistake is refused rather than ignored. A later selector extends the run
-/// when it spells a route, a key written where an occupant belongs included,
-/// or carries a room-shaped `#` qualifier; anything else begins the body. A
-/// marker whose first token is neither is ordinary prose.
-pub(super) fn header_after(
-    prose: &str,
-    marker_end: usize,
-    grammar: PacketGrammar,
-) -> Option<Header> {
-    let marker_boundary = skip_emphasis(prose, marker_end);
-    let cursor = skip_header_space(prose, marker_boundary);
-    if cursor == marker_boundary {
-        return None;
-    }
-    let first = selector_at(prose, cursor, grammar).filter(|&(start, end)| {
-        let (lead, context) = split(prose, start, end);
-        spells(prose, lead.clone(), context.clone())
-            || prose[lead].contains('-')
-            || context.is_some_and(|context| room_shaped(&prose[context]))
-    })?;
-    let mut tokens = vec![first];
-    let mut last = skip_emphasis(prose, first.1);
-    loop {
-        let mut next = skip_header_space(prose, last);
-        if prose.as_bytes().get(next) == Some(&b',') {
-            next = skip_header_space(prose, next + 1);
-        }
-        let Some(token) = selector_at(prose, next, grammar).filter(|&(start, end)| {
-            let (lead, context) = split(prose, start, end);
-            context
-                .clone()
-                .is_some_and(|context| room_shaped(&prose[context]))
-                || spells(prose, lead, context)
-        }) else {
-            break;
-        };
-        tokens.push(token);
-        last = skip_emphasis(prose, token.1);
-    }
-    Some(Header {
-        end: separator_after(prose, last).0,
-        tokens,
-    })
-}
+/// A selector is a lead, optionally followed by `#` and a context. The first
+/// selector opens an attempt anywhere authored prose can place a packet when
+/// it spells a route (an address, a task handle, a steering key, or a task or
+/// input context) or is shaped like a mistaken room (a hyphen, or a `#`
+/// qualifier with a letter or hyphen), so that mistake is refused rather than
+/// ignored. A later selector extends the run when it spells a route, a key
+/// written where an occupant belongs included, or carries a room-shaped `#`
+/// qualifier; anything else begins the body. A marker whose first token is
+/// neither is ordinary prose.
+pub(super) struct Selectors;
 
-/// One selector-shaped token at `cursor`, past touching emphasis.
-fn selector_at(prose: &str, cursor: usize, grammar: PacketGrammar) -> Option<(usize, usize)> {
-    let bytes = prose.as_bytes();
-    let run = |from: usize| {
-        from + bytes[from..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-')
-            .count()
-    };
-    let start = skip_emphasis(prose, cursor);
-    let mut end = run(start);
-    if bytes.get(end) == Some(&CONTEXT) {
-        end = run(end + 1);
+impl Spelling for Selectors {
+    fn first(&self, prose: &str, word: Range<usize>) -> Option<Range<usize>> {
+        let (lead, context) = split(prose, word.start, word.end);
+        (spells(prose, lead.clone(), context.clone())
+            || prose[lead].contains('-')
+            || context.is_some_and(|context| room_shaped(&prose[context])))
+        .then_some(word)
     }
-    (end > start
-        && (grammar == PacketGrammar::Original
-            || token_delimited(prose, skip_emphasis(prose, end))))
-    .then_some((start, end))
+
+    fn later(&self, prose: &str, word: Range<usize>) -> Option<Range<usize>> {
+        let (lead, context) = split(prose, word.start, word.end);
+        (context
+            .clone()
+            .is_some_and(|context| room_shaped(&prose[context]))
+            || spells(prose, lead, context))
+        .then_some(word)
+    }
 }
 
 /// Whether a selector's lead and qualifier spell a route.
@@ -288,19 +246,15 @@ fn split(prose: &str, start: usize, end: usize) -> (Range<usize>, Option<Range<u
 }
 
 /// Judge one placed header against the boundary its body runs to.
-pub(super) fn judge(prose: &str, start: usize, header: Header, boundary: usize) -> Message {
+pub(super) fn judge(prose: &str, start: usize, header: Run, boundary: usize) -> Message {
     Message {
         header: start..header.end,
         publication: publication(prose, &header, boundary),
     }
 }
 
-fn publication(
-    prose: &str,
-    header: &Header,
-    boundary: usize,
-) -> Result<Publication, MessageRefusal> {
-    let routes = routes(prose, &header.tokens)?;
+fn publication(prose: &str, header: &Run, boundary: usize) -> Result<Publication, MessageRefusal> {
+    let routes = routes(prose, &header.tokens, header.assignment)?;
     let hunk = &prose[header.end..boundary.max(header.end)];
     let leading = hunk.len() - hunk.trim_start().len();
     let body = hunk.trim();
@@ -314,10 +268,18 @@ fn publication(
     })
 }
 
-/// Judge every SYN selector in source order, refusing the first defect.
-fn routes(prose: &str, tokens: &[(usize, usize)]) -> Result<Vec<Route>, MessageRefusal> {
+/// Judge every SYN selector in source order, refusing the first defect. When
+/// `assignment` holds, the last selector is written as one.
+fn routes(
+    prose: &str,
+    tokens: &[(usize, usize)],
+    assignment: bool,
+) -> Result<Vec<Route>, MessageRefusal> {
     let mut routes: Vec<Route> = Vec::with_capacity(tokens.len());
-    for &(start, end) in tokens {
+    for (index, &(start, end)) in tokens.iter().enumerate() {
+        if assignment && index + 1 == tokens.len() {
+            return Err(MessageRefusal::Assignment { span: start..end });
+        }
         let route = route(prose, start, end)?;
         if let Some(audience) = route.audience
             && routes.iter().any(|known| known.audience == Some(audience))

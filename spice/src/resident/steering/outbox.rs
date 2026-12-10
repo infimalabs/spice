@@ -265,7 +265,10 @@ fn resume(
             bus, epoch, config, submission, invitation, &text, effects,
         );
     }
-    let packets = packets::scan(&text, submission.body.packet_grammar);
+    if submission.body.packet_grammar != steer::ack::scan::CURRENT_GRAMMAR {
+        return packets::refuse_retired_grammar(bus, epoch, submission);
+    }
+    let packets = packets::scan(&text);
     if packets.len() != submission.packets.len() {
         return Err(store_fault(
             "outbox::packet-count-moved",

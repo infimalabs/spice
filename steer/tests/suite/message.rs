@@ -7,7 +7,7 @@
 
 use steer::ack::keys::Key;
 use steer::ack::scan::{
-    Audience, Message, MessageRefusal, Outcome, Standing, ack_reaction, answer,
+    Audience, Message, MessageRefusal, Miss, Outcome, Standing, ack_reaction, answer,
     has_acknowledgement, has_message, placed_headers, scan, scan_acknowledgements, scan_messages,
 };
 use wire::{Disposition, OccupantAddress, OccupantAddressError, TaskHandle};
@@ -474,48 +474,70 @@ fn a_colonless_selector_run_ends_where_the_body_begins() {
     }
 }
 
+/// A token its marker spells, written touching `=`, refuses its whole packet
+/// aloud wherever it sits in the run; it never silently drops a route or
+/// becomes body text.
 #[test]
-fn an_attached_assignment_is_prose_in_both_header_forms() {
-    for assignment in [
-        "SYN cc=22Nt",
-        "SYN 6HmS=value",
-        "SYN #ROOMS-dVrD244Jd=value",
-        "SYN **6HmS**=value",
-        "ACK 1kJK6N3Rx=value",
-        "ACK **1kJK6N3Rx**=value",
+fn an_assignment_token_refuses_its_packet() {
+    for (prose, written) in [
+        ("SYN cc=22Nt: hello", "cc"),
+        ("SYN 6HmS cc=22Nt: hello", "cc"),
+        ("SYN 6HmS, 7Bc=x 8Df: hello", "7Bc"),
+        ("SYN **6HmS**=value", "6HmS"),
+        ("SYN #ROOMS-dVrD244Jd=value", "#ROOMS-dVrD244Jd"),
     ] {
-        assert!(
-            placed_headers(assignment).is_empty(),
-            "accepted {assignment:?}"
-        );
-        let prose = format!("SYN 6HmS: Keep this example\n{assignment}\nSYN 7Bc: Next.");
-        let messages = scan_messages(&prose);
-        assert_eq!(messages.len(), 2);
-        assert_eq!(
-            sent(&prose, &messages[0]).1,
-            format!("Keep this example\n{assignment}")
-        );
+        let MessageRefusal::Assignment { span } = refusal(prose) else {
+            panic!("{prose:?} was not refused as an assignment");
+        };
+        assert_eq!(&prose[span], written, "{prose:?}");
+    }
+    assert!(matches!(
+        refusal("SYN 6HmS 6HmS cc=22Nt: x"),
+        MessageRefusal::Repeated { .. }
+    ));
+
+    for (prose, keys) in [
+        ("ACK 1kJK6N3Rx=value", 1),
+        ("FIN **#1kJK6N3Rx**=value", 1),
+        ("NAK DIAGNOS-1kJK6N3Rx=no", 1),
+        ("ACK 1kJK6N3Rx 1kJK6M0Vx=value 1kJK7Sqyx", 2),
+    ] {
+        let recognitions = scan(prose, &Live);
+        assert_eq!(recognitions.len(), keys, "{prose:?}");
+        for recognition in &recognitions {
+            assert!(
+                matches!(
+                    recognition.outcome,
+                    Outcome::Missed {
+                        miss: Miss::Assignment,
+                        ..
+                    }
+                ),
+                "{prose:?}: {recognition:?}"
+            );
+        }
+        assert_eq!(clause(prose, "1kJK6N3Rx"), None, "{prose:?}");
+    }
+}
+
+/// Only a token its marker spells refuses as an assignment; any other word, or
+/// a token touching other punctuation, leaves the marker as ordinary prose,
+/// and an `=` past a token boundary is body text.
+#[test]
+fn a_header_token_ends_only_at_space_a_separator_or_the_end() {
+    for written in [
+        "SYN note=22Nt",
+        "ACK note=1kJK6N3Rx",
+        "SYN 6HmS/x",
+        "ACK 1kJK6N3Rx/x",
+        "RST 1kJK6N3Rx(x)",
+    ] {
+        assert!(placed_headers(written).is_empty(), "accepted {written:?}");
     }
 
     let prose = "ACK 1kJK6N3Rx =value\nSYN 6HmS:=value";
     assert_eq!(clause(prose, "1kJK6N3Rx"), Some("=value"));
     assert_eq!(sent(prose, &scan_messages(prose)[0]).1, "=value");
-}
-
-#[test]
-fn a_failed_token_ends_the_run_even_when_more_valid_tokens_follow() {
-    let prose = "SYN 6HmS cc=22Nt 7Bc";
-    let messages = scan_messages(prose);
-    assert_eq!(sent(prose, &messages[0]), (vec!["6HmS"], "cc=22Nt 7Bc"));
-
-    let prose = "ACK 1kJK6N3Rx 1kJK6M0Vx=value 1kJK7Sqyx";
-    let recognitions = scan(prose, &Live);
-    assert_eq!(recognitions.len(), 1);
-    assert_eq!(recognitions[0].outcome.token(), "1kJK6N3Rx");
-    assert_eq!(
-        clause(prose, "1kJK6N3Rx"),
-        Some("1kJK6M0Vx=value 1kJK7Sqyx")
-    );
 }
 
 /// Every recipient-list or body defect refuses the whole packet, decided by the

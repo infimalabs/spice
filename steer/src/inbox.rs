@@ -143,13 +143,13 @@ pub fn render_pending(
                 }
             }
         }
-        if !directive.cc.is_empty() {
-            let cc = directive
-                .cc
+        if !directive.others.is_empty() {
+            let others = directive
+                .others
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>();
-            rendered.push_str(&format!(" cc={}", cc.join(",")));
+            rendered.push_str(&format!(" others={}", others.join(",")));
         }
         push_peer(
             &mut rendered,
@@ -586,15 +586,15 @@ mod tests {
     const FANOUT: &str = "018f82d4-6f59-7d06-92e3-bce9131163f1";
 
     /// One reminded operator directive written at [`AUTHORED`] by one submit
-    /// fanned out to [`FANOUT`] and also reaching `cc`.
-    fn directive(text: &str, cc: &[&str]) -> PendingDirective {
+    /// fanned out to [`FANOUT`] and also reaching `others`.
+    fn directive(text: &str, others: &[&str]) -> PendingDirective {
         PendingDirective {
             directive: "1bea6ea6-a894-4899-923e-16df120968b3"
                 .parse()
                 .expect("fixture directive"),
             key: "dSvXD9bv3".to_owned(),
             fanout: Some(FANOUT.parse().expect("fixture fanout")),
-            cc: cc
+            others: others
                 .iter()
                 .map(|code| code.parse().expect("fixture occupant code"))
                 .collect(),
@@ -623,8 +623,8 @@ mod tests {
     }
 
     /// [`directive`] rendered at `now`.
-    fn rendered_at(now: &str, text: &str, cc: &[&str]) -> String {
-        render(directive(text, cc), now)
+    fn rendered_at(now: &str, text: &str, others: &[&str]) -> String {
+        render(directive(text, others), now)
     }
 
     #[test]
@@ -727,8 +727,8 @@ mod tests {
 
     #[test]
     fn a_broadcast_header_names_the_other_recipients_by_code_and_no_fanout_identity() {
-        let header = |cc: &[&str]| {
-            rendered_at("2026-10-18T20:04:59.999Z", "ship it", cc)
+        let header = |others: &[&str]| {
+            rendered_at("2026-10-18T20:04:59.999Z", "ship it", others)
                 .lines()
                 .nth(1)
                 .expect("rendered header")
@@ -736,10 +736,10 @@ mod tests {
         };
         let alone = header(&[]);
         assert!(!alone.contains(FANOUT), "{alone}");
-        assert!(!alone.contains(" cc="), "{alone}");
+        assert!(!alone.contains(" others="), "{alone}");
         let shared = header(&["8wlJ", "8vhh"]);
         assert!(!shared.contains(FANOUT), "{shared}");
-        assert!(shared.ends_with(" cc=8wlJ,8vhh"), "{shared}");
+        assert!(shared.ends_with(" others=8wlJ,8vhh"), "{shared}");
     }
 
     #[test]

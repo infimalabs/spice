@@ -4,12 +4,14 @@
 //! boundary, not an interpretation of what a turn seems to have meant. A
 //! clause exists only when a marker is followed by at least one key-shaped
 //! token. It retires a directive only when that key belongs to a directive
-//! still live. Unknown, quoted, or historical keys alter nothing and are
-//! reported by name, because a silent non-recognition and a refusal look
-//! identical to an operator waiting on an answer.
+//! still live. Unknown, quoted, or historical keys and keys written as
+//! assignments alter nothing and are reported by name, because a silent
+//! non-recognition and a refusal look identical to an operator waiting on an
+//! answer.
 //!
-//! The same structural grammar reads [`message`] packets: `SYN` headers
-//! that name their routes and own a body hunk but never retire anything. One
+//! One [`header`] reader cuts every marker's tokens, so [`message`] packets
+//! (`SYN` headers that name their routes and own a body hunk but never retire
+//! anything) differ from keyed ones only in what a token must spell. One
 //! visitor finds every packet, so a placed header bounds the body before it.
 //!
 //! The scanner performs no I/O. Standing arrives from the caller's reduced
@@ -24,12 +26,13 @@ use wire::outbox::PacketGrammar;
 
 use crate::ack::keys::{Key, MARKERS, Marker};
 
+mod header;
 pub mod message;
 
 pub use message::{Audience, Message, MessageRefusal, Publication, Route};
 
-/// Grammar for new authored packets.
-pub const CURRENT_GRAMMAR: PacketGrammar = PacketGrammar::DelimitedTokens;
+/// The one grammar this scanner reads, recorded on every admitted outbox body.
+pub const CURRENT_GRAMMAR: PacketGrammar = PacketGrammar::SharedHeader;
 
 /// Where in the scanned prose a recognition sits.
 ///
@@ -76,6 +79,8 @@ pub enum Miss {
     Unknown,
     /// The directive carrying the key already retired.
     Historical,
+    /// The header wrote the key touching `=`, as an assignment.
+    Assignment,
 }
 
 impl Miss {
@@ -86,6 +91,7 @@ impl Miss {
             Self::Quoted => "quoted",
             Self::Unknown => "unknown",
             Self::Historical => "historical",
+            Self::Assignment => "assignment",
         }
     }
 }
@@ -193,18 +199,7 @@ pub fn scan(prose: &str, standing: &impl Standing) -> Vec<Recognition> {
 /// nothing in the prose names the token.
 #[must_use]
 pub fn decisive(prose: &str, token: &str, standing: &impl Standing) -> Option<Recognition> {
-    decisive_with_grammar(prose, token, standing, CURRENT_GRAMMAR)
-}
-
-/// Read the decisive recognition under a previously admitted outbox grammar.
-#[must_use]
-pub fn decisive_with_grammar(
-    prose: &str,
-    token: &str,
-    standing: &impl Standing,
-    grammar: PacketGrammar,
-) -> Option<Recognition> {
-    scan_acknowledgements_with_grammar(prose, standing, grammar)
+    scan_acknowledgements(prose, standing)
         .into_iter()
         .flat_map(|acknowledgement| acknowledgement.recognitions)
         .enumerate()
@@ -245,18 +240,7 @@ pub fn ack_reaction(clause: Option<&str>) -> bool {
 /// header says nothing before its boundary.
 #[must_use]
 pub fn answer(prose: &str, token: &str, standing: &impl Standing) -> Option<Range<usize>> {
-    answer_with_grammar(prose, token, standing, CURRENT_GRAMMAR)
-}
-
-/// Read a response body under a previously admitted outbox grammar.
-#[must_use]
-pub fn answer_with_grammar(
-    prose: &str,
-    token: &str,
-    standing: &impl Standing,
-    grammar: PacketGrammar,
-) -> Option<Range<usize>> {
-    let (header, marker) = scan_acknowledgements_with_grammar(prose, standing, grammar)
+    let (header, marker) = scan_acknowledgements(prose, standing)
         .into_iter()
         .rev()
         .find_map(|acknowledgement| {
@@ -269,10 +253,9 @@ pub fn answer_with_grammar(
                 })?;
             Some((acknowledgement, marker))
         })?;
-    let mut end = next_placed_packet_start(prose, header.end, grammar)
-        .map_or(prose.len(), |start| {
-            message::boundary_before(prose, header.end, start)
-        });
+    let mut end = next_placed_packet_start(prose, header.end).map_or(prose.len(), |start| {
+        message::boundary_before(prose, header.end, start)
+    });
     if let Some(blank) = first_blank_line(prose, header.end, end) {
         let before = &prose[header.end..blank];
         let payload_free = match marker {
@@ -316,17 +299,8 @@ fn first_blank_line(prose: &str, start: usize, end: usize) -> Option<usize> {
 /// by a structurally valid header. Markers in quoted, code, or rendered source
 /// context remain misses.
 pub fn scan_acknowledgements(prose: &str, standing: &impl Standing) -> Vec<Acknowledgement> {
-    scan_acknowledgements_with_grammar(prose, standing, CURRENT_GRAMMAR)
-}
-
-/// Read keyed packets under a previously admitted outbox grammar.
-pub fn scan_acknowledgements_with_grammar(
-    prose: &str,
-    standing: &impl Standing,
-    grammar: PacketGrammar,
-) -> Vec<Acknowledgement> {
     let mut acknowledgements = Vec::new();
-    let _ = visit_packets(prose, grammar, |lines, packet| {
+    let _ = visit_packets(prose, |lines, packet| {
         if let Packet::Retirement(clause) = packet {
             let (tokens, end, separator) = clause.effective(prose, standing);
             let mut recognitions = Vec::new();
@@ -353,7 +327,7 @@ pub fn has_message(prose: &str) -> bool {
         return false;
     }
     matches!(
-        visit_packets(prose, CURRENT_GRAMMAR, |_, packet| match packet {
+        visit_packets(prose, |_, packet| match packet {
             Packet::Message {
                 position: Position::Placed,
                 ..
@@ -372,14 +346,8 @@ pub fn has_message(prose: &str) -> bool {
 /// ACK, FIN, or NAK header is placed does not depend on which keys are live.
 #[must_use]
 pub fn scan_messages(prose: &str) -> Vec<Message> {
-    scan_messages_with_grammar(prose, CURRENT_GRAMMAR)
-}
-
-/// Read SYN packets under a previously admitted outbox grammar.
-#[must_use]
-pub fn scan_messages_with_grammar(prose: &str, grammar: PacketGrammar) -> Vec<Message> {
     let mut placed = Vec::new();
-    let _ = visit_packets(prose, grammar, |_, packet| {
+    let _ = visit_packets(prose, |_, packet| {
         match packet {
             Packet::Retirement(clause) if clause.position == Position::Placed => {
                 placed.push((clause.start, None));
@@ -410,9 +378,9 @@ pub fn scan_messages_with_grammar(prose: &str, grammar: PacketGrammar) -> Vec<Me
 }
 
 /// First placed packet starting at or after `floor`, if one exists.
-fn next_placed_packet_start(prose: &str, floor: usize, grammar: PacketGrammar) -> Option<usize> {
+fn next_placed_packet_start(prose: &str, floor: usize) -> Option<usize> {
     let mut next = None;
-    let _ = visit_packets(prose, grammar, |_, packet| {
+    let _ = visit_packets(prose, |_, packet| {
         let start = match packet {
             Packet::Retirement(clause) if clause.position == Position::Placed => clause.start,
             Packet::Message {
@@ -440,7 +408,7 @@ fn next_placed_packet_start(prose: &str, floor: usize, grammar: PacketGrammar) -
 /// including multiline headers and every quoted-context exclusion.
 #[must_use]
 pub fn has_acknowledgement(prose: &str) -> bool {
-    visit_packets(prose, CURRENT_GRAMMAR, |_, packet| match packet {
+    visit_packets(prose, |_, packet| match packet {
         Packet::Retirement(clause) if clause.position == Position::Placed => ControlFlow::Break(()),
         Packet::Retirement(_) | Packet::Message { .. } => ControlFlow::Continue(()),
     })
@@ -458,7 +426,7 @@ pub fn has_acknowledgement(prose: &str) -> bool {
 #[must_use]
 pub fn placed_headers(prose: &str) -> Vec<Range<usize>> {
     let mut headers = Vec::new();
-    let _ = visit_packets(prose, CURRENT_GRAMMAR, |_, packet| {
+    let _ = visit_packets(prose, |_, packet| {
         match packet {
             Packet::Retirement(clause) if clause.position == Position::Placed => {
                 headers.push(clause.start..clause.end);
@@ -483,13 +451,12 @@ enum Packet {
     Message {
         position: Position,
         start: usize,
-        header: message::Header,
+        header: header::Run,
     },
 }
 
 fn visit_packets(
     prose: &str,
-    grammar: PacketGrammar,
     mut visit: impl FnMut(&SourceLines, Packet) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
     let lines = SourceLines::read(prose);
@@ -501,7 +468,8 @@ fn visit_packets(
         let quoted = lines.suppressed(start) || inline_quoted(prose, start, &lines);
         let packet = match lead {
             Lead::Retirement(marker) => {
-                let Some(header) = tokens_after(prose, start + marker.as_str().len(), grammar)
+                let Some(header) =
+                    header::read(prose, start + marker.as_str().len(), &header::Keyed)
                 else {
                     continue;
                 };
@@ -512,11 +480,12 @@ fn visit_packets(
                     end: header.end,
                     separator: header.separator,
                     tokens: header.tokens,
+                    assignment: header.assignment,
                 })
             }
             Lead::Message => {
                 let Some(header) =
-                    message::header_after(prose, start + message::MARKER.len(), grammar)
+                    header::read(prose, start + message::MARKER.len(), &message::Selectors)
                 else {
                     continue;
                 };
@@ -707,6 +676,9 @@ struct Clause {
     separator: Option<char>,
     /// Each named token as a half-open byte range in the complete prose.
     tokens: Vec<(usize, usize)>,
+    /// Whether the last token is written as an assignment, which refuses
+    /// every token the clause names.
+    assignment: bool,
 }
 
 impl Clause {
@@ -716,12 +688,16 @@ impl Clause {
     /// shaped key independently, including unknown ones. For recipient controls
     /// only keys present in current standing extend the run after the first;
     /// the first other token begins the optional body. This preserves ordinary
-    /// ACK/FIN/NAK prose without requiring a colon.
+    /// ACK/FIN/NAK prose without requiring a colon. A run ending in an
+    /// assignment names every token it read, so the whole clause refuses.
     fn effective<'a>(
         &'a self,
         prose: &str,
         standing: &impl Standing,
     ) -> (&'a [(usize, usize)], usize, Option<char>) {
+        if self.assignment {
+            return (&self.tokens, self.end, None);
+        }
         let named = self
             .tokens
             .iter()
@@ -769,6 +745,9 @@ impl Clause {
         if self.position == Position::Quoted {
             return missed(Miss::Quoted);
         }
+        if self.assignment {
+            return missed(Miss::Assignment);
+        }
         let key = token
             .parse::<Key>()
             .expect("a parsed header token carries the key shape");
@@ -811,50 +790,6 @@ fn lead_at(prose: &str, start: usize) -> Option<Lead> {
         .map(Lead::Retirement)
 }
 
-struct Header {
-    tokens: Vec<(usize, usize)>,
-    end: usize,
-    separator: Option<char>,
-}
-
-/// The shaped-key run and optional separator after one marker.
-fn tokens_after(prose: &str, marker_end: usize, grammar: PacketGrammar) -> Option<Header> {
-    let marker_boundary = skip_emphasis(prose, marker_end);
-    let mut cursor = skip_header_space(prose, marker_boundary);
-    if cursor == marker_boundary {
-        return None;
-    }
-
-    let mut tokens = Vec::new();
-    let mut header_end = cursor;
-    loop {
-        let token_start = key_start(prose, cursor, grammar);
-        let Some(end) = key_token_end(prose, token_start, grammar) else {
-            break;
-        };
-        tokens.push((token_start, end));
-        header_end = skip_key_decoration(prose, end);
-        cursor = skip_header_space(prose, header_end);
-        // A comma between keys lists them; before anything else it separates.
-        if prose.as_bytes().get(cursor) == Some(&b',') {
-            let listed = skip_header_space(prose, cursor + 1);
-            if key_token_end(prose, key_start(prose, listed, grammar), grammar).is_some() {
-                cursor = listed;
-            }
-        }
-    }
-    if tokens.is_empty() {
-        return None;
-    }
-
-    let (end, separator) = separator_after(prose, header_end);
-    Some(Header {
-        tokens,
-        end,
-        separator,
-    })
-}
-
 /// The optional separator closing one header's token run at `run_end`, and
 /// where that header ends: past the separator and its decoration, or at the
 /// run's end. Every packet header shares this separator set.
@@ -873,34 +808,14 @@ pub(super) fn separator_after(prose: &str, run_end: usize) -> (usize, Option<cha
     }
 }
 
-fn is_separator(character: char) -> bool {
+pub(super) fn is_separator(character: char) -> bool {
     matches!(
         character,
         ':' | '.' | ',' | ';' | '!' | '?' | '\u{2013}' | '\u{2014}'
     )
 }
 
-fn token_delimited(prose: &str, after_decoration: usize) -> bool {
-    prose[after_decoration..]
-        .chars()
-        .next()
-        .is_none_or(|character| character.is_whitespace() || is_separator(character))
-}
-
-fn key_token_end(prose: &str, start: usize, grammar: PacketGrammar) -> Option<usize> {
-    let end = start.checked_add(Key::WIDTH)?;
-    let token = prose.get(start..end)?;
-    let terminated = match grammar {
-        PacketGrammar::Original => !prose
-            .as_bytes()
-            .get(end)
-            .is_some_and(u8::is_ascii_alphanumeric),
-        PacketGrammar::DelimitedTokens => token_delimited(prose, skip_key_decoration(prose, end)),
-    };
-    (Key::shaped(token) && terminated).then_some(end)
-}
-
-fn skip_header_space(prose: &str, mut cursor: usize) -> usize {
+pub(super) fn skip_header_space(prose: &str, mut cursor: usize) -> usize {
     let mut crossed_line = false;
     while let Some(byte) = prose.as_bytes().get(cursor) {
         if !matches!(byte, b' ' | b'\t' | b'\r' | b'\n') {
@@ -930,7 +845,7 @@ fn emphasis_start(prose: &str, marker_start: usize) -> usize {
     start
 }
 
-fn skip_emphasis(prose: &str, mut cursor: usize) -> usize {
+pub(super) fn skip_emphasis(prose: &str, mut cursor: usize) -> usize {
     while prose
         .as_bytes()
         .get(cursor)
@@ -951,26 +866,6 @@ fn skip_key_decoration(prose: &str, mut cursor: usize) -> usize {
         cursor += 1;
     }
     cursor
-}
-
-/// Where one keyed-control key begins: past its decoration and past a task
-/// stem (`STEM-`) written in front of a key-shaped token. Keys and task birth
-/// stamps share one shape, so `DIAGNOS-KEY` names the key KEY.
-fn key_start(prose: &str, cursor: usize, grammar: PacketGrammar) -> usize {
-    let start = skip_key_decoration(prose, cursor);
-    let stem = prose.as_bytes()[start..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-        .count();
-    let key = start + stem + 1;
-    if stem > 0
-        && prose.as_bytes().get(start + stem) == Some(&b'-')
-        && key_token_end(prose, key, grammar).is_some()
-    {
-        key
-    } else {
-        start
-    }
 }
 
 fn inline_quoted(prose: &str, marker_start: usize, lines: &SourceLines) -> bool {
