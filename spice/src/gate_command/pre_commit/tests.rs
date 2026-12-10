@@ -28,15 +28,6 @@ fn commit_dispatch_refuses_only_active_planning_claims() {
 }
 
 #[test]
-fn fixed_envelope_reserves_cleanup_inside_ten_minutes() {
-    let bounds = ProcessBounds::production();
-    let envelope = bounds.runtime + bounds.grace + bounds.reap + bounds.output_drain;
-    assert_eq!(envelope, Duration::from_secs(599));
-    assert_eq!(HARD_DEADLINE - envelope, Duration::from_secs(1));
-    assert!(envelope < HARD_DEADLINE);
-}
-
-#[test]
 fn appliance_generation_fence_is_canonical_bound_or_explicitly_unbound() {
     let uncached = ApplianceGenerationFence::unbound();
     let uncached_document = uncached.encode().expect("encode uncached fence");

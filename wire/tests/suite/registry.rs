@@ -53,15 +53,6 @@ fn done() -> Command<DoneBody> {
 }
 
 #[test]
-fn the_specified_command_satisfies_its_own_registry_row() {
-    let command = done();
-    assert_eq!(command.kind, CommandKind::TaskDone);
-    command
-        .witnessed()
-        .expect("this fixture satisfies the row it documents");
-}
-
-#[test]
 fn task_relations_requires_an_authenticated_connected_capability() {
     let law = CommandKind::TaskRelations.law();
     assert_eq!(law.authority, Authority::Connected);

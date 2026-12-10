@@ -28,10 +28,10 @@ impl WorkspacePackageReach {
     pub(crate) fn cargo_check_units(&self) -> Vec<RustCheckUnit> {
         let mut units = Vec::new();
         for check in &self.checks {
-            for target in &check.targets {
+            for targets in check.target_groups() {
                 units.push(RustCheckUnit {
-                    identity: format!("{}::{}", check.name, target.identity),
-                    arguments: target.clippy_arguments(&check.name),
+                    identity: format!("{}::{}", check.name, check_identity(&targets)),
+                    arguments: CargoTargetSelection::clippy_arguments(&check.name, &targets),
                 });
             }
         }
@@ -75,6 +75,38 @@ pub(super) struct CargoCheckSelection {
     pub(super) targets: Vec<CargoTargetSelection>,
 }
 
+impl CargoCheckSelection {
+    /// Combining selectors must not turn on a feature or development
+    /// dependency that another target was previously checked without.
+    pub(super) fn target_groups(&self) -> impl Iterator<Item = Vec<&CargoTargetSelection>> {
+        let mut groups = BTreeMap::new();
+        for target in &self.targets {
+            let dev_deps =
+                target.test_harness || matches!(target.flag, "--test" | "--example" | "--bench");
+            groups
+                .entry((
+                    target.test_harness,
+                    target.required_features.as_slice(),
+                    dev_deps,
+                ))
+                .or_insert_with(Vec::new)
+                .push(target);
+        }
+        groups.into_values()
+    }
+}
+
+pub(super) fn check_identity(targets: &[&CargoTargetSelection]) -> String {
+    let mut identity = String::new();
+    for target in targets {
+        if !identity.is_empty() {
+            identity.push(',');
+        }
+        identity.push_str(&target.identity);
+    }
+    identity
+}
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct CargoTargetSelection {
     pub(super) identity: String,
@@ -85,26 +117,28 @@ pub(super) struct CargoTargetSelection {
 }
 
 impl CargoTargetSelection {
-    /// `cargo clippy` arguments that compile and lint exactly this target of
-    /// `package` with warnings denied. A test-enabled target is linted under
-    /// the test profile, so its `cfg(test)` code is compiled and linted too.
-    pub(super) fn clippy_arguments(&self, package: &str) -> Vec<String> {
+    /// `cargo clippy` arguments for one exact reached target group of `package`.
+    pub(super) fn clippy_arguments(package: &str, targets: &[&Self]) -> Vec<String> {
+        let target = targets[0];
         let mut arguments = vec![
             "clippy".to_owned(),
             "--locked".to_owned(),
             "--package".to_owned(),
             package.to_owned(),
-            self.flag.to_owned(),
         ];
-        arguments.extend(self.name.clone());
+        for target in targets {
+            arguments.push(target.flag.to_owned());
+            arguments.extend(target.name.iter().cloned());
+        }
         if let Some(features) = qualified_required_features(
-            self.required_features
+            target
+                .required_features
                 .iter()
                 .map(|feature| (package, feature.as_str())),
         ) {
             arguments.extend(["--features".to_owned(), features]);
         }
-        if self.test_harness {
+        if target.test_harness {
             arguments.extend(["--profile".to_owned(), "test".to_owned()]);
         }
         arguments.extend(

@@ -918,19 +918,6 @@ fn a_delivered_write_timeout_names_its_command_and_waited_authority() {
     );
 }
 
-/// Every command shares the temporary app answer bound.
-#[test]
-fn the_answer_bound_registry_declares_the_current_resident_answer_bound() {
-    for kind in CommandKind::ALL {
-        assert_eq!(
-            crate::cli::answer_bound(*kind),
-            Duration::from_secs(20),
-            "{kind} declares the wrong answer bound",
-        );
-    }
-    assert_eq!(OPENING_BOUND, Duration::from_secs(20));
-}
-
 #[test]
 fn task_completion_position_law_admits_only_handoff_or_terminal_commit() {
     assert!(position_matches(

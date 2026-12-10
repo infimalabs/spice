@@ -15,21 +15,6 @@ use call_authority::{builtin_derive, builtin_derives_unshadowed};
 
 const AUTHORITY_VERSION: u64 = 1;
 
-#[cfg(test)]
-std::thread_local! {
-    static SOURCE_PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn reset_source_parse_count() {
-    SOURCE_PARSE_COUNT.set(0);
-}
-
-#[cfg(test)]
-pub(super) fn source_parse_count() -> usize {
-    SOURCE_PARSE_COUNT.get()
-}
-
 /// Rust source facts captured once for the lifetime of one Cargo shard plan.
 #[derive(Default)]
 pub(super) struct CompileTimeSourceAnalysis {
@@ -368,8 +353,6 @@ fn parse_rust_source<'a>(
                 ),
             })
         })?;
-        #[cfg(test)]
-        SOURCE_PARSE_COUNT.set(SOURCE_PARSE_COUNT.get() + 1);
         sources.insert(source.to_path_buf(), syntax);
     }
     Ok(sources

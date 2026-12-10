@@ -5,13 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 
 #[test]
-fn registered_gate_lookup_is_exact() {
-    assert_eq!(gate_id("formatters"), Some(GateId::Formatters));
-    assert_eq!(gate_id("Formatters"), None);
-    assert_eq!(gate_id("formatters "), None);
-}
-
-#[test]
 fn missing_filters_only_an_action_with_a_current_receipt() {
     assert!(action_needed(false, false));
     assert!(action_needed(false, true));

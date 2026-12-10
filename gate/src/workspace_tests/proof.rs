@@ -335,26 +335,36 @@ fn typecheck_shards(
     let reach = selection::cargo_check_selections(inventory, root, changed_sources)?;
     let mut shards = Vec::new();
     for check in &reach {
-        for target in &check.targets {
-            let argv = target.clippy_arguments(&check.name);
+        for targets in check.target_groups() {
+            let provenance = targets
+                .iter()
+                .filter_map(|target| sources.get(&(check.name.clone(), target.identity.clone())))
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>();
             let authority = package_input_authority(
                 inventory,
                 root,
                 &check.name,
                 selected_paths,
-                sources
-                    .get(&(check.name.clone(), target.identity.clone()))
-                    .map_or(&[], Vec::as_slice),
+                &provenance,
                 source_analysis,
                 external_source,
             )?;
             shards.push(CargoGateShard {
                 kind: CargoGateShardKind::Typecheck,
-                action_id: format!("cargo:typecheck:{}::{}", check.name, target.identity),
+                action_id: format!(
+                    "cargo:typecheck:{}::{}",
+                    check.name,
+                    check_identity(&targets)
+                ),
                 package: check.name.clone(),
                 manifest: None,
-                targets: vec![target.identity.clone()],
-                argv,
+                targets: targets
+                    .iter()
+                    .map(|target| target.identity.clone())
+                    .collect(),
+                argv: CargoTargetSelection::clippy_arguments(&check.name, &targets),
                 appended_rustflags: Vec::new(),
                 input_paths: authority.input_paths,
                 compile_time_producers: authority.producers,
@@ -459,10 +469,9 @@ fn test_shard(
     source_analysis: &mut CompileTimeSourceAnalysis,
     external_source: Option<&CargoExternalSourceAuthority>,
 ) -> Result<CargoGateShard, WorkspaceTestError> {
-    // Every test shard names the same workspace-wide prebuild, so dependency
-    // features unify across the workspace and later shards find their units
-    // fresh. Parallelism is scheduling, not proof content: the argv names no
-    // job or thread count, so neither enters the receipt digest.
+    // Every test shard names the same workspace-wide prebuild so dependency
+    // features unify across the workspace. Job and test-thread limits are
+    // scheduling, not proof content.
     let mut argv = prebuild::workspace_test_arguments(inventory);
     argv.extend([
         "--no-run".to_owned(),
@@ -867,6 +876,11 @@ fn pinned_rustflags(
     Ok(flags)
 }
 
+/// In-memory workspace test build shared by one proof of one selected tree.
+/// Every test shard in that proof uses the same Cargo command and environment.
+#[derive(Default)]
+pub struct CargoGatePrebuild(std::sync::OnceLock<Result<Vec<u8>, WorkspaceTestError>>);
+
 /// Execute one planned Cargo shard with fixed proof-runner bounds.
 pub fn run_cargo_gate_shard_at(
     root: &Path,
@@ -874,28 +888,36 @@ pub fn run_cargo_gate_shard_at(
     environment: Environment,
     cargo: &OsStr,
     shard: &CargoGateShard,
+    prebuild: &CargoGatePrebuild,
     output: &mut impl Write,
 ) -> Result<CargoGateShardResult, WorkspaceTestError> {
     let environment = shard_environment(writable_root, environment, &shard.appended_rustflags)?;
     let runs = if shard.kind == CargoGateShardKind::Test {
-        // Compile before starting the execution clock: the workspace prebuild
-        // has its own deadline, and the shard's executables then share one.
-        let prebuild_started = Instant::now();
-        let messages = prebuild::capture_workspace_test_prebuild(
-            root,
-            &environment,
-            cargo,
-            &shard.argv,
-            shard.action_id(),
-            output,
-        )?;
-        execution_diagnostics::record_phase(ExecutionPhase::Prebuild, prebuild_started.elapsed());
-        execution_diagnostics::record_cargo_messages(&messages);
+        // Only the shard that runs Cargo owns its diagnostics. Other shards
+        // consume the same artifacts under their own execution deadlines.
+        let messages = prebuild
+            .0
+            .get_or_init(|| {
+                let started = Instant::now();
+                let messages = prebuild::capture_workspace_test_prebuild(
+                    root,
+                    &environment,
+                    cargo,
+                    &shard.argv,
+                    shard.action_id(),
+                    output,
+                )?;
+                execution_diagnostics::record_phase(ExecutionPhase::Prebuild, started.elapsed());
+                execution_diagnostics::record_cargo_messages(&messages);
+                Ok(messages)
+            })
+            .as_ref()
+            .map_err(|error| WorkspaceTestError::new(error.detail.clone()))?;
         let manifest = root.join(shard.manifest.as_deref().ok_or_else(|| {
             WorkspaceTestError::new(format!("{} names no package manifest", shard.action_id))
         })?);
         let package_root = manifest.parent().unwrap_or(root).to_path_buf();
-        prebuild::package_test_executables(&messages, &manifest, &shard.targets)?
+        prebuild::package_test_executables(messages, &manifest, &shard.targets)?
             .into_iter()
             .map(|executable| {
                 (
