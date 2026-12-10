@@ -533,7 +533,8 @@ pub(super) fn refuse_retired_grammar(
             reason: GRAMMAR_RETIRED.to_owned(),
             detail: format!(
                 "{} admitted this text under a packet grammar this release no longer reads; \
-                 write it again to settle it",
+                 rewrite only the unfinished commands in a new outbox body. \
+                 Do not resend decided packets. Repeating the original body returns this receipt",
                 grammar.release()
             ),
         };
