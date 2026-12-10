@@ -745,17 +745,30 @@ fn draft_control(mode: &UseStateHandle<Mode>, draft: &UseStateHandle<bool>, send
 }
 
 /// The agents an Ask goes to: one fixed row of choices that scrolls inline, so
-/// no choice resizes the sheet. With none chosen the resident picks the
-/// best-matched agent; each chosen agent is asked once.
+/// no choice resizes the sheet. With none chosen (Any) the resident picks the
+/// best-matched agent; All chooses the whole roster; each chosen agent is asked
+/// once, and each pill toggles alone.
 fn recipient_field(
     runtime: Option<&AppRuntime>,
     recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
     visible: bool,
 ) -> Html {
-    let best = recipients.is_empty();
+    let members: Vec<_> = runtime
+        .and_then(AppRuntime::lanes)
+        .into_iter()
+        .flat_map(roster)
+        .collect();
+    let everyone: BTreeSet<CanonicalUuid> = members.iter().map(|member| member.lane).collect();
+    let any = recipients.is_empty();
+    let all = !everyone.is_empty() && **recipients == everyone;
     let clear = {
         let recipients = recipients.clone();
         Callback::from(move |_: MouseEvent| recipients.set(BTreeSet::new()))
+    };
+    let choose_all = {
+        let recipients = recipients.clone();
+        let everyone = everyone.clone();
+        Callback::from(move |_: MouseEvent| recipients.set(everyone.clone()))
     };
     // The checked boxes are the choice, so changes landing between renders
     // compose instead of overwriting each other.
@@ -786,12 +799,17 @@ fn recipient_field(
             hidden={!visible}>
             <span id="app-compose-to">{"To"}</span>
             <div class="app-compose-recipients">
-                <button type="button" class="app-compose-recipient-choice" data-best-match=""
-                    aria-pressed={best.to_string()} onclick={clear}
+                <button type="button" class="app-compose-recipient-choice"
+                    aria-pressed={any.to_string()} onclick={clear}
                     title="The resident picks the best-matched agent, preferring a vacant one">
-                    {"Best match"}
+                    {"Any"}
                 </button>
-                {for runtime.and_then(AppRuntime::lanes).into_iter().flat_map(roster).map(|member| {
+                <button type="button" class="app-compose-recipient-choice"
+                    aria-pressed={all.to_string()} disabled={everyone.is_empty()} onclick={choose_all}
+                    title="Every agent is asked once">
+                    {"All"}
+                </button>
+                {for members.into_iter().map(|member| {
                     let lane = member.lane.to_string();
                     html! {
                         <label class="app-compose-recipient-choice" key={lane.clone()}>

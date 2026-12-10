@@ -260,9 +260,11 @@ hides the left sheet and closing Spice restores it. Opening and dismissal
 preserve the laid-out composer and return focus outside.
 
 **Ask** is the default; expanded, its writing line reads **Ask or steer
-(required)**. Beside **To**, a wrapping row offers **Best match**, pressed
-while none is chosen, and a pill per current agent; chosen pills are solid
-accent. With
+(required)**. Beside **To**, a wrapping row offers **Any**, pressed while
+none is chosen, **All**, which chooses every current agent and is pressed
+while all are chosen, and a pill per current agent; chosen pills are solid
+accent and each toggles alone, so All then unchecking one keeps the rest.
+With
 none chosen, the resident picks the best eligible agent from retained
 conversation profiles, possibly starting a vacant one; acceptance closes the
 sheet and focuses that agent's Chat composer, or toasts if the roster lacks
