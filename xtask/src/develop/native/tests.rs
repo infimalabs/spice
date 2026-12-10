@@ -1,6 +1,9 @@
 use std::io::{self, Read as _, Write as _};
 use std::net::{Shutdown, TcpListener};
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt as _;
+#[cfg(windows)]
+use std::os::windows::process::ExitStatusExt as _;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -417,10 +420,22 @@ fn unexpected(issued: &Issued) -> Output {
 
 fn exited(code: i32, stdout: Vec<u8>, stderr: &str) -> Output {
     Output {
-        status: ExitStatus::from_raw(code << 8),
+        status: exit_status(code),
         stdout,
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+/// The status a process exiting with `code` reports on this host.
+#[cfg(unix)]
+fn exit_status(code: i32) -> ExitStatus {
+    ExitStatus::from_raw(code << 8)
+}
+
+/// The status a process exiting with `code` reports on this host.
+#[cfg(windows)]
+fn exit_status(code: i32) -> ExitStatus {
+    ExitStatus::from_raw(code.cast_unsigned())
 }
 
 fn stopped() -> Output {

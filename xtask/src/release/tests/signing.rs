@@ -105,7 +105,7 @@ fn a_signed_darwin_stage_seals_the_notarized_bytes_it_leaves_on_disk() {
         build.staged.payload.native,
         Digest::compute(Domain::DistArtifact, &signed)
     );
-    assert_symbol_result(&fixture, &fixture.programs(), &build);
+    assert_symbol_result(&fixture, &build);
 }
 
 #[test]

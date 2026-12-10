@@ -992,6 +992,10 @@ mod windows {
         Ok((selected, workspace.to_path_buf()))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one hosted run names its program, roots, stage and request"
+    )]
     fn execute(
         program: &Path,
         arguments: &[std::ffi::OsString],
@@ -1146,7 +1150,7 @@ mod windows {
             .parse::<SocketAddr>()
             .map_err(|error| format!("invalid network probe address: {error}"))?;
         TcpStream::connect_timeout(&address, Duration::from_secs(5))
-            .map(|stream| drop(stream))
+            .map(drop)
             .map_err(|error| format!("provider network was unavailable before isolation: {error}"))
     }
 
@@ -1453,6 +1457,10 @@ mod windows {
         required_env(name).map(PathBuf::from)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the hosted executable's rim reads its provider-supplied environment"
+    )]
     fn required_env(name: &'static str) -> Result<String, String> {
         env::var(name).map_err(|_| format!("provider did not supply {name}"))
     }

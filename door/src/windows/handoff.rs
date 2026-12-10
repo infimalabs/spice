@@ -188,7 +188,7 @@ mod tests {
         let intruder = thread::spawn(move || join(&name).map(drop));
 
         let refused = offer
-            .accept(std::process::id().wrapping_add(1), BOUND)
+            .accept(std::process::id().wrapping_add(1), testing::DEADLOCK_GUARD)
             .expect_err("a different process id is refused");
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         intruder

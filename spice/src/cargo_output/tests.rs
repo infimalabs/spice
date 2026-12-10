@@ -536,7 +536,7 @@ fn a_unit_with_a_file_held_open_is_busy_and_does_not_fail_the_pass() {
             .iter()
             .map(|removed| removed.path.clone())
             .collect::<Vec<_>>(),
-        [free.clone()],
+        std::slice::from_ref(&free),
         "the pass goes on to the next unit"
     );
     assert!(emptied(&free, ".cargo-lock"));

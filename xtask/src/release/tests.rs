@@ -115,6 +115,7 @@ impl Fixture {
             rustc: program("rustc"),
             trunk: program("trunk"),
             xtask: program("xtask"),
+            #[cfg(unix)]
             macos: Some(MacPrograms {
                 dsymutil: program("dsymutil"),
                 dwarfdump: program("dwarfdump"),
@@ -152,11 +153,13 @@ struct FakeExecutor {
     untracked: RefCell<String>,
     index_flags: RefCell<String>,
     moved_after_native: Cell<bool>,
+    #[cfg(unix)]
     moved_symbols_after_uuid: Cell<bool>,
     native_ran: Cell<bool>,
     executable_uuid: RefCell<Vec<u8>>,
     dsym_uuid: RefCell<Vec<u8>>,
     records: RefCell<Vec<CommandRecord>>,
+    #[cfg(unix)]
     keychain_holds_identity: Cell<bool>,
 }
 
@@ -180,11 +183,13 @@ impl FakeExecutor {
             untracked: RefCell::new(String::new()),
             index_flags: RefCell::new("H xtask/src/lib.rs\0".to_owned()),
             moved_after_native: Cell::new(false),
+            #[cfg(unix)]
             moved_symbols_after_uuid: Cell::new(false),
             native_ran: Cell::new(false),
             executable_uuid: RefCell::new(format!("UUID: {UUID} (arm64) executable\n").into()),
             dsym_uuid: RefCell::new(format!("UUID: {UUID} (arm64) symbols\n").into()),
             records: RefCell::new(Vec::new()),
+            #[cfg(unix)]
             keychain_holds_identity: Cell::new(true),
         }
     }
@@ -232,6 +237,7 @@ impl Executor for FakeExecutor {
                 PathBuf::from(command.arguments.last().expect("strip executable argument"));
             fs::write(&executable, linked(self.target, &self.archive, b"stripped"))
                 .expect("strip exact linked executable fixture");
+            #[cfg(unix)]
             if self.moved_symbols_after_uuid.get() {
                 let dwarf = dsym_path(&executable).join("Contents/Resources/DWARF/spice");
                 fs::rename(&dwarf, dwarf.with_extension("captured"))
@@ -439,7 +445,7 @@ fn all_targets_use_the_fixed_commands_and_real_artifact_bytes() {
             build.staged.payload.native,
             Digest::compute(Domain::DistArtifact, &native)
         );
-        assert_symbol_result(&fixture, &programs, &build);
+        assert_symbol_result(&fixture, &build);
         assert_eq!(
             fs::read(fixture.pointer(target)).expect("target pointer reads"),
             build.staged.payload_bytes
@@ -550,6 +556,7 @@ fn a_prebuilt_canvas_skips_the_target_app_build() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_substituted_dsym_member_refuses_before_target_publication() {
     let fixture = Fixture::new();
@@ -629,7 +636,7 @@ fn assert_native_build(
     staged
 }
 
-fn assert_symbol_result(fixture: &Fixture, programs: &Programs, build: &TargetBuild) {
+fn assert_symbol_result(fixture: &Fixture, build: &TargetBuild) {
     let target = build.target;
     let Some(symbols) = &build.symbols else {
         assert_ne!(target, ReleaseTarget::Aarch64AppleDarwin);
@@ -685,6 +692,19 @@ fn assert_symbol_result(fixture: &Fixture, programs: &Programs, build: &TargetBu
         inventory.digest,
         Digest::compute(Domain::DistArtifact, &bytes)
     );
+    #[cfg(unix)]
+    assert_mac_symbol_commands(fixture, build);
+}
+
+/// The macOS tools that derived and stripped a Darwin target's symbols, run on
+/// exactly its built executable and dSYM bundle.
+#[cfg(unix)]
+fn assert_mac_symbol_commands(fixture: &Fixture, build: &TargetBuild) {
+    let target = build.target;
+    let symbols = build
+        .symbols
+        .as_ref()
+        .expect("Darwin build carries symbols");
     let executable = fixture
         .root
         .join("target/release-appliance")
@@ -692,6 +712,7 @@ fn assert_symbol_result(fixture: &Fixture, programs: &Programs, build: &TargetBu
         .join("release/spice");
     let bundle = dsym_path(&executable);
     assert_eq!(symbols.bundle(), bundle);
+    let programs = fixture.programs();
     let macos = programs.macos.as_ref().expect("fixture macOS tools");
     let record = |label| {
         build

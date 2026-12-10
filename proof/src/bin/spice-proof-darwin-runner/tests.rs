@@ -7,7 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Digest, Domain, Pins, Temporary, Tool, allowed_cargo_arguments, release_output_path};
+#[cfg(unix)]
+use super::Temporary;
+use super::{Digest, Domain, Pins, Tool, allowed_cargo_arguments, release_output_path};
 
 #[test]
 fn release_output_admits_the_manifest_pointer_and_no_neighbour() {

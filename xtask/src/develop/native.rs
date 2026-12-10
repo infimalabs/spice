@@ -268,7 +268,7 @@ fn schema_recovery_boundary(
         inspect_schema(&journal).map_err(|error| RefreshError::SchemaRecoveryUncertain {
             before: None,
             cause: "pre-refresh schema inspection failed".to_owned(),
-            error,
+            error: Box::new(error),
         })?;
     Ok(Some((journal, schema)))
 }
@@ -316,7 +316,7 @@ fn recover_start_failure_after(
             return RefreshError::SchemaRecoveryUncertain {
                 before: before_schema,
                 cause: cause_text,
-                error,
+                error: Box::new(error),
             };
         }
     };

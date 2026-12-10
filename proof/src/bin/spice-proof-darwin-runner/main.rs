@@ -668,7 +668,7 @@ fn sandbox_profile(workspace: &Path, pins: &Pins, temporary: &Temporary) -> Resu
     compose_sandbox_profile(workspace, parent, &git_common, pins, temporary)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 fn sandbox_profile_with_common_dir(
     workspace: &Path,
     git_common: &Path,
