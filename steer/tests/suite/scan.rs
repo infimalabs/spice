@@ -466,7 +466,8 @@ fn a_placed_header_decides_its_key_over_a_later_quoted_mention() {
 }
 
 /// Authored clauses outrank quoted mentions, and among authored clauses the
-/// later one speaks.
+/// later one speaks. A key written as an assignment yields to any other
+/// authored clause for it, before or after, and decides only alone.
 #[test]
 fn the_decisive_recognition_is_the_last_of_the_highest_rank() {
     let board = board();
@@ -485,6 +486,15 @@ fn the_decisive_recognition_is_the_last_of_the_highest_rank() {
             Some("2:12 1kJK6N3Rx acked"),
         ),
         ("ACK 1kJK6M0Vx: another key entirely.", None),
+        (
+            "ACK 1kJK6N3Rx: done.\nACK 1kJK6N3Rx=value",
+            Some("1:5 1kJK6N3Rx acked"),
+        ),
+        (
+            "FIN 1kJK6N3Rx=value\nNAK 1kJK6N3Rx: no.",
+            Some("2:5 1kJK6N3Rx declined"),
+        ),
+        ("ACK 1kJK6N3Rx=value", Some("1:5 1kJK6N3Rx assignment")),
     ] {
         assert_eq!(
             decided(prose, "1kJK6N3Rx", &board),

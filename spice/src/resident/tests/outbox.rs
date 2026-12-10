@@ -560,6 +560,45 @@ fn outbox_refuses_assignment_headers_by_name() {
     lanes.finish();
 }
 
+/// A key written as an assignment keeps its own refusal beside a valid
+/// control for the same key, and that control settles whichever comes first.
+#[test]
+fn an_assignment_refuses_beside_a_valid_control_for_its_key_in_either_order() {
+    let lanes = Lanes::new("outbox-assignment-beside-control");
+    lanes.declare(SENDER);
+    let before = lanes.direct(SENDER, 40, "answer this plainly");
+    let after = lanes.direct(SENDER, 41, "and this one");
+    let text = format!(
+        "ACK {before}=done\n\nACK {before}: Done.\n\nACK {after}: Done too.\n\nACK {after}=done"
+    );
+    let result = receipt(submit(&lanes, SENDER, &captured(&lanes, SENDER, &text)));
+    assert!(result.unresolved.is_empty(), "{result:?}");
+    let judged = result
+        .decided
+        .iter()
+        .map(|packet| match &packet.outcome {
+            PacketOutcome::Refused { reason, .. } => reason.clone(),
+            PacketOutcome::Acknowledged {
+                key,
+                disposition: wire::Disposition::Acked,
+                ..
+            } => key.clone(),
+            outcome => panic!("each packet is refused or acknowledged: {outcome:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        judged,
+        [
+            "steer::key-assignment",
+            before.as_str(),
+            after.as_str(),
+            "steer::key-assignment"
+        ]
+    );
+    assert!(lanes.pending(SENDER).is_empty(), "both directions retired");
+    lanes.finish();
+}
+
 #[test]
 fn outbox_status_requires_exact_native_body_and_author_not_tool_metadata() {
     let lanes = Lanes::new("outbox-status-authority");
