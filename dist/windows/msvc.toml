@@ -2,8 +2,8 @@ schema = 1
 target = "x86_64-pc-windows-msvc"
 crt = "14.44.17.14"
 sdk = "10.0.26100"
-channel_manifest_sha256 = "44a3e7dc44486c945abdc1fae97e7e22de4d05e80f03b00e9302ba4b72c3e0e3"
-package_manifest_sha256 = "d1d8109899558618035724949673f69f8c1b5704f542a2e76f31d87e425d5710"
+channel_manifest_sha256 = "29a15a1314d37afdadd2974182536c24c67b5b113bf0221b45f9d98a72788343"
+package_manifest_sha256 = "dc30f7245f09744e1feaa15f122a6971280e9b72dd1090ce829213510bea0372"
 
 [xwin]
 version = "0.10.0"

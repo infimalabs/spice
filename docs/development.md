@@ -92,7 +92,12 @@ repository declares one Apple-silicon host toolchain in
 [`dist/windows/msvc.toml`](../dist/windows/msvc.toml): exact xwin and LLVM
 releases and executable hashes; one closure digest over every Homebrew dylib
 those LLVM tools load and every clang builtin header; the Visual Studio
-channel and package manifest hashes; and exact CRT and SDK selectors. Any
+package manifest hash and the hash of the channel manifest vendored beside it
+as [`dist/windows/msvc-channel.json`](../dist/windows/msvc-channel.json); and
+exact CRT and SDK selectors. Every xwin run reads that vendored channel
+manifest, never Microsoft's live channel, so a Visual Studio servicing update
+cannot change or break materialization; moving to a newer channel means
+replacing the file and both manifest hashes together. Any
 other host that only materializes the CRT and SDK takes its exact xwin release,
 path, and hash from
 [`dist/windows/xwin-hosted.toml`](../dist/windows/xwin-hosted.toml), keyed

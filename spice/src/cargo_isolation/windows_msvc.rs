@@ -14,6 +14,10 @@ use sill::{Environment, authority};
 use super::IsolationError;
 
 const DECLARATION: &str = "dist/windows/msvc.toml";
+/// The Visual Studio channel manifest `DECLARATION` pins by digest. Every xwin
+/// run reads it instead of Microsoft's mutable live channel, which a Visual
+/// Studio servicing update rewrites.
+const CHANNEL_MANIFEST: &str = "dist/windows/msvc-channel.json";
 const ACCEPTANCE: &str = "dist/windows/msvc.local.toml";
 const HOSTED_XWIN: &str = "dist/windows/xwin-hosted.toml";
 /// The `ARCH-OS` platform whose xwin, LLVM, and host closure `DECLARATION`
@@ -112,8 +116,9 @@ struct Admitted {
 /// # Errors
 ///
 /// Refuses an absent, malformed, or non-accepting acceptance, malformed
-/// declaration, a host without a pinned or with an altered xwin, changed
-/// upstream manifest, failed xwin run, or corrupt publication.
+/// declaration, a host without a pinned or with an altered xwin, a vendored
+/// channel manifest or downloaded package manifest unlike its pin, failed xwin
+/// run, or corrupt publication.
 pub fn materialize(
     repository: &Path,
     bootstrap_home: &Path,
@@ -158,7 +163,14 @@ pub fn materialize(
             error,
         )
     })?;
-    let result = populate(&declaration, &xwin, &generation, &staging);
+    let channel_manifest = repository.join(CHANNEL_MANIFEST);
+    let result = populate(
+        &declaration,
+        &xwin,
+        &channel_manifest,
+        &generation,
+        &staging,
+    );
     if let Err(error) = result {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
@@ -191,9 +203,15 @@ pub fn materialize(
 fn populate(
     declaration: &Declaration,
     xwin: &ToolPin,
+    channel_manifest: &Path,
     generation: &str,
     staging: &Path,
 ) -> Result<(), IsolationError> {
+    require_hash(
+        channel_manifest,
+        &declaration.channel_manifest_sha256,
+        "cargo-isolation::windows-msvc-manifest-mismatch",
+    )?;
     let cache = staging.join("cache");
     let payload = staging.join("payload");
     let sysroot = payload.join("sysroot");
@@ -205,19 +223,13 @@ fn populate(
         )
     })?;
 
-    run_xwin(declaration, xwin, &cache, None, ["list"])?;
-    let channel_manifest = cache.join("dl/manifest_17.json");
-    require_hash(
-        &channel_manifest,
-        &declaration.channel_manifest_sha256,
-        "cargo-isolation::windows-msvc-manifest-mismatch",
-    )?;
+    run_xwin(declaration, xwin, &cache, channel_manifest, ["list"])?;
     package_manifest(&cache, &declaration.package_manifest_sha256)?;
     run_xwin(
         declaration,
         xwin,
         &cache,
-        Some(&channel_manifest),
+        channel_manifest,
         [
             "splat",
             "--use-winsysroot-style",
@@ -269,7 +281,7 @@ fn run_xwin<'a>(
     declaration: &Declaration,
     xwin: &ToolPin,
     cache: &Path,
-    manifest: Option<&Path>,
+    manifest: &Path,
     operation: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), IsolationError> {
     let mut command = Command::new(&xwin.path);
@@ -278,10 +290,9 @@ fn run_xwin<'a>(
         .args(["--arch", "x86_64", "--cache-dir"])
         .arg(cache)
         .args(["--crt-version", &declaration.crt])
-        .args(["--sdk-version", &declaration.sdk]);
-    if let Some(manifest) = manifest {
-        command.arg("--manifest").arg(manifest);
-    }
+        .args(["--sdk-version", &declaration.sdk])
+        .arg("--manifest")
+        .arg(manifest);
     let output = command.args(operation).output().map_err(|error| {
         IsolationError::io(
             "cargo-isolation::windows-msvc-materialization-failed",
@@ -1216,30 +1227,7 @@ mod tests {
         let header = payload.join("header.h");
         fs::write(&header, "first").unwrap();
 
-        let digest = "a".repeat(64);
-        let tool = ToolPin {
-            version: "test".into(),
-            path: PathBuf::from("/test/tool"),
-            sha256: digest.clone(),
-        };
-        let declaration = Declaration {
-            schema: SCHEMA,
-            target: WINDOWS_TARGET.into(),
-            crt: "test".into(),
-            sdk: "test".into(),
-            channel_manifest_sha256: digest.clone(),
-            package_manifest_sha256: digest,
-            xwin: tool.clone(),
-            clang_cl: tool.clone(),
-            llvm_lib: tool.clone(),
-            llvm_ml: tool.clone(),
-            lld_link: tool,
-            host_closure: HostClosurePin {
-                files: vec![PathBuf::from("/test/file")],
-                trees: vec![PathBuf::from("/test/tree")],
-                sha256: "a".repeat(64),
-            },
-        };
+        let declaration = declaration(&"a".repeat(64));
         let generation = "generation";
         let receipt = Receipt {
             schema: SCHEMA,
@@ -1258,6 +1246,62 @@ mod tests {
             "cargo-isolation::windows-msvc-toolchain-corrupt"
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_channel_manifest_unlike_its_pin_refuses_before_xwin_runs() {
+        let root = std::env::temp_dir().join(format!(
+            "spice-windows-msvc-channel-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let staging = root.join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        let channel = root.join("channel.json");
+        fs::write(&channel, "pinned").unwrap();
+        let mut declaration = declaration(&"a".repeat(64));
+        declaration.channel_manifest_sha256 = sha256_file(&channel).unwrap();
+        fs::write(&channel, "rewritten upstream").unwrap();
+        // The pinned xwin path does not exist, so a populate that reached xwin
+        // would refuse with materialization-failed, not the manifest identity.
+        let error = populate(
+            &declaration,
+            &declaration.xwin,
+            &channel,
+            "generation",
+            &staging,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.reason(),
+            "cargo-isolation::windows-msvc-manifest-mismatch"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn declaration(digest: &str) -> Declaration {
+        let tool = ToolPin {
+            version: "test".into(),
+            path: PathBuf::from("/test/tool"),
+            sha256: digest.to_owned(),
+        };
+        Declaration {
+            schema: SCHEMA,
+            target: WINDOWS_TARGET.into(),
+            crt: "test".into(),
+            sdk: "test".into(),
+            channel_manifest_sha256: digest.to_owned(),
+            package_manifest_sha256: digest.to_owned(),
+            xwin: tool.clone(),
+            clang_cl: tool.clone(),
+            llvm_lib: tool.clone(),
+            llvm_ml: tool.clone(),
+            lld_link: tool,
+            host_closure: HostClosurePin {
+                files: vec![PathBuf::from("/test/file")],
+                trees: vec![PathBuf::from("/test/tree")],
+                sha256: digest.to_owned(),
+            },
+        }
     }
 
     #[test]
