@@ -7,9 +7,11 @@
 //! Header space or a comma lists the next token, and header space crosses at
 //! most one line break. One optional separator closes the run.
 //!
-//! Each marker supplies only what a token must spell. A token its marker
-//! accepts that touches `=` is written as an assignment: it ends the run, and
-//! its packet refuses rather than reading the rest as prose.
+//! Each marker supplies only what a token must spell, and which assignments
+//! refuse. A token its marker accepts that touches `=` is written as an
+//! assignment: it ends the run, and its packet refuses rather than reading the
+//! rest as prose. A marker may also refuse an assignment whose name it does
+//! not spell, so a copied `NAME=VALUE` field never silently becomes body text.
 
 use std::ops::Range;
 
@@ -23,6 +25,11 @@ pub(super) trait Spelling {
 
     /// The range `word` contributes when it extends an open header, if it may.
     fn later(&self, prose: &str, word: Range<usize>) -> Option<Range<usize>>;
+
+    /// Whether `NAME=VALUE`, whose name this marker does not spell, still
+    /// refuses the packet. `value` is the word after `=`, if one is there;
+    /// `opens` says whether the assignment stands where the header would open.
+    fn assigned(&self, prose: &str, value: Option<Range<usize>>, opens: bool) -> bool;
 }
 
 /// One header's token run.
@@ -49,12 +56,22 @@ pub(super) fn read(prose: &str, marker_end: usize, spelling: &impl Spelling) -> 
     let mut last = cursor;
     while let Some((word, assignment, after)) = word_at(prose, cursor) {
         let spelled = if tokens.is_empty() {
-            spelling.first(prose, word)
+            spelling.first(prose, word.clone())
         } else {
-            spelling.later(prose, word)
+            spelling.later(prose, word.clone())
         };
-        let Some(token) = spelled else {
-            break;
+        let token = match spelled {
+            Some(token) => token,
+            None if assignment
+                && spelling.assigned(
+                    prose,
+                    word_at(prose, after + 1).map(|(value, ..)| value),
+                    tokens.is_empty(),
+                ) =>
+            {
+                word
+            }
+            None => break,
         };
         tokens.push((token.start, token.end));
         if assignment {
@@ -119,6 +136,12 @@ impl Spelling for Keyed {
 
     fn later(&self, prose: &str, word: Range<usize>) -> Option<Range<usize>> {
         key_in(prose, word)
+    }
+
+    /// A keyed body needs no separator, so a `NAME=VALUE` after the keys is
+    /// the body's own text.
+    fn assigned(&self, _: &str, _: Option<Range<usize>>, _: bool) -> bool {
+        false
     }
 }
 

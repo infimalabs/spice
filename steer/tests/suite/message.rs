@@ -476,7 +476,8 @@ fn a_colonless_selector_run_ends_where_the_body_begins() {
 
 /// A token its marker spells, written touching `=`, refuses its whole packet
 /// aloud wherever it sits in the run; it never silently drops a route or
-/// becomes body text.
+/// becomes body text. So does any `NAME=VALUE` after an opening selector, and
+/// an opening `NAME=ROUTE`, whatever the name.
 #[test]
 fn an_assignment_token_refuses_its_packet() {
     for (prose, written) in [
@@ -485,6 +486,11 @@ fn an_assignment_token_refuses_its_packet() {
         ("SYN 6HmS, 7Bc=x 8Df: hello", "7Bc"),
         ("SYN **6HmS**=value", "6HmS"),
         ("SYN #ROOMS-dVrD244Jd=value", "#ROOMS-dVrD244Jd"),
+        ("SYN 344Y others=343L: body", "others"),
+        ("SYN 344Y to=343L,344Z: body", "to"),
+        ("SYN 344Y **recipients**=343L body", "recipients"),
+        ("SYN others=343L: body", "others"),
+        ("SYN note=22Nt", "note"),
     ] {
         let MessageRefusal::Assignment { span } = refusal(prose) else {
             panic!("{prose:?} was not refused as an assignment");
@@ -520,13 +526,14 @@ fn an_assignment_token_refuses_its_packet() {
     }
 }
 
-/// Only a token its marker spells refuses as an assignment; any other word, or
-/// a token touching other punctuation, leaves the marker as ordinary prose,
-/// and an `=` past a token boundary is body text.
+/// Outside those, a word touching `=` or other punctuation leaves the marker
+/// as ordinary prose, and an `=` past a token boundary, or after a keyed
+/// header, is body text.
 #[test]
 fn a_header_token_ends_only_at_space_a_separator_or_the_end() {
     for written in [
-        "SYN note=22Nt",
+        "SYN note=hello",
+        "SYN note: hello",
         "ACK note=1kJK6N3Rx",
         "SYN 6HmS/x",
         "ACK 1kJK6N3Rx/x",
@@ -534,6 +541,9 @@ fn a_header_token_ends_only_at_space_a_separator_or_the_end() {
     ] {
         assert!(placed_headers(written).is_empty(), "accepted {written:?}");
     }
+
+    let prose = "ACK 1kJK6N3Rx note=value";
+    assert_eq!(clause(prose, "1kJK6N3Rx"), Some("note=value"));
 
     let prose = "ACK 1kJK6N3Rx =value\nSYN 6HmS:=value";
     assert_eq!(clause(prose, "1kJK6N3Rx"), Some("=value"));
