@@ -32,7 +32,7 @@ pub mod message;
 pub use message::{Audience, Message, MessageRefusal, Publication, Route};
 
 /// The one grammar this scanner reads, recorded on every admitted outbox body.
-pub const CURRENT_GRAMMAR: PacketGrammar = PacketGrammar::SharedHeader;
+pub const CURRENT_GRAMMAR: PacketGrammar = PacketGrammar::SynFieldAssignments;
 
 /// Where in the scanned prose a recognition sits.
 ///

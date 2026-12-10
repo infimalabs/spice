@@ -465,12 +465,28 @@ fn outbox_recovers_only_unjudged_packets_after_transaction_failure_and_restart()
 /// release that admitted it, instead of reading it under the current grammar.
 #[test]
 fn outbox_refuses_unjudged_packets_admitted_under_a_retired_grammar() {
+    for (grammar, release) in [
+        (None, "Spice v0.7.683534 or earlier"),
+        (Some("delimited_tokens"), "with delimited tokens"),
+        (
+            Some("shared_header"),
+            "with the first shared header grammar",
+        ),
+    ] {
+        check_retired_grammar_recovery(grammar, release);
+    }
+}
+
+fn check_retired_grammar_recovery(grammar: Option<&str>, release: &str) {
     let mut lanes = Lanes::new("outbox-retired-grammar");
     lanes.declare(SENDER);
     let key = lanes.direct(SENDER, 80, "never settled by a retired grammar");
+    let second_key = lanes.direct(SENDER, 82, "also stays pending");
     let body = format!(
-        "SYN {}: first committed effect\n\nACK {key}: unreached answer",
+        "SYN {}: first committed effect\n\nACK {key}: unreached answer\n\n\
+         ACK {second_key}: later answer\n\nSYN note={}: a field, not a route",
         lanes.address(FIRST),
+        lanes.address(SECOND),
     );
     let request = captured(&lanes, SENDER, &body);
     let connection = rusqlite::Connection::open(&lanes.paths.journal).expect("isolated authority");
@@ -483,16 +499,20 @@ fn outbox_refuses_unjudged_packets_admitted_under_a_retired_grammar() {
         )
         .expect("deterministic interruption is armed");
     let interrupted = receipt(submit(&lanes, SENDER, &request));
-    assert_eq!(interrupted.unresolved, [1]);
+    assert_eq!(interrupted.unresolved, [1, 2, 3]);
     connection
         .execute_batch("DROP TRIGGER interrupt_outbox;")
         .expect("storage is available again");
     let rewritten = connection
         .execute(
-            "UPDATE fact_envelopes SET envelope = CAST(replace(CAST(envelope AS TEXT), \
-             ',\"packet_grammar\":\"shared_header\"', '') AS BLOB) \
+            "UPDATE fact_envelopes
+             SET envelope = CAST(json_set(
+                 CASE WHEN ?1 IS NULL THEN json_remove(envelope, '$.fact.packet_grammar')
+                 ELSE json_set(envelope, '$.fact.packet_grammar', ?1) END,
+                 '$.fact.packets', 3
+             ) AS BLOB)
              WHERE kind = 'outbox::accepted'",
-            [],
+            [grammar],
         )
         .expect("the admission is restated as an earlier release recorded it");
     assert_eq!(rewritten, 1);
@@ -516,15 +536,21 @@ fn outbox_refuses_unjudged_packets_admitted_under_a_retired_grammar() {
     let recovered = receipt(inspect(&lanes, SENDER, interrupted.submission));
     assert_eq!(recovered.decided[0], interrupted.decided[0]);
     assert!(recovered.unresolved.is_empty());
+    assert_eq!(recovered.decided.len(), 3);
+    for packet in &recovered.decided[1..] {
+        assert!(
+            matches!(&packet.outcome,
+                PacketOutcome::Refused { reason, detail }
+                if reason == "outbox::grammar-retired" && detail.contains(release)),
+            "{packet:?}"
+        );
+    }
+    let pending = lanes.pending(SENDER);
     assert!(
-        matches!(&recovered.decided[1].outcome,
-            PacketOutcome::Refused { reason, detail }
-            if reason == "outbox::grammar-retired" && detail.contains("v0.7.683534")),
-        "{recovered:?}"
-    );
-    assert!(
-        lanes.pending(SENDER).iter().any(|head| head.key == key),
-        "a refused packet retires nothing"
+        [key, second_key]
+            .iter()
+            .all(|key| pending.iter().any(|head| head.key == *key)),
+        "refused packets retire nothing"
     );
     lanes.finish();
 }

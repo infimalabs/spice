@@ -67,9 +67,12 @@ pub enum PacketGrammar {
     /// Unreleased builds after v0.7.683534 that required delimited tokens; no
     /// longer read.
     DelimitedTokens,
-    /// Every marker reads its tokens through one shared header reader, and a
-    /// token written as an assignment refuses its packet.
+    /// Unreleased builds after v0.7.683534 with the first shared header
+    /// grammar; no longer read.
     SharedHeader,
+    /// The shared header grammar that also refuses copied SYN fields whose
+    /// names do not spell a route.
+    SynFieldAssignments,
 }
 
 impl PacketGrammar {
@@ -82,8 +85,13 @@ impl PacketGrammar {
     pub const fn release(self) -> &'static str {
         match self {
             Self::Original => "Spice v0.7.683534 or earlier",
-            Self::DelimitedTokens => "an unreleased Spice build after v0.7.683534",
-            Self::SharedHeader => "Spice after v0.7.683534",
+            Self::DelimitedTokens => "unreleased Spice with delimited tokens after v0.7.683534",
+            Self::SharedHeader => {
+                "unreleased Spice with the first shared header grammar after v0.7.683534"
+            }
+            Self::SynFieldAssignments => {
+                "Spice after v0.7.683534 with SYN field assignment refusals"
+            }
         }
     }
 }
