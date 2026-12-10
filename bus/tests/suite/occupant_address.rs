@@ -62,7 +62,7 @@ fn an_address_off_a_birth_fact_is_refused_by_name() {
             kind: FactKind::UpSeated,
         })
     );
-    for missing in [INITIAL_SEQUENCE + 3, u64::MAX] {
+    for missing in [INITIAL_SEQUENCE - 1, INITIAL_SEQUENCE + 3, u64::MAX] {
         assert_eq!(
             bus.occupant_birth(address(missing))
                 .expect("resolver answers"),

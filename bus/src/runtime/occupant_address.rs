@@ -280,7 +280,9 @@ fn prove_birth(
     address: OccupantAddress,
 ) -> Result<AddressProof, GuardError> {
     let position = address.birth();
-    if read.cursor()?.is_none_or(|cursor| position > cursor) {
+    if read.cursor()?.is_none_or(|cursor| position > cursor)
+        || read.first_position()?.is_some_and(|first| position < first)
+    {
         return Ok(Err(AddressRefusal::Unrecorded { address }));
     }
     let row = read
