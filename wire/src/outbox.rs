@@ -53,6 +53,23 @@ pub struct Invitation {
     pub task: TaskHandle,
 }
 
+/// The packet grammar an outbox submission was admitted with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PacketGrammar {
+    /// Original recognizer, retained for submissions with existing packet ordinals.
+    #[default]
+    Original,
+    /// A key or selector ends at whitespace, a separator, or the end of input.
+    DelimitedTokens,
+}
+
+impl PacketGrammar {
+    fn is_original(&self) -> bool {
+        *self == Self::Original
+    }
+}
+
 /// A complete body was admitted before any of its packet effects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +87,9 @@ pub struct Accepted {
     pub hunk: TranscriptHunk,
     /// Number of independently judged packet positions.
     pub packets: u32,
+    /// Grammar that assigned the packet positions in this body.
+    #[serde(default, skip_serializing_if = "PacketGrammar::is_original")]
+    pub packet_grammar: PacketGrammar,
     /// Present when the body is an invitation's message: the whole body is
     /// then one message to this addressing, and no header inside it is read.
     #[serde(

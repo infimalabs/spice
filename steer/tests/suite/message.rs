@@ -474,6 +474,50 @@ fn a_colonless_selector_run_ends_where_the_body_begins() {
     }
 }
 
+#[test]
+fn an_attached_assignment_is_prose_in_both_header_forms() {
+    for assignment in [
+        "SYN cc=22Nt",
+        "SYN 6HmS=value",
+        "SYN #ROOMS-dVrD244Jd=value",
+        "SYN **6HmS**=value",
+        "ACK 1kJK6N3Rx=value",
+        "ACK **1kJK6N3Rx**=value",
+    ] {
+        assert!(
+            placed_headers(assignment).is_empty(),
+            "accepted {assignment:?}"
+        );
+        let prose = format!("SYN 6HmS: Keep this example\n{assignment}\nSYN 7Bc: Next.");
+        let messages = scan_messages(&prose);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            sent(&prose, &messages[0]).1,
+            format!("Keep this example\n{assignment}")
+        );
+    }
+
+    let prose = "ACK 1kJK6N3Rx =value\nSYN 6HmS:=value";
+    assert_eq!(clause(prose, "1kJK6N3Rx"), Some("=value"));
+    assert_eq!(sent(prose, &scan_messages(prose)[0]).1, "=value");
+}
+
+#[test]
+fn a_failed_token_ends_the_run_even_when_more_valid_tokens_follow() {
+    let prose = "SYN 6HmS cc=22Nt 7Bc";
+    let messages = scan_messages(prose);
+    assert_eq!(sent(prose, &messages[0]), (vec!["6HmS"], "cc=22Nt 7Bc"));
+
+    let prose = "ACK 1kJK6N3Rx 1kJK6M0Vx=value 1kJK7Sqyx";
+    let recognitions = scan(prose, &Live);
+    assert_eq!(recognitions.len(), 1);
+    assert_eq!(recognitions[0].outcome.token(), "1kJK6N3Rx");
+    assert_eq!(
+        clause(prose, "1kJK6N3Rx"),
+        Some("1kJK6M0Vx=value 1kJK7Sqyx")
+    );
+}
+
 /// Every recipient-list or body defect refuses the whole packet, decided by the
 /// first defect in source order, and never borrows a neighbor's body.
 #[test]

@@ -34,7 +34,8 @@ pub(super) fn admit(
     if let Some(existing) = lookup(bus, body)? {
         return repeat(paths, existing, request);
     }
-    let packets = packets::scan(&request.text).len();
+    let packet_grammar = steer::ack::scan::CURRENT_GRAMMAR;
+    let packets = packets::scan(&request.text, packet_grammar).len();
     if packets > data::PACKETS_MAX {
         return Err(denied(
             "outbox::packets-too-many",
@@ -52,6 +53,7 @@ pub(super) fn admit(
         digest,
         hunk,
         packets: packets as u32,
+        packet_grammar,
         invitation: None,
     };
     let mut write = JournalWrite::new(
@@ -125,6 +127,7 @@ impl InvitationMessage {
             digest: self.digest.clone(),
             hunk: self.hunk.clone(),
             packets: 1,
+            packet_grammar: data::PacketGrammar::Original,
             invitation: Some(data::Invitation {
                 recipient,
                 task: task.clone(),

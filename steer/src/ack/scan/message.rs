@@ -31,9 +31,10 @@
 
 use std::ops::Range;
 
+use wire::outbox::PacketGrammar;
 use wire::{OccupantAddress, OccupantAddressError, TaskHandle, TaskHandleError};
 
-use super::{separator_after, skip_emphasis, skip_header_space};
+use super::{separator_after, skip_emphasis, skip_header_space, token_delimited};
 use crate::Key;
 
 /// The word an authored publication packet leads with.
@@ -198,13 +199,17 @@ pub(super) struct Header {
 /// when it spells a route, a key written where an occupant belongs included,
 /// or carries a room-shaped `#` qualifier; anything else begins the body. A
 /// marker whose first token is neither is ordinary prose.
-pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
+pub(super) fn header_after(
+    prose: &str,
+    marker_end: usize,
+    grammar: PacketGrammar,
+) -> Option<Header> {
     let marker_boundary = skip_emphasis(prose, marker_end);
     let cursor = skip_header_space(prose, marker_boundary);
     if cursor == marker_boundary {
         return None;
     }
-    let first = selector_at(prose, cursor).filter(|&(start, end)| {
+    let first = selector_at(prose, cursor, grammar).filter(|&(start, end)| {
         let (lead, context) = split(prose, start, end);
         spells(prose, lead.clone(), context.clone())
             || prose[lead].contains('-')
@@ -217,7 +222,7 @@ pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
         if prose.as_bytes().get(next) == Some(&b',') {
             next = skip_header_space(prose, next + 1);
         }
-        let Some(token) = selector_at(prose, next).filter(|&(start, end)| {
+        let Some(token) = selector_at(prose, next, grammar).filter(|&(start, end)| {
             let (lead, context) = split(prose, start, end);
             context
                 .clone()
@@ -236,7 +241,7 @@ pub(super) fn header_after(prose: &str, marker_end: usize) -> Option<Header> {
 }
 
 /// One selector-shaped token at `cursor`, past touching emphasis.
-fn selector_at(prose: &str, cursor: usize) -> Option<(usize, usize)> {
+fn selector_at(prose: &str, cursor: usize, grammar: PacketGrammar) -> Option<(usize, usize)> {
     let bytes = prose.as_bytes();
     let run = |from: usize| {
         from + bytes[from..]
@@ -249,7 +254,10 @@ fn selector_at(prose: &str, cursor: usize) -> Option<(usize, usize)> {
     if bytes.get(end) == Some(&CONTEXT) {
         end = run(end + 1);
     }
-    (end > start).then_some((start, end))
+    (end > start
+        && (grammar == PacketGrammar::Original
+            || token_delimited(prose, skip_emphasis(prose, end))))
+    .then_some((start, end))
 }
 
 /// Whether a selector's lead and qualifier spell a route.

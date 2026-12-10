@@ -1,6 +1,10 @@
 //! Shared authored grammar; each token/publication receives its own native judgment.
 
 use super::*;
+use steer::ack::scan::{
+    answer_with_grammar, decisive_with_grammar, scan_acknowledgements_with_grammar,
+    scan_messages_with_grammar,
+};
 
 pub(super) enum Packet {
     Ack {
@@ -57,8 +61,8 @@ fn current_standing(
     Ok(CurrentStanding(current))
 }
 
-pub(super) fn scan(text: &str) -> Vec<Packet> {
-    let acknowledgements = steer::ack::scan::scan_acknowledgements(text, &Syntax);
+pub(super) fn scan(text: &str, grammar: data::PacketGrammar) -> Vec<Packet> {
+    let acknowledgements = scan_acknowledgements_with_grammar(text, &Syntax, grammar);
     let mut last = BTreeMap::new();
     for header in &acknowledgements {
         for recognition in &header.recognitions {
@@ -87,7 +91,7 @@ pub(super) fn scan(text: &str) -> Vec<Packet> {
         }
     }
     packets.extend(
-        steer::ack::scan::scan_messages(text)
+        scan_messages_with_grammar(text, grammar)
             .into_iter()
             .map(Packet::Message),
     );
@@ -160,13 +164,16 @@ pub(super) fn settle(
                 }
             };
             let standing = current_standing(bus, submission.body.lane, tokens)?;
-            let recognition = steer::decisive(text, key, &standing).ok_or_else(|| {
-                store_fault(
-                    "outbox::recognition-missing",
-                    "placed acknowledgment disappeared",
-                )
-            })?;
-            let answer = transcript::Clause::answer(text, key, &standing);
+            let grammar = submission.body.packet_grammar;
+            let recognition =
+                decisive_with_grammar(text, key, &standing, grammar).ok_or_else(|| {
+                    store_fault(
+                        "outbox::recognition-missing",
+                        "placed acknowledgment disappeared",
+                    )
+                })?;
+            let answer = answer_with_grammar(text, key, &standing, grammar)
+                .map(|range| transcript::Clause::from_range(text, range));
             let disposed = exit::dispose_recognized(
                 bus,
                 (config, epoch, joining),
@@ -259,7 +266,8 @@ fn settle_cancel(
             },
         );
     };
-    let reason = steer::answer(text, key, &Syntax).map(|range| text[range].to_owned());
+    let reason = answer_with_grammar(text, key, &Syntax, submission.body.packet_grammar)
+        .map(|range| text[range].to_owned());
     let at = current_instant()?;
     let mut proposal = JournalWrite::new(
         Actor::Lane(lane),

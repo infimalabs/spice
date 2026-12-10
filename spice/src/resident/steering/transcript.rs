@@ -29,11 +29,15 @@ impl Clause {
         standing: &impl steer::Standing,
     ) -> Option<Self> {
         let range = steer::answer(event, token, standing)?;
+        Some(Self::from_range(event, range))
+    }
+
+    pub(super) fn from_range(event: &str, range: std::ops::Range<usize>) -> Self {
         let text = event[range.clone()].to_owned();
-        Some(Self {
+        Self {
             span: wire::body::BodySpan::new(range, &text),
             text,
-        })
+        }
     }
 }
 

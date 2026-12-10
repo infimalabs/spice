@@ -265,7 +265,7 @@ fn resume(
             bus, epoch, config, submission, invitation, &text, effects,
         );
     }
-    let packets = packets::scan(&text);
+    let packets = packets::scan(&text, submission.body.packet_grammar);
     if packets.len() != submission.packets.len() {
         return Err(store_fault(
             "outbox::packet-count-moved",
