@@ -17,7 +17,8 @@
 //! mistaken one, so a mistaken room or key is refused aloud rather than read as
 //! prose. Each later token extends the run only when it spells a selector or
 //! carries a room-shaped `#` qualifier; the first other token begins the body.
-//! A selector written as an assignment (`cc=ADDRESS`) refuses the packet.
+//! A selector written as an assignment (`cc=ADDRESS`) refuses the packet, as
+//! does any later `NAME=VALUE` word, and a first `NAME=ROUTE` word.
 //!
 //! An explicit audience is one [`OccupantAddress`]. A bare task handle records
 //! only in that task's room. A pointer-only selector names an exact input first
@@ -197,6 +198,10 @@ impl MessageRefusal {
 /// written where an occupant belongs included, or carries a room-shaped `#`
 /// qualifier; anything else begins the body. A marker whose first token is
 /// neither is ordinary prose.
+///
+/// A copied `NAME=VALUE` field refuses the packet whatever its name: anywhere
+/// after an opening selector, and in the opening position when its value
+/// spells one.
 pub(super) struct Selectors;
 
 impl Spelling for Selectors {
@@ -215,6 +220,10 @@ impl Spelling for Selectors {
             .is_some_and(|context| room_shaped(&prose[context]))
             || spells(prose, lead, context))
         .then_some(word)
+    }
+
+    fn assigned(&self, prose: &str, value: Option<Range<usize>>, opens: bool) -> bool {
+        !opens || value.is_some_and(|value| self.first(prose, value).is_some())
     }
 }
 
