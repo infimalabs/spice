@@ -182,10 +182,9 @@ done has a quiet rounded tag. Verify waiting's containing-surface tone, the
 pass-ready and awaiting-decision marks, and distinctions under reduced
 contrast and forced colors; waiting must not borrow warning emphasis.
 
-The graph, its lenses and its controls follow
-[Task overview](OVERVIEW.md#task-overview). Check all four independent
-Prerequisites/Dependents combinations (no Both button), and Drafts, Controllers
-and Settled separately and after URL reload. A single-task address keeps its
+Check all four independent Prerequisites/Dependents combinations (no Both
+button), and Drafts, Controllers and Settled separately and after URL reload.
+A single-task address keeps its
 own task visible. Filters preserve depth and list rows; lenses retain
 truncation, retry, native pan/zoom/fit and keyboard overlays.
 Activating a root focuses and opens its existing row. Activating an on-board
@@ -239,9 +238,9 @@ same. On a phone the closed strip shows the operator launcher and current
 destination; with both overlays requested, Spice takes the screen and the
 composer returns when it closes. In both themes and inline directions,
 look for a bright hook in either gutter, an inner edge, doubled ring or seam. By
-keyboard, each agent checkbox announces its name and state, Best match is
-pressed only with none chosen, chosen pills are solid accent among muted
-outlines, and choosing never resizes a pill or the dialog. Several
+keyboard, each agent checkbox announces its name and state, Any is pressed
+only with none chosen, chosen pills are solid accent among muted outlines, and
+choosing never resizes a pill or the dialog. Several
 chosen agents each get one card and one toast names every outcome; a refusal
 keeps the composition with only refused agents chosen.
 A durably accepted best-matched Ask must close the sheet,
@@ -266,17 +265,18 @@ before and after each, and find no status line in either.
 
 Press Command-Enter in Ask mode: one send goes to the chosen or best-matched
 agent; in Task mode the first line alone creates nothing, and a blank line and
-pitch paragraph create once. Check all To agents, two or more, vacant
+pitch paragraph create once. Press All with two or more agents, vacant
 included, or hold Command-Shift in a focused Ask with two or more occupied:
-SEND compresses into the team's tinted FULL SEND; unchecking or releasing
-restores SEND. Press Command-Shift-Enter on an Ask: the dialog goes pending,
-each occupied agent gets one authored-body card, and acceptance clears the
-composer. Other modes leave composition and board unchanged.
+All presses and SEND compresses into the team's tinted FULL SEND; unchecking
+one agent keeps the rest and, like releasing, restores SEND. Press
+Command-Shift-Enter on an Ask: the dialog goes pending, each occupied agent
+gets one authored-body card, and acceptance clears the composer. Other modes
+leave composition and board unchanged.
 
 Switch all four kinds with text, quotes and images present: the dialog,
 editor, reserved action row, circular action and inbox rectangles must not
 move or resize through any mode change, resizing or media addition. Only Ask
-shows To and Best match in that row; work modes hide them without collapsing
+shows the To row's choices; work modes hide them without collapsing
 it and change the textarea's title/pitch/context template, never adding a
 Pitch, Topic or second context field. Quotes stay above the editor. Images use
 the team composers' bounded, scrolling thumbnail strip over its lower inline
