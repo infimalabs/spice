@@ -29,6 +29,10 @@ pub(in crate::resident::steering) fn refusal_detail(
         MessageRefusal::RepeatedContext { context, .. } => {
             format!("#{context} names a room another room-only route already names")
         }
+        MessageRefusal::Assignment { span } => format!(
+            "`{}=` is written as an assignment; list every address in the header, as `SYN A B: BODY`",
+            &text[span.clone()]
+        ),
         MessageRefusal::EmptyBody => "the packet has no body".to_owned(),
     }
 }

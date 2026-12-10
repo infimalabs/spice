@@ -79,7 +79,7 @@ fn pending(id: &str, key: &str) -> PendingDirective {
         addressed: None,
         wakes: true,
         fanout: None,
-        cc: Vec::new(),
+        others: Vec::new(),
         directive: uuid(id),
         key: key.to_owned(),
         text: "durable".to_owned(),

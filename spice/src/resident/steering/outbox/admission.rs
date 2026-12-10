@@ -34,8 +34,7 @@ pub(super) fn admit(
     if let Some(existing) = lookup(bus, body)? {
         return repeat(paths, existing, request);
     }
-    let packet_grammar = steer::ack::scan::CURRENT_GRAMMAR;
-    let packets = packets::scan(&request.text, packet_grammar).len();
+    let packets = packets::scan(&request.text).len();
     if packets > data::PACKETS_MAX {
         return Err(denied(
             "outbox::packets-too-many",
@@ -53,7 +52,7 @@ pub(super) fn admit(
         digest,
         hunk,
         packets: packets as u32,
-        packet_grammar,
+        packet_grammar: steer::ack::scan::CURRENT_GRAMMAR,
         invitation: None,
     };
     let mut write = JournalWrite::new(

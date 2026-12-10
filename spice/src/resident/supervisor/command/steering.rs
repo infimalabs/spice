@@ -600,14 +600,16 @@ impl<W: Write + Send + 'static> Driver<W> {
     }
 
     /// Correct visible acknowledgment headers that name a key the occupant
-    /// does not hold.
+    /// does not hold, or write a key as an assignment.
     ///
     /// A header naming a mistyped key, or one retired before this occupant was
     /// told anything, retires nothing, and an occupant that never hears so
     /// believes it answered. A key still pending, one this occupant was told,
     /// and the lane's own seal stay silent: the first retires, and the others
-    /// were really given to this occupant. Like the reasoning correction this
-    /// writes only a private notice and never reaches journal authority.
+    /// were really given to this occupant. A key written as `KEY=` retires
+    /// nothing whichever key it is, so it is always told. Like the reasoning
+    /// correction this writes only a private notice and never reaches journal
+    /// authority.
     pub(super) fn nudge_misdirected_acknowledgements(&self, decoded: &Decoded) -> bool {
         let prose = decoded
             .events()
@@ -639,23 +641,26 @@ impl<W: Write + Send + 'static> Driver<W> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut named = BTreeSet::new();
+        let mut assigned = BTreeSet::new();
         for text in prose {
             for recognition in steer::scan(text, &standing) {
                 if !recognition.outcome.placed() {
                     continue;
                 }
-                let steer::Outcome::Missed { token, .. } = recognition.outcome else {
+                let steer::Outcome::Missed { token, miss } = recognition.outcome else {
                     continue;
                 };
-                if token != self.seal.as_str()
-                    && !recognized.contains(&token)
-                    && !misdirected.contains(&token)
-                {
+                if misdirected.contains(&token) {
+                    continue;
+                }
+                if miss == steer::Miss::Assignment {
+                    assigned.insert(token);
+                } else if token != self.seal.as_str() && !recognized.contains(&token) {
                     named.insert(token);
                 }
             }
         }
-        if named.is_empty() {
+        if named.is_empty() && assigned.is_empty() {
             return false;
         }
         let quoted = |keys: &mut dyn Iterator<Item = &str>| {
@@ -663,22 +668,40 @@ impl<W: Write + Send + 'static> Driver<W> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let pending_guidance = if pending.is_empty() {
-            "No steering is pending.".to_owned()
-        } else {
-            format!(
-                "Pending: {}; copy the key exactly as delivered.",
-                quoted(&mut pending.iter().copied())
-            )
-        };
+        let mut corrections = Vec::new();
+        if !named.is_empty() {
+            let pending_guidance = if pending.is_empty() {
+                "No steering is pending.".to_owned()
+            } else {
+                format!(
+                    "Pending: {}; copy the key exactly as delivered.",
+                    quoted(&mut pending.iter().copied())
+                )
+            };
+            corrections.push(format!(
+                "Not pending: {}. {pending_guidance}",
+                quoted(&mut named.iter().map(String::as_str))
+            ));
+        }
+        if !assigned.is_empty() {
+            corrections.push(format!(
+                "Written as an assignment, so nothing retired: {}; a header names keys only.",
+                assigned
+                    .iter()
+                    .map(|key| format!("`{key}=`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         let message = format!(
-            "<system-notice>\nNot pending: {}. {pending_guidance} {}\n</system-notice>",
-            quoted(&mut named.iter().map(String::as_str)),
+            "<system-notice>\n{} {}\n</system-notice>",
+            corrections.join(" "),
             steer::inbox::ACK_GUIDANCE,
         );
         let sent = self.background("misdirected-ack", &message).is_ok();
         if sent {
             misdirected.extend(named);
+            misdirected.extend(assigned);
         }
         sent
     }

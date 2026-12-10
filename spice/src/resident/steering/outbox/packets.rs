@@ -1,10 +1,14 @@
 //! Shared authored grammar; each token/publication receives its own native judgment.
 
 use super::*;
-use steer::ack::scan::{
-    answer_with_grammar, decisive_with_grammar, scan_acknowledgements_with_grammar,
-    scan_messages_with_grammar,
-};
+use steer::ack::scan::{Miss, answer, decisive, scan_acknowledgements, scan_messages};
+
+/// Why a keyed packet written as `KEY=...` retires nothing.
+const KEY_ASSIGNMENT: &str = "steer::key-assignment";
+
+/// Why an unjudged packet of a body admitted under an earlier grammar is not
+/// settled.
+const GRAMMAR_RETIRED: &str = "outbox::grammar-retired";
 
 pub(super) enum Packet {
     Ack {
@@ -61,8 +65,8 @@ fn current_standing(
     Ok(CurrentStanding(current))
 }
 
-pub(super) fn scan(text: &str, grammar: data::PacketGrammar) -> Vec<Packet> {
-    let acknowledgements = scan_acknowledgements_with_grammar(text, &Syntax, grammar);
+pub(super) fn scan(text: &str) -> Vec<Packet> {
+    let acknowledgements = scan_acknowledgements(text, &Syntax);
     let mut last = BTreeMap::new();
     for header in &acknowledgements {
         for recognition in &header.recognitions {
@@ -90,16 +94,37 @@ pub(super) fn scan(text: &str, grammar: data::PacketGrammar) -> Vec<Packet> {
             });
         }
     }
-    packets.extend(
-        scan_messages_with_grammar(text, grammar)
-            .into_iter()
-            .map(Packet::Message),
-    );
+    packets.extend(scan_messages(text).into_iter().map(Packet::Message));
     packets.sort_by_key(|packet| match packet {
         Packet::Ack { start, .. } => *start,
         Packet::Message(message) => message.header.start,
     });
     packets
+}
+
+/// The judgment a keyed packet earns from its header alone: superseded by a
+/// later header naming the same key, or refused for writing the key as an
+/// assignment.
+fn header_judgment(outcome: &ScanOutcome, superseded: bool) -> Option<data::PacketOutcome> {
+    let key = outcome.token();
+    if superseded {
+        return Some(data::PacketOutcome::Superseded {
+            key: key.to_owned(),
+        });
+    }
+    matches!(
+        outcome,
+        ScanOutcome::Missed {
+            miss: Miss::Assignment,
+            ..
+        }
+    )
+    .then(|| data::PacketOutcome::Refused {
+        reason: KEY_ASSIGNMENT.to_owned(),
+        detail: format!(
+            "`{key}=` is written as an assignment; a header names keys only, as `ACK {key}: BODY`"
+        ),
+    })
 }
 
 pub(super) fn settle(
@@ -123,16 +148,8 @@ pub(super) fn settle(
             ..
         } => {
             let key = recognition.outcome.token();
-            if *superseded {
-                return record(
-                    bus,
-                    epoch,
-                    submission,
-                    judgment,
-                    data::PacketOutcome::Superseded {
-                        key: key.to_owned(),
-                    },
-                );
+            if let Some(outcome) = header_judgment(&recognition.outcome, *superseded) {
+                return record(bus, epoch, submission, judgment, outcome);
             }
             if let ScanOutcome::Retired {
                 marker: steer::Marker::Rst,
@@ -141,78 +158,19 @@ pub(super) fn settle(
             {
                 return settle_cancel(bus, epoch, submission, judgment, key, text, effects);
             }
-            let token = key.to_owned();
-            let head = bus
-                .read(move |read| read.steering_key(&token))
-                .map_err(|error| store_fault("outbox::key-unreadable", &error.to_string()))?;
-            let head = match head {
-                Some(head)
-                    if head.body().recipient == wire::Actor::Lane(submission.body.lane)
-                        && (head.body().disposition == Disposition::Live
-                            || exit::prior_peer_receipt(head.body())) =>
-                {
-                    head
-                }
-                head => {
-                    return record(
-                        bus,
-                        epoch,
-                        submission,
-                        judgment,
-                        unanswerable(head.as_ref(), submission.body.lane, key),
-                    );
-                }
+            let head = match answerable_head(bus, submission.body.lane, key)? {
+                Ok(head) => head,
+                Err(outcome) => return record(bus, epoch, submission, judgment, outcome),
             };
-            let standing = current_standing(bus, submission.body.lane, tokens)?;
-            let grammar = submission.body.packet_grammar;
-            let recognition =
-                decisive_with_grammar(text, key, &standing, grammar).ok_or_else(|| {
-                    store_fault(
-                        "outbox::recognition-missing",
-                        "placed acknowledgment disappeared",
-                    )
-                })?;
-            let answer = answer_with_grammar(text, key, &standing, grammar)
-                .map(|range| transcript::Clause::from_range(text, range));
-            let disposed = exit::dispose_recognized(
+            settle_acknowledgement(
                 bus,
-                (config, epoch, joining),
-                submission.body.lane,
+                (epoch, joining),
+                config,
+                (submission, judgment),
                 &head,
-                transcript::TranscriptRecognition {
-                    locus: locus(&submission.body, recognition.locus),
-                    outcome: recognition.outcome,
-                    answer,
-                },
-                Some(judgment),
-            );
-            let disposed = match disposed {
-                Ok(disposed) => disposed,
-                // A refused invitation join leaves its directive live; the
-                // packet's judgment carries the refusal so it is never retried.
-                Err(Outcome::Refusal(refusal)) if is_invitation(head.body()) => {
-                    return record(
-                        bus,
-                        epoch,
-                        submission,
-                        judgment,
-                        data::PacketOutcome::Refused {
-                            reason: refusal.reason().to_owned(),
-                            detail: refusal.explanation().to_owned(),
-                        },
-                    );
-                }
-                Err(outcome) => return Err(outcome),
-            };
-            if let Some(lane) = disposed.replied {
-                effects.notify_inbox(lane);
-            }
-            // The correction committed with the retirement; only a failed
-            // park leaves it live, so the lane is told either way.
-            if disposed.corrected.unwrap_or(true) {
-                effects.notify_inbox(submission.body.lane);
-            }
-            Ok(())
+                (text, key, tokens),
+                effects,
+            )
         }
         Packet::Message(message) => settle_message(
             bus,
@@ -224,6 +182,93 @@ pub(super) fn settle(
             effects,
         ),
     }
+}
+
+/// The directive `key` names when this lane may still answer it: live, or a
+/// peer input it already received. Otherwise the judgment the packet earns.
+fn answerable_head(
+    bus: &Bus,
+    lane: CanonicalUuid,
+    key: &str,
+) -> Result<
+    Result<journal::JournalHead<wire::SteeringHead>, data::PacketOutcome>,
+    Outcome<CommandAnswer>,
+> {
+    let token = key.to_owned();
+    let head = bus
+        .read(move |read| read.steering_key(&token))
+        .map_err(|error| store_fault("outbox::key-unreadable", &error.to_string()))?;
+    Ok(match head {
+        Some(head)
+            if head.body().recipient == wire::Actor::Lane(lane)
+                && (head.body().disposition == Disposition::Live
+                    || exit::prior_peer_receipt(head.body())) =>
+        {
+            Ok(head)
+        }
+        head => Err(unanswerable(head.as_ref(), lane, key)),
+    })
+}
+
+/// Retire or answer one answerable directive as the packet's decisive header
+/// judges it against current standing.
+fn settle_acknowledgement(
+    bus: &Bus,
+    (epoch, joining): (CanonicalUuid, Joining<'_>),
+    config: &steer::Config,
+    (submission, judgment): (&OutboxSubmission, Judgment),
+    head: &journal::JournalHead<wire::SteeringHead>,
+    (text, key, tokens): (&str, &str, &[steer::Key]),
+    effects: &mut CommandEffects,
+) -> Result<(), Outcome<CommandAnswer>> {
+    let standing = current_standing(bus, submission.body.lane, tokens)?;
+    let recognition = decisive(text, key, &standing).ok_or_else(|| {
+        store_fault(
+            "outbox::recognition-missing",
+            "placed acknowledgment disappeared",
+        )
+    })?;
+    let answer =
+        answer(text, key, &standing).map(|range| transcript::Clause::from_range(text, range));
+    let disposed = exit::dispose_recognized(
+        bus,
+        (config, epoch, joining),
+        submission.body.lane,
+        head,
+        transcript::TranscriptRecognition {
+            locus: locus(&submission.body, recognition.locus),
+            outcome: recognition.outcome,
+            answer,
+        },
+        Some(judgment),
+    );
+    let disposed = match disposed {
+        Ok(disposed) => disposed,
+        // A refused invitation join leaves its directive live; the
+        // packet's judgment carries the refusal so it is never retried.
+        Err(Outcome::Refusal(refusal)) if is_invitation(head.body()) => {
+            return record(
+                bus,
+                epoch,
+                submission,
+                judgment,
+                data::PacketOutcome::Refused {
+                    reason: refusal.reason().to_owned(),
+                    detail: refusal.explanation().to_owned(),
+                },
+            );
+        }
+        Err(outcome) => return Err(outcome),
+    };
+    if let Some(lane) = disposed.replied {
+        effects.notify_inbox(lane);
+    }
+    // The correction committed with the retirement; only a failed
+    // park leaves it live, so the lane is told either way.
+    if disposed.corrected.unwrap_or(true) {
+        effects.notify_inbox(submission.body.lane);
+    }
+    Ok(())
 }
 
 /// Cancel one live directive this lane sent, under its RST packet's judgment.
@@ -266,8 +311,7 @@ fn settle_cancel(
             },
         );
     };
-    let reason = answer_with_grammar(text, key, &Syntax, submission.body.packet_grammar)
-        .map(|range| text[range].to_owned());
+    let reason = answer(text, key, &Syntax).map(|range| text[range].to_owned());
     let at = current_instant()?;
     let mut proposal = JournalWrite::new(
         Actor::Lane(lane),
@@ -460,6 +504,35 @@ fn locus(accepted: &data::Accepted, place: steer::Locus) -> TranscriptLocus {
         line: place.line as u32,
         column: place.column as u32,
     }
+}
+
+/// Refuse every unjudged packet of a body admitted under a grammar this release
+/// no longer reads, naming the release that admitted it. Decided packets stand.
+pub(super) fn refuse_retired_grammar(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    submission: &OutboxSubmission,
+) -> Result<(), Outcome<CommandAnswer>> {
+    let grammar = submission.body.packet_grammar;
+    for (position, decided) in submission.packets.iter().enumerate() {
+        if decided.is_some() {
+            continue;
+        }
+        let judgment = Judgment {
+            submission: submission.body.submission,
+            packet: position as u32,
+        };
+        let outcome = data::PacketOutcome::Refused {
+            reason: GRAMMAR_RETIRED.to_owned(),
+            detail: format!(
+                "{} admitted this text under a packet grammar this release no longer reads; \
+                 write it again to settle it",
+                grammar.release()
+            ),
+        };
+        record(bus, epoch, submission, judgment, outcome)?;
+    }
+    Ok(())
 }
 
 fn record(

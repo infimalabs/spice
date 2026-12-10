@@ -1079,7 +1079,7 @@ fn pending_directive(
         directive: directive.directive(),
         key: directive.key().to_string(),
         fanout: directive.fanout(),
-        cc: recipients
+        others: recipients
             .iter()
             .filter_map(|lane| authority.facts().lane_code(*lane))
             .collect(),

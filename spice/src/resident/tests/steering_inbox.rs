@@ -163,7 +163,7 @@ impl Lanes {
 
 #[test]
 fn a_broadcast_names_only_durably_published_siblings_and_requires_its_own_identity() {
-    let lanes = Lanes::new("steer-inbox-cc");
+    let lanes = Lanes::new("steer-inbox-others");
     let recipients = [(OTHER, 72), (RECIPIENT, 71)];
     let sent = lanes.broadcast(71, RECIPIENT, 69, "hold the parser", &recipients);
     assert!(matches!(sent, Outcome::Reply(_)), "{sent:?}");
@@ -174,7 +174,7 @@ fn a_broadcast_names_only_durably_published_siblings_and_requires_its_own_identi
     );
     let before = lanes.inbox(74, Actor::Lane(test_uuid(RECIPIENT)));
     assert!(
-        before.lanes[0].pending[0].cc.is_empty(),
+        before.lanes[0].pending[0].others.is_empty(),
         "a refused sibling was not delivered: {before:?}"
     );
 
@@ -193,13 +193,13 @@ fn a_broadcast_names_only_durably_published_siblings_and_requires_its_own_identi
     let [row] = inbox.lanes.as_slice() else {
         panic!("a lane principal reads only its own lane: {inbox:?}")
     };
-    let cc = row
+    let others = row
         .pending
         .iter()
-        .map(|pending| (pending.text.as_str(), pending.cc.clone()))
+        .map(|pending| (pending.text.as_str(), pending.others.clone()))
         .collect::<Vec<_>>();
     assert_eq!(
-        cc,
+        others,
         [
             ("hold the parser", vec![other]),
             ("and keep the lexer", Vec::new())

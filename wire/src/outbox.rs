@@ -54,19 +54,37 @@ pub struct Invitation {
 }
 
 /// The packet grammar an outbox submission was admitted with.
+///
+/// Only the current grammar is read. A body admitted under an earlier one keeps
+/// its decided packets, and its unjudged packets are refused, naming
+/// [`PacketGrammar::release`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PacketGrammar {
-    /// Original recognizer, retained for submissions with existing packet ordinals.
+    /// Spice v0.7.683534 and earlier; no longer read.
     #[default]
     Original,
-    /// A key or selector ends at whitespace, a separator, or the end of input.
+    /// Unreleased builds after v0.7.683534 that required delimited tokens; no
+    /// longer read.
     DelimitedTokens,
+    /// Every marker reads its tokens through one shared header reader, and a
+    /// token written as an assignment refuses its packet.
+    SharedHeader,
 }
 
 impl PacketGrammar {
     fn is_original(&self) -> bool {
         *self == Self::Original
+    }
+
+    /// The Spice release whose admission recorded this grammar.
+    #[must_use]
+    pub const fn release(self) -> &'static str {
+        match self {
+            Self::Original => "Spice v0.7.683534 or earlier",
+            Self::DelimitedTokens => "an unreleased Spice build after v0.7.683534",
+            Self::SharedHeader => "Spice after v0.7.683534",
+        }
     }
 }
 

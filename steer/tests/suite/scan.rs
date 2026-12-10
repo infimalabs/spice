@@ -603,6 +603,7 @@ fn every_miss_is_reported_under_one_word() {
         (Miss::Quoted, "quoted"),
         (Miss::Unknown, "unknown"),
         (Miss::Historical, "historical"),
+        (Miss::Assignment, "assignment"),
     ] {
         assert_eq!(miss.as_str(), word);
         assert_eq!(miss.to_string(), word);

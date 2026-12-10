@@ -460,6 +460,106 @@ fn outbox_recovers_only_unjudged_packets_after_transaction_failure_and_restart()
     lanes.finish();
 }
 
+/// A body admitted under a packet grammar this release no longer reads keeps
+/// its decided packets, and recovery refuses each unjudged one, naming the
+/// release that admitted it, instead of reading it under the current grammar.
+#[test]
+fn outbox_refuses_unjudged_packets_admitted_under_a_retired_grammar() {
+    let mut lanes = Lanes::new("outbox-retired-grammar");
+    lanes.declare(SENDER);
+    let key = lanes.direct(SENDER, 80, "never settled by a retired grammar");
+    let body = format!(
+        "SYN {}: first committed effect\n\nACK {key}: unreached answer",
+        lanes.address(FIRST),
+    );
+    let request = captured(&lanes, SENDER, &body);
+    let connection = rusqlite::Connection::open(&lanes.paths.journal).expect("isolated authority");
+    connection
+        .execute_batch(
+            "CREATE TRIGGER interrupt_outbox BEFORE INSERT ON fact_envelopes
+         WHEN NEW.kind = 'outbox::judged'
+           AND (SELECT count(*) FROM fact_envelopes WHERE kind = 'outbox::judged') = 1
+         BEGIN SELECT RAISE(ABORT, 'interrupted packet transaction'); END;",
+        )
+        .expect("deterministic interruption is armed");
+    let interrupted = receipt(submit(&lanes, SENDER, &request));
+    assert_eq!(interrupted.unresolved, [1]);
+    connection
+        .execute_batch("DROP TRIGGER interrupt_outbox;")
+        .expect("storage is available again");
+    let rewritten = connection
+        .execute(
+            "UPDATE fact_envelopes SET envelope = CAST(replace(CAST(envelope AS TEXT), \
+             ',\"packet_grammar\":\"shared_header\"', '') AS BLOB) \
+             WHERE kind = 'outbox::accepted'",
+            [],
+        )
+        .expect("the admission is restated as an earlier release recorded it");
+    assert_eq!(rewritten, 1);
+    drop(connection);
+    lanes.bus.shutdown().expect("old resident stops");
+    lanes.bus =
+        Bus::start(journal::Journal::open(&lanes.paths.journal).expect("durable journal reopens"))
+            .expect("fresh bus rebuilds its indexes");
+    lanes.epoch = test_uuid(81);
+    let repository = Repository::discover(&lanes.root).expect("same repository");
+    let surface = crate::trust_command::Surface::load(&repository).expect("same trust surface");
+    commit_startup(&lanes.bus, &repository, &surface, lanes.epoch, None)
+        .expect("new resident adopts the exact existing occupants");
+    steering::outbox::recover(
+        &lanes.bus,
+        &lanes.paths,
+        (lanes.epoch, lanes.joining.joining()),
+        &steer::Config::default(),
+    )
+    .expect("a retired grammar never blocks startup");
+    let recovered = receipt(inspect(&lanes, SENDER, interrupted.submission));
+    assert_eq!(recovered.decided[0], interrupted.decided[0]);
+    assert!(recovered.unresolved.is_empty());
+    assert!(
+        matches!(&recovered.decided[1].outcome,
+            PacketOutcome::Refused { reason, detail }
+            if reason == "outbox::grammar-retired" && detail.contains("v0.7.683534")),
+        "{recovered:?}"
+    );
+    assert!(
+        lanes.pending(SENDER).iter().any(|head| head.key == key),
+        "a refused packet retires nothing"
+    );
+    lanes.finish();
+}
+
+/// A header token written as an assignment refuses its packet aloud under its
+/// own reason: the SYN reaches neither lane and the ACK retires nothing.
+#[test]
+fn outbox_refuses_assignment_headers_by_name() {
+    let lanes = Lanes::new("outbox-assignment");
+    lanes.declare(SENDER);
+    let key = lanes.direct(SENDER, 40, "answer this plainly");
+    let text = format!(
+        "SYN {} cc={}: hello both\n\nACK {key}=done",
+        lanes.address(FIRST),
+        lanes.address(SECOND),
+    );
+    let result = receipt(submit(&lanes, SENDER, &captured(&lanes, SENDER, &text)));
+    assert!(result.unresolved.is_empty());
+    let reasons = result
+        .decided
+        .iter()
+        .map(|packet| match &packet.outcome {
+            PacketOutcome::Refused { reason, .. } => reason.as_str(),
+            outcome => panic!("assignment packet was not refused: {outcome:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        ["syn::selector-assignment", "steer::key-assignment"]
+    );
+    assert!(lanes.pending(FIRST).is_empty() && lanes.pending(SECOND).is_empty());
+    assert!(lanes.pending(SENDER).iter().any(|head| head.key == key));
+    lanes.finish();
+}
+
 #[test]
 fn outbox_status_requires_exact_native_body_and_author_not_tool_metadata() {
     let lanes = Lanes::new("outbox-status-authority");
