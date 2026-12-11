@@ -404,6 +404,13 @@ fn render_reset_credits(
         return Html::default();
     };
     let redeemable = credits.redeemable_count.unwrap_or(credits.available_count);
+    // Credits not marked unredeemable list first; each group keeps provider order.
+    let unredeemable = |credit: &&wire::QuotaResetCredit| credit.usable == Some(false);
+    let ordered = credits
+        .credits
+        .iter()
+        .filter(|credit| !unredeemable(credit))
+        .chain(credits.credits.iter().filter(unredeemable));
     html! {
         <div class="quota-reset-credits">
             <strong>{"Reset credits"}</strong>
@@ -414,7 +421,7 @@ fn render_reset_credits(
                     {credit_balance_text(balance)}
                 </span>
             })}
-            {for credits.credits.iter().map(render_reset_credit)}
+            {for ordered.map(render_reset_credit)}
         </div>
     }
 }

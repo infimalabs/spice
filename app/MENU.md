@@ -227,8 +227,9 @@ weekly limit wears the same accent as its layer in the Spice button's quota
 fill; others stay neutral.
 
 Reset-credit summaries retain the provider's available and redeemable totals.
-Every reported credit remains listed in provider order; a credit that cannot
-currently be redeemed is marked **not redeemable** rather than hidden.
+Every reported credit remains listed, redeemable ones before the rest, each in
+provider order; a credit that cannot currently be redeemed is marked **not
+redeemable** rather than hidden.
 
 Each active account card's header ends with the report's relative age. Quota
 cards only report availability; they carry no control over it. A provider
