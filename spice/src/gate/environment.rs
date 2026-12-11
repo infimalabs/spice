@@ -10,6 +10,9 @@ const HOME: &str = "HOME";
 const CARGO_HOME: &str = "CARGO_HOME";
 const RUSTUP_HOME: &str = "RUSTUP_HOME";
 pub(super) const SHELL_HOOK_PREFIX: &[u8] = b"SPICE_SHELL_HOOK_"; // env-policy: allow
+const COMMAND_LINE_TOOLS: &str = "/Library/Developer/CommandLineTools";
+const XCODE_DEVELOPER: &str = "/Applications/Xcode.app/Contents/Developer";
+const APPLE_DEVELOPER_ROOTS: [&str; 2] = [COMMAND_LINE_TOOLS, XCODE_DEVELOPER];
 
 /// Names that route a command to its producer, lane, or agent tooling. The
 /// RTK history database is one per lane and the multiplexer opt-out is omp's
@@ -76,16 +79,17 @@ pub(super) fn compiler_environment_from_with_cargo_home(
 pub(super) fn compiler_environment_from(
     environment: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    compiler_environment_for_platform(environment, cfg!(windows))
+    compiler_environment_for_platform(environment, cfg!(windows), cfg!(target_os = "macos"))
 }
 
 fn compiler_environment_for_platform(
     environment: impl IntoIterator<Item = (OsString, OsString)>,
     windows: bool,
+    apple: bool,
 ) -> Vec<(OsString, OsString)> {
     let mut environment = canonical_platform_environment(environment, windows)
         .into_iter()
-        .filter(|(name, _)| retained(name))
+        .filter(|(name, value)| retained(name) && !(apple && apple_developer_routing(name, value)))
         .collect::<Vec<_>>();
     bind_implicit_home(&mut environment, CARGO_HOME, ".cargo");
     bind_implicit_home(&mut environment, RUSTUP_HOME, ".rustup");
@@ -151,6 +155,33 @@ fn canonical_platform_environment(
 fn windows_value_eq(left: &OsStr, right: &OsStr) -> bool {
     left.to_string_lossy()
         .eq_ignore_ascii_case(&right.to_string_lossy())
+}
+
+/// The macOS `xcrun` launcher behind `/usr/bin/git` hands these to every hook
+/// it runs, but only where the shell left them unset, so a hook cannot tell a
+/// supplied value from an exported one. Proof and hook therefore both drop
+/// them. The default header and library directories are already on the
+/// compiler's and linker's search paths, and man pages are no build input. An
+/// SDK under an Apple developer root does not reach gate actions either: they
+/// use the selected developer directory's default SDK, so choosing another
+/// SDK there does not make a proof stale.
+fn apple_developer_routing(name: &OsStr, value: &OsStr) -> bool {
+    let Some(value) = value.to_str() else {
+        return false;
+    };
+    match name.to_str() {
+        Some("SDKROOT") => APPLE_DEVELOPER_ROOTS.iter().any(|root| {
+            value
+                .strip_prefix(root)
+                .is_some_and(|remainder| remainder.starts_with('/'))
+        }),
+        Some("CPATH") => value == "/usr/local/include",
+        Some("LIBRARY_PATH") => value == "/usr/local/lib",
+        Some("MANPATH") => APPLE_DEVELOPER_ROOTS
+            .iter()
+            .any(|root| value.contains(root)),
+        _ => false,
+    }
 }
 
 fn retained(name: &OsStr) -> bool {
@@ -256,6 +287,7 @@ mod tests {
             ]
             .map(|(name, value)| (OsString::from(name), OsString::from(value))),
             true,
+            false,
         );
         let hook = compiler_environment_for_platform(
             [
@@ -273,8 +305,78 @@ mod tests {
             ]
             .map(|(name, value)| (OsString::from(name), OsString::from(value))),
             true,
+            false,
         );
 
         assert_eq!(direct, hook);
+    }
+
+    fn variables<const N: usize>(entries: [(&str, &str); N]) -> Vec<(OsString, OsString)> {
+        entries
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+            .into()
+    }
+
+    #[test]
+    fn xcrun_launcher_routing_matches_the_shell_that_proved() {
+        let xcode_sdk = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/\
+             Developer/SDKs/MacOSX.sdk";
+        let tools_sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
+        for exported in [None, Some(xcode_sdk), Some(tools_sdk)] {
+            let mut shell = variables([("HOME", "/fixture/home"), ("AUTHORED", "kept")]);
+            if let Some(sdk) = exported {
+                shell.extend(variables([("SDKROOT", sdk)]));
+            }
+            // The launcher keeps an exported SDK and names its own otherwise.
+            let mut hook = shell.clone();
+            hook.extend(variables([
+                (
+                    "GIT_EXEC_PATH",
+                    "/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core",
+                ),
+                ("CPATH", "/usr/local/include"),
+                ("LIBRARY_PATH", "/usr/local/lib"),
+                (
+                    "MANPATH",
+                    "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/share/man:\
+                     /Applications/Xcode.app/Contents/Developer/usr/share/man:",
+                ),
+            ]));
+            if exported.is_none() {
+                hook.extend(variables([("SDKROOT", tools_sdk)]));
+            }
+
+            assert_eq!(
+                compiler_environment_for_platform(shell, false, true),
+                compiler_environment_for_platform(hook, false, true),
+                "{exported:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn values_outside_the_apple_developer_roots_remain_inputs() {
+        for (name, value) in [
+            ("SDKROOT", "/custom/sdk"),
+            ("CPATH", "/custom/include"),
+            ("LIBRARY_PATH", "/custom/lib"),
+            ("MANPATH", "/custom/man"),
+        ] {
+            let exported = compiler_environment_for_platform(
+                variables([("HOME", "/fixture/home"), (name, value)]),
+                false,
+                true,
+            );
+            assert!(
+                exported.contains(&(OsString::from(name), OsString::from(value))),
+                "{name}"
+            );
+        }
+        let elsewhere = compiler_environment_for_platform(
+            variables([("CPATH", "/usr/local/include")]),
+            false,
+            false,
+        );
+        assert_eq!(elsewhere, variables([("CPATH", "/usr/local/include")]));
     }
 }
