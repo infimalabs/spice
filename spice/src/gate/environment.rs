@@ -170,18 +170,23 @@ fn apple_developer_routing(name: &OsStr, value: &OsStr) -> bool {
         return false;
     };
     match name.to_str() {
-        Some("SDKROOT") => APPLE_DEVELOPER_ROOTS.iter().any(|root| {
-            value
-                .strip_prefix(root)
-                .is_some_and(|remainder| remainder.starts_with('/'))
-        }),
+        Some("SDKROOT") => apple_developer_path(value),
         Some("CPATH") => value == "/usr/local/include",
         Some("LIBRARY_PATH") => value == "/usr/local/lib",
-        Some("MANPATH") => APPLE_DEVELOPER_ROOTS
-            .iter()
-            .any(|root| value.contains(root)),
+        Some("MANPATH") => {
+            // xcrun's developer-only list can end in a default-search colon.
+            let paths = value.trim_matches(':');
+            !paths.is_empty() && paths.split(':').all(apple_developer_path)
+        }
         _ => false,
     }
+}
+
+fn apple_developer_path(path: &str) -> bool {
+    APPLE_DEVELOPER_ROOTS.iter().any(|root| {
+        path.strip_prefix(root)
+            .is_some_and(|remainder| remainder.starts_with('/'))
+    })
 }
 
 fn retained(name: &OsStr) -> bool {
@@ -378,5 +383,20 @@ mod tests {
             false,
         );
         assert_eq!(elsewhere, variables([("CPATH", "/usr/local/include")]));
+    }
+
+    #[test]
+    fn authored_manpath_entries_survive_developer_routing_normalization() {
+        for value in [
+            "/opt/one/share/man:/Applications/Xcode.app/Contents/Developer/usr/share/man:",
+            "/opt/two/share/man:/Applications/Xcode.app/Contents/Developer/usr/share/man:",
+            "/Applications/Xcode.app/Contents/Developer-backup/usr/share/man",
+        ] {
+            let input = variables([("MANPATH", value)]);
+            assert_eq!(
+                compiler_environment_for_platform(input.clone(), false, true),
+                input,
+            );
+        }
     }
 }
