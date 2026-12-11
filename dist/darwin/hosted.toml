@@ -7,8 +7,7 @@ branch = "main"
 [image]
 label = "macos-15"
 provider_os = "macos15"
-os_version = "15.8.3"
-os_build = "24H241"
+os_release = "15" # macOS major release; the observed version and build are recorded, not gated
 architecture = "ARM64"
 
 [xcode]

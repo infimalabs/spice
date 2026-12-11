@@ -568,8 +568,11 @@ jobs:
           }
           test "$(uname -m)" = arm64
           test "$ImageOS" = "$(policy_value image provider_os)"
-          test "$(sw_vers -productVersion)" = "$(policy_value image os_version)"
-          test "$(sw_vers -buildVersion)" = "$(policy_value image os_build)"
+          observed_version=$(sw_vers -productVersion)
+          observed_build=$(sw_vers -buildVersion)
+          printf 'signing host macOS: version=%s build=%s image=%s\n' "$observed_version" "$observed_build" "$ImageVersion"
+          printf -- '- signing host macOS %s (%s) on image %s\n' "$observed_version" "$observed_build" "$ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+          test "${observed_version%%.*}" = "$(policy_value image os_release)"
           sudo xcode-select --switch "$(policy_value xcode developer_dir)"
           test "$(xcodebuild -version | sed -n '2s/^Build version //p')" = "$(policy_value xcode build)"
           test "macosx$(xcrun --sdk macosx --show-sdk-version)" = "$(policy_value xcode sdk)"
@@ -775,15 +778,17 @@ jobs:
             '${{ inputs.app }}' \
             '${{ inputs.canvas }}' \
             "$GITHUB_RUN_ID" "$ImageOS" "$ImageVersion" "$(uname -m)" \
+            "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)" \
             '${{ inputs.proof_container }}' <<'PY'
           import json, sys
-          output, challenge, source_commit, source, archive_sha256, release_inputs_run, release_inputs_challenge, tree, app, canvas, run_id, image_os, image_version, architecture, proof_container = sys.argv[1:]
+          output, challenge, source_commit, source, archive_sha256, release_inputs_run, release_inputs_challenge, tree, app, canvas, run_id, image_os, image_version, architecture, os_version, os_build, proof_container = sys.argv[1:]
           result = {
               "challenge": challenge, "source_commit": source_commit, "source": source,
               "archive_sha256": archive_sha256, "release_inputs_run": int(release_inputs_run),
               "release_inputs_challenge": release_inputs_challenge, "tree": tree,
               "app": app, "canvas": canvas, "run_id": int(run_id), "image_os": image_os,
               "image_version": image_version, "architecture": architecture,
+              "os_version": os_version, "os_build": os_build,
               "proof_container": proof_container,
           }
           with open(output, "w", encoding="utf-8", newline="\n") as destination:

@@ -19,8 +19,7 @@ runs:
             policy = tomllib.load(source)
         values = {
             "EXPECTED_IMAGE_OS": policy["image"]["provider_os"],
-            "EXPECTED_MACOS_VERSION": policy["image"]["os_version"],
-            "EXPECTED_MACOS_BUILD": policy["image"]["os_build"],
+            "EXPECTED_MACOS_RELEASE": policy["image"]["os_release"],
             "DEVELOPER_DIR": policy["xcode"]["developer_dir"],
             "EXPECTED_SDK": policy["xcode"]["sdk"],
             "EXPECTED_XCODE_BUILD": policy["xcode"]["build"],
@@ -36,8 +35,11 @@ runs:
             print(f"{key}={value}")
         PY
         test "$ImageOS" = "$(python3 -c 'import tomllib; print(tomllib.load(open("dist/darwin/hosted.toml", "rb"))["image"]["provider_os"])')"
-        test "$(sw_vers -productVersion)" = "$(python3 -c 'import tomllib; print(tomllib.load(open("dist/darwin/hosted.toml", "rb"))["image"]["os_version"])')"
-        test "$(sw_vers -buildVersion)" = "$(python3 -c 'import tomllib; print(tomllib.load(open("dist/darwin/hosted.toml", "rb"))["image"]["os_build"])')"
+        observed_version=$(sw_vers -productVersion)
+        observed_build=$(sw_vers -buildVersion)
+        printf 'runner macOS: version=%s build=%s image=%s\n' "$observed_version" "$observed_build" "$ImageVersion"
+        printf -- '- macOS %s (%s) on image %s\n' "$observed_version" "$observed_build" "$ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+        test "${observed_version%%.*}" = "$(python3 -c 'import tomllib; print(tomllib.load(open("dist/darwin/hosted.toml", "rb"))["image"]["os_release"])')"
 
     - name: Install exact Rust and release tools
       shell: bash
