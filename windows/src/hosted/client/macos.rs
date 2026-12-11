@@ -52,6 +52,8 @@ struct MacosResult {
     image_os: String,
     image_version: String,
     architecture: String,
+    os_version: String,
+    os_build: String,
     proof_container: String,
 }
 struct ExpectedResult<'a> {
@@ -282,8 +284,12 @@ impl MacosCompletion<'_> {
         Ok(MacosHostedStage {
             run_id,
             runner_image: format!(
-                "{} {} {}",
-                result.image_os, result.image_version, result.architecture
+                "{} {} {} macOS {} ({})",
+                result.image_os,
+                result.image_version,
+                result.architecture,
+                result.os_version,
+                result.os_build
             ),
         })
     }
