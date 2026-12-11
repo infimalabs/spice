@@ -7,8 +7,8 @@ branch = "main"
 [image]
 label = "macos-15"
 provider_os = "macos15"
-os_version = "15.8.2"
-os_build = "24H232"
+os_version = "15.8.3"
+os_build = "24H241"
 architecture = "ARM64"
 
 [xcode]
