@@ -140,13 +140,18 @@ fn under(path: &str, root: &str) -> bool {
         .is_some_and(|remainder| remainder.starts_with('/'))
 }
 
+/// The xcrun launcher can run Git from one developer root while naming the
+/// other root's SDK, so SDKROOT is routing under either root.
 fn injected_developer_value(name: &OsStr, value: &OsStr, root: &str) -> bool {
     let Some(value) = value.to_str() else {
         return false;
     };
     (same_name(name, "CPATH") && value == "/usr/local/include")
         || (same_name(name, "LIBRARY_PATH") && value == "/usr/local/lib")
-        || (same_name(name, "SDKROOT") && under(value, root))
+        || (same_name(name, "SDKROOT")
+            && [COMMAND_LINE_TOOLS, XCODE_DEVELOPER]
+                .into_iter()
+                .any(|root| under(value, root)))
         || (same_name(name, "MANPATH") && value.contains(root))
 }
 
@@ -225,6 +230,33 @@ mod tests {
             Some(OsStr::new("/custom/lib"))
         );
         assert_eq!(normalized.get("AUTHORED"), Some(OsStr::new("kept")));
+    }
+
+    #[test]
+    fn xcode_git_with_a_command_line_tools_sdk_matches_prove() {
+        let authored = [("PATH", "/authored/bin"), ("AUTHORED", "kept")];
+        let launched = Ambient::new(authored.into_iter().chain([
+            (
+                GIT_EXEC_PATH,
+                "/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core",
+            ),
+            ("CPATH", "/usr/local/include"),
+            ("LIBRARY_PATH", "/usr/local/lib"),
+            (
+                "SDKROOT",
+                "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+            ),
+            (
+                "MANPATH",
+                "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/share/man:\
+                 /Applications/Xcode.app/Contents/Developer/usr/share/man:",
+            ),
+        ]));
+
+        assert_eq!(
+            normalize(&launched).variables(),
+            normalize(&Ambient::new(authored)).variables()
+        );
     }
 
     #[test]
