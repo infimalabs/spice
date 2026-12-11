@@ -89,7 +89,14 @@ fn compiler_environment_for_platform(
 ) -> Vec<(OsString, OsString)> {
     let mut environment = canonical_platform_environment(environment, windows)
         .into_iter()
-        .filter(|(name, value)| retained(name) && !(apple && apple_developer_routing(name, value)))
+        .filter(|(name, _)| retained(name))
+        .filter_map(|(name, value)| {
+            if apple {
+                without_apple_launcher_entries(name, value)
+            } else {
+                Some((name, value))
+            }
+        })
         .collect::<Vec<_>>();
     bind_implicit_home(&mut environment, CARGO_HOME, ".cargo");
     bind_implicit_home(&mut environment, RUSTUP_HOME, ".rustup");
@@ -157,29 +164,36 @@ fn windows_value_eq(left: &OsStr, right: &OsStr) -> bool {
         .eq_ignore_ascii_case(&right.to_string_lossy())
 }
 
-/// The macOS `xcrun` launcher behind `/usr/bin/git` hands these to every hook
-/// it runs, but only where the shell left them unset, so a hook cannot tell a
-/// supplied value from an exported one. Proof and hook therefore both drop
-/// them. The default header and library directories are already on the
-/// compiler's and linker's search paths, and man pages are no build input. An
-/// SDK under an Apple developer root does not reach gate actions either: they
-/// use the selected developer directory's default SDK, so choosing another
-/// SDK there does not make a proof stale.
-fn apple_developer_routing(name: &OsStr, value: &OsStr) -> bool {
-    let Some(value) = value.to_str() else {
-        return false;
+/// The macOS `xcrun` launcher behind `/usr/bin/git` sets SDKROOT for every hook
+/// it runs when the shell left it unset. It appends `/usr/local/include` to
+/// CPATH and `/usr/local/lib` to LIBRARY_PATH, and it puts its developer man
+/// directories in front of MANPATH, starting from an empty list when MANPATH is
+/// unset. A hook cannot tell those entries from exported ones, so proof and
+/// hook both remove them. The default header and library directories are
+/// already on the compiler's and linker's search paths, man pages are no build
+/// input, and an exported empty MANPATH counts as unset. An SDK under an Apple
+/// developer root does not reach gate actions either: they use the selected
+/// developer directory's default SDK, so choosing another SDK there does not
+/// make a proof stale. Every other exported entry stays, in order.
+fn without_apple_launcher_entries(name: OsString, value: OsString) -> Option<(OsString, OsString)> {
+    let Some(text) = value.to_str() else {
+        return Some((name, value));
     };
-    match name.to_str() {
-        Some("SDKROOT") => apple_developer_path(value),
-        Some("CPATH") => value == "/usr/local/include",
-        Some("LIBRARY_PATH") => value == "/usr/local/lib",
-        Some("MANPATH") => {
-            // xcrun's developer-only list can end in a default-search colon.
-            let paths = value.trim_matches(':');
-            !paths.is_empty() && paths.split(':').all(apple_developer_path)
-        }
-        _ => false,
+    let (launcher, empty_is_unset): (fn(&str) -> bool, bool) = match name.to_str() {
+        Some("SDKROOT") => return (!apple_developer_path(text)).then_some((name, value)),
+        Some("CPATH") => (|entry| entry == "/usr/local/include", false),
+        Some("LIBRARY_PATH") => (|entry| entry == "/usr/local/lib", false),
+        Some("MANPATH") => (apple_developer_path, true),
+        _ => return Some((name, value)),
+    };
+    let exported = text
+        .split(':')
+        .filter(|entry| !launcher(entry))
+        .collect::<Vec<_>>();
+    if exported.is_empty() || (empty_is_unset && exported.iter().all(|entry| entry.is_empty())) {
+        return None;
     }
+    Some((name, OsString::from(exported.join(":"))))
 }
 
 fn apple_developer_path(path: &str) -> bool {
@@ -322,58 +336,118 @@ mod tests {
             .into()
     }
 
+    const LAUNCHER_MANPATH: &str = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/share/man:\
+         /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/usr/share/man:\
+         /Applications/Xcode.app/Contents/Developer/usr/share/man:\
+         /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/share/man";
+    const TOOLS_SDK: &str = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
+    const XCODE_SDK: &str = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
+
+    /// What `/usr/bin/git` on macOS 15 hands its hooks for one exported value.
+    fn launched(name: &str, exported: Option<&str>) -> String {
+        match (name, exported) {
+            ("SDKROOT", exported) => exported.unwrap_or(TOOLS_SDK).to_owned(),
+            ("CPATH", None) => "/usr/local/include".to_owned(),
+            ("CPATH", Some(exported)) => format!("{exported}:/usr/local/include"),
+            ("LIBRARY_PATH", None) => "/usr/local/lib".to_owned(),
+            ("LIBRARY_PATH", Some(exported)) => format!("{exported}:/usr/local/lib"),
+            ("MANPATH", exported) => format!("{LAUNCHER_MANPATH}:{}", exported.unwrap_or("")),
+            _ => unreachable!("the launcher sets only these four"),
+        }
+    }
+
+    fn shell_and_hook(name: &str, exported: Option<&str>) -> [Vec<(OsString, OsString)>; 2] {
+        let mut shell = variables([("HOME", "/fixture/home"), ("AUTHORED", "kept")]);
+        if let Some(exported) = exported {
+            shell.extend(variables([(name, exported)]));
+        }
+        let mut hook = variables([
+            ("HOME", "/fixture/home"),
+            ("AUTHORED", "kept"),
+            (
+                "GIT_EXEC_PATH",
+                "/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core",
+            ),
+        ]);
+        for launched_name in ["SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH"] {
+            let exported = (launched_name == name).then_some(exported).flatten();
+            hook.push((
+                OsString::from(launched_name),
+                OsString::from(launched(launched_name, exported)),
+            ));
+        }
+        [shell, hook].map(|environment| compiler_environment_for_platform(environment, false, true))
+    }
+
     #[test]
     fn xcrun_launcher_routing_matches_the_shell_that_proved() {
-        let xcode_sdk = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/\
-             Developer/SDKs/MacOSX.sdk";
-        let tools_sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
-        for exported in [None, Some(xcode_sdk), Some(tools_sdk)] {
-            let mut shell = variables([("HOME", "/fixture/home"), ("AUTHORED", "kept")]);
-            if let Some(sdk) = exported {
-                shell.extend(variables([("SDKROOT", sdk)]));
+        let cases: [(&str, &[&str]); 4] = [
+            ("SDKROOT", &[XCODE_SDK, TOOLS_SDK, "/custom/sdk"]),
+            (
+                "CPATH",
+                &[
+                    "",
+                    "/opt/x/include",
+                    ":/opt/x/include",
+                    "/usr/local/include",
+                ],
+            ),
+            (
+                "LIBRARY_PATH",
+                &["", "/opt/x/lib", "/opt/x/lib:/usr/local/lib"],
+            ),
+            (
+                "MANPATH",
+                &[
+                    "",
+                    "/opt/x/man",
+                    "/opt/x/man:",
+                    "/Applications/Xcode.app/Contents/Developer/usr/share/man",
+                ],
+            ),
+        ];
+        for (name, values) in cases {
+            for exported in std::iter::once(None).chain(values.iter().copied().map(Some)) {
+                let [shell, hook] = shell_and_hook(name, exported);
+                assert_eq!(shell, hook, "{name}={exported:?}");
             }
-            // The launcher keeps an exported SDK and names its own otherwise.
-            let mut hook = shell.clone();
-            hook.extend(variables([
-                (
-                    "GIT_EXEC_PATH",
-                    "/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core",
-                ),
-                ("CPATH", "/usr/local/include"),
-                ("LIBRARY_PATH", "/usr/local/lib"),
-                (
-                    "MANPATH",
-                    "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/share/man:\
-                     /Applications/Xcode.app/Contents/Developer/usr/share/man:",
-                ),
-            ]));
-            if exported.is_none() {
-                hook.extend(variables([("SDKROOT", tools_sdk)]));
-            }
-
-            assert_eq!(
-                compiler_environment_for_platform(shell, false, true),
-                compiler_environment_for_platform(hook, false, true),
-                "{exported:?}"
-            );
         }
     }
 
     #[test]
-    fn values_outside_the_apple_developer_roots_remain_inputs() {
-        for (name, value) in [
-            ("SDKROOT", "/custom/sdk"),
-            ("CPATH", "/custom/include"),
-            ("LIBRARY_PATH", "/custom/lib"),
-            ("MANPATH", "/custom/man"),
+    fn exported_entries_outside_the_launchers_own_remain_inputs() {
+        for (name, one, two, kept) in [
+            ("SDKROOT", "/custom/one", "/custom/two", "/custom/one"),
+            (
+                "CPATH",
+                "/opt/one/include:/usr/local/include",
+                "/opt/two/include:/usr/local/include",
+                "/opt/one/include",
+            ),
+            (
+                "LIBRARY_PATH",
+                "/opt/one/lib",
+                "/opt/two/lib",
+                "/opt/one/lib",
+            ),
+            (
+                "MANPATH",
+                "/opt/one/man:/Applications/Xcode.app/Contents/Developer/usr/share/man:",
+                "/opt/two/man:/Applications/Xcode.app/Contents/Developer/usr/share/man:",
+                "/opt/one/man:",
+            ),
+            (
+                "MANPATH",
+                "/Applications/Xcode.app/Contents/Developer-backup/usr/share/man",
+                "/Applications/Xcode.app/Contents/Developer-other/usr/share/man",
+                "/Applications/Xcode.app/Contents/Developer-backup/usr/share/man",
+            ),
         ] {
-            let exported = compiler_environment_for_platform(
-                variables([("HOME", "/fixture/home"), (name, value)]),
-                false,
-                true,
-            );
+            let [one, _] = shell_and_hook(name, Some(one));
+            let [two, _] = shell_and_hook(name, Some(two));
+            assert_ne!(one, two, "{name}");
             assert!(
-                exported.contains(&(OsString::from(name), OsString::from(value))),
+                one.contains(&(OsString::from(name), OsString::from(kept))),
                 "{name}"
             );
         }
@@ -383,20 +457,5 @@ mod tests {
             false,
         );
         assert_eq!(elsewhere, variables([("CPATH", "/usr/local/include")]));
-    }
-
-    #[test]
-    fn authored_manpath_entries_survive_developer_routing_normalization() {
-        for value in [
-            "/opt/one/share/man:/Applications/Xcode.app/Contents/Developer/usr/share/man:",
-            "/opt/two/share/man:/Applications/Xcode.app/Contents/Developer/usr/share/man:",
-            "/Applications/Xcode.app/Contents/Developer-backup/usr/share/man",
-        ] {
-            let input = variables([("MANPATH", value)]);
-            assert_eq!(
-                compiler_environment_for_platform(input.clone(), false, true),
-                input,
-            );
-        }
     }
 }
