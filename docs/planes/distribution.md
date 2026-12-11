@@ -817,9 +817,10 @@ image and macOS major release, and the exact Xcode build and SDK, Rust
 toolchain, downloaded tool digests, proof-container identity, and
 native-dependency identity admitted by `dist/darwin/hosted.toml`. Like the
 Windows and Linux images, the macOS patch and build are recorded, not gated:
-each job reports them, and the signed result carries the signing host's. The
-client uploads the canonical source archive
-unchanged as a challenge-bound immutable asset. The stage job verifies its raw
+each job reports them, and the signed result carries the signing job's image
+version, macOS version and build rather than the finalizing runner's. The
+client uploads the canonical source archive unchanged as a challenge-bound
+immutable asset. The stage job verifies its raw
 digest, canonical archive identity, source commit, tree, and admitted workflow,
 admits the exact digest-addressed dependency layer when present, then runs the
 sealed native build. The workflow refuses image, source, archive, canvas, SDK,

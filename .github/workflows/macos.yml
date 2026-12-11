@@ -530,6 +530,10 @@ jobs:
   sign:
     name: Sign staged macOS
     needs: stage
+    outputs:
+      image_version: ${{ steps.admit.outputs.image_version }}
+      os_version: ${{ steps.admit.outputs.os_version }}
+      os_build: ${{ steps.admit.outputs.os_build }}
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -549,6 +553,7 @@ jobs:
           path: ${{ runner.temp }}/transport
 
       - name: Admit signing host and prepare exact input
+        id: admit
         shell: bash
         env:
           EXPECTED_ARCHIVE: ${{ inputs.source }}
@@ -573,6 +578,11 @@ jobs:
           printf 'signing host macOS: version=%s build=%s image=%s\n' "$observed_version" "$observed_build" "$ImageVersion"
           printf -- '- signing host macOS %s (%s) on image %s\n' "$observed_version" "$observed_build" "$ImageVersion" >> "$GITHUB_STEP_SUMMARY"
           test "${observed_version%%.*}" = "$(policy_value image os_release)"
+          {
+            printf 'image_version=%s\n' "$ImageVersion"
+            printf 'os_version=%s\n' "$observed_version"
+            printf 'os_build=%s\n' "$observed_build"
+          } >> "$GITHUB_OUTPUT"
           sudo xcode-select --switch "$(policy_value xcode developer_dir)"
           test "$(xcodebuild -version | sed -n '2s/^Build version //p')" = "$(policy_value xcode build)"
           test "macosx$(xcrun --sdk macosx --show-sdk-version)" = "$(policy_value xcode sdk)"
@@ -727,6 +737,11 @@ jobs:
 
       - name: Rebind, prove, and verify exact signed stage
         shell: bash
+        env:
+          # The result names the host that applied the signature, not this one.
+          SIGNING_IMAGE_VERSION: ${{ needs.sign.outputs.image_version }}
+          SIGNING_OS_VERSION: ${{ needs.sign.outputs.os_version }}
+          SIGNING_OS_BUILD: ${{ needs.sign.outputs.os_build }}
         run: |
           set -euo pipefail
           proof_started=$(date +%s)
@@ -777,8 +792,8 @@ jobs:
             '${{ inputs.tree }}' \
             '${{ inputs.app }}' \
             '${{ inputs.canvas }}' \
-            "$GITHUB_RUN_ID" "$ImageOS" "$ImageVersion" "$(uname -m)" \
-            "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)" \
+            "$GITHUB_RUN_ID" "$ImageOS" "$SIGNING_IMAGE_VERSION" "$(uname -m)" \
+            "$SIGNING_OS_VERSION" "$SIGNING_OS_BUILD" \
             '${{ inputs.proof_container }}' <<'PY'
           import json, sys
           output, challenge, source_commit, source, archive_sha256, release_inputs_run, release_inputs_challenge, tree, app, canvas, run_id, image_os, image_version, architecture, os_version, os_build, proof_container = sys.argv[1:]
