@@ -511,9 +511,9 @@ fn action_hunk(event: &MouseEvent) -> Option<web_sys::Element> {
 }
 
 /// Rendered chrome around authored words: controls, attribution, image
-/// status, board provenance, and portal staging.
+/// status, and board provenance.
 const NOT_AUTHORED: &str = ".message-controls, .message-attribution, .message-image-status, \
-     .message-quote-task-tail, .message-quote-task-line, .markdown-body-portals";
+     .message-quote-task-tail, .message-quote-task-line";
 
 fn remove_all(nodes: Result<web_sys::NodeList, JsValue>) {
     let Ok(nodes) = nodes else {

@@ -2,6 +2,7 @@
 
 use super::*;
 
+use std::collections::HashSet;
 use yew::functional::UseReducerDispatcher;
 
 const MIN_MEASURABLE_WIDTH_PX: i32 = 24;
@@ -644,7 +645,7 @@ pub(in crate::browser) fn mosaic_plane(properties: &MosaicPlaneProps) -> Html {
         rendered_plane.clone(),
     );
     let committed_spans = committed_spans(rendered_plane.as_ref());
-    let measurements = use_state_eq(Vec::<ActivityMeasurement>::new);
+    let measurements = use_state_eq(|| Rc::new(Vec::<ActivityMeasurement>::new()));
     let narration_cursor = use_state_eq(|| None::<String>);
     // Composer images in the slot are the composer's own; only cards resolve here.
     use_image_resolution_events(track_host.clone(), (*cards).clone());
@@ -924,15 +925,30 @@ fn use_activity_measurements(
     width: i32,
     cards: Vec<ActivityCard>,
     committed_spans: Vec<(String, usize)>,
-    measurements: UseStateHandle<Vec<ActivityMeasurement>>,
+    measurements: UseStateHandle<Rc<Vec<ActivityMeasurement>>>,
 ) {
     {
         let measurements = measurements.clone();
-        let prior = (*measurements).clone();
         use_effect_with(
             (width, cards, committed_spans),
             move |(width, cards, committed_spans)| {
                 let canceled = Rc::new(Cell::new(false));
+                let keys = cards.iter().map(ActivityCard::key).collect::<HashSet<_>>();
+                let live = |measurement: &ActivityMeasurement| keys.contains(&measurement.key);
+                let prior = if measurements.iter().all(live) {
+                    (*measurements).clone()
+                } else {
+                    // Eviction is independent of whether a replacement needs measuring.
+                    let retained = Rc::new(
+                        measurements
+                            .iter()
+                            .filter(|entry| live(entry))
+                            .cloned()
+                            .collect(),
+                    );
+                    measurements.set(Rc::clone(&retained));
+                    retained
+                };
                 let measurement_index = MeasurementIndex::new(&prior);
                 let committed_spans = committed_spans
                     .iter()
@@ -955,7 +971,6 @@ fn use_activity_measurements(
                     let canceled_task = canceled.clone();
                     let host = host.clone();
                     let measurements = measurements.clone();
-                    let prior = prior.clone();
                     let width = *width;
                     spawn_local(async move {
                         let measured =
@@ -963,7 +978,7 @@ fn use_activity_measurements(
                         if let Some(measured) = measured
                             && !canceled_task.get()
                         {
-                            let mut next = prior;
+                            let mut next = Rc::unwrap_or_clone(prior);
                             let previous_width = next.iter().rev().find_map(|measurement| {
                                 (measurement.width != width).then_some(measurement.width)
                             });
@@ -977,7 +992,7 @@ fn use_activity_measurements(
                                 });
                             }
                             next.extend(measured);
-                            measurements.set(next);
+                            measurements.set(Rc::new(next));
                         }
                     });
                 }
@@ -1257,7 +1272,7 @@ fn use_persistent_plane(
     committed: UseStateHandle<Option<crate::mosaic_plane::PersistentLanePlane<String>>>,
     geometry: Option<crate::mosaic_plane::PlaneGeometry>,
     cards: Vec<ActivityCard>,
-    measurements: Vec<ActivityMeasurement>,
+    measurements: Rc<Vec<ActivityMeasurement>>,
 ) {
     use_effect_with(
         (geometry, cards, measurements),
