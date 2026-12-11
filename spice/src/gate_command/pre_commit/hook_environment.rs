@@ -7,14 +7,12 @@ use spice::ambient::Ambient;
 
 const GIT_EXEC_PATH: &str = "GIT_EXEC_PATH";
 const GIT_LOCAL: [&str; 3] = ["GIT_DIR", GIT_EXEC_PATH, "GIT_PREFIX"];
-const COMMAND_LINE_TOOLS: &str = "/Library/Developer/CommandLineTools";
-const XCODE_DEVELOPER: &str = "/Applications/Xcode.app/Contents/Developer";
 
 /// Remove Git's hook-only routing before any proof environment or child is
-/// captured. Authored values survive unless they exactly match Git's defaults.
+/// captured. The macOS launcher's developer values are classified where proof
+/// and hook share one compiler environment.
 pub(super) fn normalize(ambient: &Ambient) -> Ambient {
     let git_exec_path = ambient.get(GIT_EXEC_PATH).map(PathBuf::from);
-    let developer_root = git_exec_path.as_deref().and_then(developer_root_for_git);
     let normalized_path = git_exec_path.as_deref().and_then(|git_exec_path| {
         ambient
             .get("PATH")
@@ -22,9 +20,7 @@ pub(super) fn normalize(ambient: &Ambient) -> Ambient {
     });
 
     Ambient::new(ambient.variables().iter().filter_map(|(name, value)| {
-        if GIT_LOCAL.iter().any(|removed| same_name(name, removed))
-            || developer_root.is_some_and(|root| injected_developer_value(name, value, root))
-        {
+        if GIT_LOCAL.iter().any(|removed| same_name(name, removed)) {
             return None;
         }
         if same_name(name, "PATH") {
@@ -128,33 +124,6 @@ fn msys_distribution_spelling(path: &str) -> Option<&str> {
         })
 }
 
-fn developer_root_for_git(git_exec_path: &Path) -> Option<&'static str> {
-    let path = git_exec_path.to_str()?;
-    [COMMAND_LINE_TOOLS, XCODE_DEVELOPER]
-        .into_iter()
-        .find(|root| under(path, root))
-}
-
-fn under(path: &str, root: &str) -> bool {
-    path.strip_prefix(root)
-        .is_some_and(|remainder| remainder.starts_with('/'))
-}
-
-/// The xcrun launcher can run Git from one developer root while naming the
-/// other root's SDK, so SDKROOT is routing under either root.
-fn injected_developer_value(name: &OsStr, value: &OsStr, root: &str) -> bool {
-    let Some(value) = value.to_str() else {
-        return false;
-    };
-    (same_name(name, "CPATH") && value == "/usr/local/include")
-        || (same_name(name, "LIBRARY_PATH") && value == "/usr/local/lib")
-        || (same_name(name, "SDKROOT")
-            && [COMMAND_LINE_TOOLS, XCODE_DEVELOPER]
-                .into_iter()
-                .any(|root| under(value, root)))
-        || (same_name(name, "MANPATH") && value.contains(root))
-}
-
 #[cfg(windows)]
 fn same_name(candidate: &OsStr, expected: &str) -> bool {
     candidate.eq_ignore_ascii_case(expected)
@@ -171,38 +140,18 @@ mod tests {
 
     #[test]
     fn hook_routing_is_removed_without_erasing_authored_inputs() {
-        let root = COMMAND_LINE_TOOLS;
-        let git_exec_path = format!("{root}/usr/libexec/git-core");
+        let git_exec_path = "/Library/Developer/CommandLineTools/usr/libexec/git-core";
         let path = std::env::join_paths([
-            Path::new(&git_exec_path),
-            Path::new(&git_exec_path),
+            Path::new(git_exec_path),
+            Path::new(git_exec_path),
             Path::new("/authored/bin"),
         ])
         .expect("compose search path");
         let ambient = Ambient::new([
             (OsString::from("PATH"), path),
-            (
-                OsString::from(GIT_EXEC_PATH),
-                OsString::from(&git_exec_path),
-            ),
+            (OsString::from(GIT_EXEC_PATH), OsString::from(git_exec_path)),
             (OsString::from("GIT_DIR"), OsString::from(".git")),
             (OsString::from("GIT_PREFIX"), OsString::from("nested/")),
-            (
-                OsString::from("CPATH"),
-                OsString::from("/usr/local/include"),
-            ),
-            (
-                OsString::from("LIBRARY_PATH"),
-                OsString::from("/custom/lib"),
-            ),
-            (
-                OsString::from("SDKROOT"),
-                OsString::from(format!("{root}/SDKs/MacOSX.sdk")),
-            ),
-            (
-                OsString::from("MANPATH"),
-                OsString::from(format!("/custom/man:{root}/usr/share/man")),
-            ),
             (OsString::from("AUTHORED"), OsString::from("kept")),
         ]);
 
@@ -215,48 +164,10 @@ mod tests {
                     .as_os_str()
             )
         );
-        for removed in [
-            GIT_EXEC_PATH,
-            "GIT_DIR",
-            "GIT_PREFIX",
-            "CPATH",
-            "SDKROOT",
-            "MANPATH",
-        ] {
+        for removed in [GIT_EXEC_PATH, "GIT_DIR", "GIT_PREFIX"] {
             assert_eq!(normalized.get(removed), None, "{removed}");
         }
-        assert_eq!(
-            normalized.get("LIBRARY_PATH"),
-            Some(OsStr::new("/custom/lib"))
-        );
         assert_eq!(normalized.get("AUTHORED"), Some(OsStr::new("kept")));
-    }
-
-    #[test]
-    fn xcode_git_with_a_command_line_tools_sdk_matches_prove() {
-        let authored = [("PATH", "/authored/bin"), ("AUTHORED", "kept")];
-        let launched = Ambient::new(authored.into_iter().chain([
-            (
-                GIT_EXEC_PATH,
-                "/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core",
-            ),
-            ("CPATH", "/usr/local/include"),
-            ("LIBRARY_PATH", "/usr/local/lib"),
-            (
-                "SDKROOT",
-                "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
-            ),
-            (
-                "MANPATH",
-                "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/share/man:\
-                 /Applications/Xcode.app/Contents/Developer/usr/share/man:",
-            ),
-        ]));
-
-        assert_eq!(
-            normalize(&launched).variables(),
-            normalize(&Ambient::new(authored)).variables()
-        );
     }
 
     #[test]
@@ -273,25 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn nondefault_developer_values_and_unrelated_git_exec_paths_remain_inputs() {
+    fn an_unrelated_git_exec_path_leaves_the_search_path_alone() {
         let ambient = Ambient::new([
             ("PATH", "/authored/bin"),
             (GIT_EXEC_PATH, "/custom/git-core"),
-            ("CPATH", "/custom/include"),
-            ("LIBRARY_PATH", "/custom/lib"),
-            ("SDKROOT", "/custom/sdk"),
-            ("MANPATH", "/custom/man"),
         ]);
 
         let normalized = normalize(&ambient);
         assert_eq!(normalized.get("PATH"), Some(OsStr::new("/authored/bin")));
         assert_eq!(normalized.get(GIT_EXEC_PATH), None);
-        for retained in ["CPATH", "LIBRARY_PATH", "SDKROOT", "MANPATH"] {
-            assert_eq!(
-                normalized.get(retained),
-                ambient.get(retained),
-                "{retained}"
-            );
-        }
     }
 }
