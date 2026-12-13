@@ -235,22 +235,18 @@ fn assert_seeded_principal_inputs_reach_room_authority(
         .seq;
     let authority = reader
         .read_with(|read| {
-            read.room_authority_page(
-                journal::FactPageStart::After(None),
-                horizon,
-                journal::FactReadBudget::RETAINED,
-            )
+            let positions = read.room_authority_positions(horizon)?;
+            read.facts_at(&positions, journal::FactReadBudget::RETAINED)
         })
         .expect("demo room authority reads");
     let sent = authority
-        .rows
         .iter()
         .filter_map(|envelope| envelope.fact.read::<body::SteerSent>())
         .map(|body| body.key)
         .collect::<Vec<_>>();
     assert!(sent.iter().any(|key| key == DEMO_FIRST_PRINCIPAL_KEY));
     assert!(sent.iter().any(|key| key == DEMO_SECOND_PRINCIPAL_KEY));
-    assert!(authority.rows.iter().any(|envelope| {
+    assert!(authority.iter().any(|envelope| {
         envelope
             .fact
             .read::<body::SteerLapsed>()

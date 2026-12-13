@@ -29,16 +29,10 @@ macro_rules! room_authority {
     };
 }
 
-pub(super) const ROOM_AUTHORITY_PAGE: &str = concat!(
+pub(super) const ROOM_AUTHORITY_POSITIONS: &str = concat!(
     room_authority!(),
-    "SELECT f.seq, f.kind, length(f.envelope), f.envelope FROM authority a \
-     JOIN fact_envelopes f ON f.seq = a.seq \
-     WHERE a.seq >= ?2 AND a.seq <= ?3 ORDER BY a.seq LIMIT ?4"
-);
-
-pub(super) const ROOM_AUTHORITY_REMAINING: &str = concat!(
-    room_authority!(),
-    "SELECT count(*) FROM authority WHERE seq >= ?2 AND seq <= ?3"
+    "SELECT a.seq FROM authority a JOIN fact_envelopes f ON f.seq = a.seq \
+     WHERE a.seq <= ?2 ORDER BY a.seq"
 );
 
 pub(super) fn probe_limit(budget: FactReadBudget) -> Result<i64, GuardError> {

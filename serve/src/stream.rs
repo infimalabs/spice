@@ -189,6 +189,7 @@ pub struct Source {
 struct ReadCounts {
     facts: AtomicUsize,
     heads: AtomicUsize,
+    room_positions: AtomicUsize,
 }
 
 impl Source {
@@ -367,6 +368,7 @@ impl Source {
                 .as_ref()
                 .map(|generation| generation.generation),
             catch_up: None,
+            room_positions: None,
             rows: self.rows,
             operator,
         };
@@ -544,20 +546,41 @@ impl Source {
         })
     }
 
+    /// Positions of every room-authority fact through `horizon`; computing
+    /// them spans all room history, so a subscription reads them once.
+    fn room_positions(&self, horizon: Seq) -> Result<Vec<Seq>, Failure> {
+        #[cfg(test)]
+        self.reads.room_positions.fetch_add(1, Ordering::Relaxed);
+        self.bus
+            .app_room_positions(horizon)
+            .map_err(|error| room_page_failed(&error))
+    }
+
+    /// One bounded room page from `positions`, the not yet delivered tail of
+    /// a subscription's room-authority positions through `horizon`.
     fn rooms(
         &self,
-        start: journal::FactPageStart,
+        positions: &[Seq],
         horizon: Seq,
     ) -> Result<Packed<wire::Envelope<wire::AnyFact>>, Failure> {
-        self.bus
-            .app_rooms(start, horizon, self.fact_budget()?)
-            .map_err(|error| {
-                Failure::Fault(Fault {
-                    class: FaultClass::Store,
-                    reason: "stream::room-page-failed".to_owned(),
-                    detail: error.to_string(),
-                })
-            })
+        let budget = self.fact_budget()?;
+        let page = &positions[..positions.len().min(budget.rows())];
+        let rows = self
+            .bus
+            .app_facts_at(page.to_vec(), budget)
+            .map_err(|error| room_page_failed(&error))?;
+        let overflow = positions
+            .get(rows.len())
+            .map(|&continuation| wire::Overflow {
+                omitted: u64::try_from(positions.len() - rows.len())
+                    .expect("a room position count fits in u64"),
+                continuation,
+            });
+        Ok(Packed {
+            rows,
+            overflow,
+            horizon,
+        })
     }
 
     fn heads(&self) -> Result<AppHeads, Failure> {
@@ -579,4 +602,17 @@ impl Source {
             self.reads.facts.load(Ordering::Relaxed),
         )
     }
+
+    #[cfg(test)]
+    fn room_position_reads(&self) -> usize {
+        self.reads.room_positions.load(Ordering::Relaxed)
+    }
+}
+
+fn room_page_failed(error: &bus::BusReadError) -> Failure {
+    Failure::Fault(Fault {
+        class: FaultClass::Store,
+        reason: "stream::room-page-failed".to_owned(),
+        detail: error.to_string(),
+    })
 }

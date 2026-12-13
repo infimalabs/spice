@@ -803,15 +803,23 @@ mod runtime {
             self.reader().app_facts(start, horizon, budget)
         }
 
-        /// Read one bounded page of current room-authority facts through a
-        /// captured horizon.
-        pub fn app_rooms(
+        /// Read the positions of current room-authority facts through a
+        /// captured horizon, in journal order.
+        pub fn app_room_positions(
             &self,
-            start: journal::FactPageStart,
             horizon: journal::crossing::Seq,
+        ) -> Result<Vec<journal::crossing::Seq>, BusReadError> {
+            self.reader().app_room_positions(horizon)
+        }
+
+        /// Read the facts at `positions`, in order, within `budget`.
+        pub fn app_facts_at(
+            &self,
+            positions: Vec<journal::crossing::Seq>,
             budget: journal::FactReadBudget,
-        ) -> Result<FactPage, BusReadError> {
-            self.reader().app_rooms(start, horizon, budget)
+        ) -> Result<Vec<journal::crossing::Envelope<journal::crossing::AnyFact>>, BusReadError>
+        {
+            self.reader().app_facts_at(positions, budget)
         }
 
         /// Read one bounded causal page directly through the thread index.
@@ -1011,11 +1019,16 @@ mod runtime {
             horizon: journal::crossing::Seq,
             answer: SyncSender<Result<FactPage, GuardError>>,
         },
-        AppRooms {
-            start: journal::FactPageStart,
+        AppRoomPositions {
             horizon: journal::crossing::Seq,
+            answer: SyncSender<Result<Vec<journal::crossing::Seq>, GuardError>>,
+        },
+        AppFactsAt {
+            positions: Vec<journal::crossing::Seq>,
             budget: journal::FactReadBudget,
-            answer: SyncSender<Result<FactPage, GuardError>>,
+            answer: SyncSender<
+                Result<Vec<journal::crossing::Envelope<journal::crossing::AnyFact>>, GuardError>,
+            >,
         },
         AppThread {
             position: journal::crossing::Seq,
@@ -1165,14 +1178,15 @@ mod runtime {
                     read.recent_lane_occupancy(horizon, journal::FactReadBudget::RETAINED)
                 }));
             }
-            JournalRead::AppRooms {
-                start,
-                horizon,
+            JournalRead::AppRoomPositions { horizon, answer } => {
+                let _ = answer.send(journal.read(|read| read.room_authority_positions(horizon)));
+            }
+            JournalRead::AppFactsAt {
+                positions,
                 budget,
                 answer,
             } => {
-                let _ = answer
-                    .send(journal.read(|read| read.room_authority_page(start, horizon, budget)));
+                let _ = answer.send(journal.read(|read| read.facts_at(&positions, budget)));
             }
             JournalRead::AppThread {
                 position,
