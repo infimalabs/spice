@@ -1219,7 +1219,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     };
     let key = format!("{:?}", (lane.worktree_root(), &preparation));
     let ambient = resident.ambient.clone();
-    match remote_step::step(resident.remote, key, move || {
+    match remote_step::step(resident.remote, key, None, move || {
         preparation.run(&lane, &ambient)
     })? {
         Err(error) if planning_capture && error.reason() == "git::claim-loose-commits" => {

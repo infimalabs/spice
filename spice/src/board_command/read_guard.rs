@@ -556,7 +556,7 @@ pub(super) fn publish_task_boundary(
         command.actor().clone(),
         resident.ambient.clone(),
     );
-    remote_step::step(resident.remote, key, move || {
+    remote_step::step(resident.remote, key, Some(command), move || {
         let phase = entry.workflow().phase.as_str();
         let parked = if park {
             spice::task_git::prepare_planning_free(&lane, &ambient, phase, opening.as_ref())

@@ -115,6 +115,46 @@ fn holder(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) -> Option<Actor> {
         .map(|claim| claim.actor.clone())
 }
 
+/// Name `task` for `seat` with the capture rule.
+fn capture_command(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    task: &TaskHandle,
+) -> wire::AdmittedCommand {
+    let lane = Actor::Lane(seat.lane);
+    let visible = board(bus, epoch, lane.clone());
+    let heads = at(&visible, task);
+    let capture: Name = "capture".parse().expect("claim rule");
+    fixture_command(
+        epoch,
+        lane,
+        CommandKind::ClaimWin,
+        vec![
+            statement_witness(heads),
+            workflow_witness(heads),
+            claim_witness(heads),
+            Witness::Eligibility {
+                rule: capture.clone(),
+            },
+            residency(&visible, seat),
+        ],
+        &ClaimWin {
+            rule: capture,
+            recovery: None,
+        },
+    )
+}
+
+fn resident_dispatch(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    resident: Option<Host<'_>>,
+) -> Outcome<CommandAnswer> {
+    dispatch_with_repository(bus, command, resident, &board::NextConfig::default(), None)
+        .expect("board command owns the fixture kind")
+}
+
 /// A resident's explicit claim first defers its remote Git preparation and
 /// records nothing. Another lane's command commits meanwhile. A finished step
 /// that is not this claim's own is left unconsumed while the claim waits on a
@@ -152,16 +192,7 @@ fn a_claim_records_only_with_its_own_remote_preparation() {
     let repository = Repository::discover(&root).expect("fixture repository resolves");
     let remote = RemoteSteps::default();
     let resident = Some(host(&repository).with_remote(&remote));
-    let claim = || {
-        dispatch_with_repository(
-            &bus,
-            &command,
-            resident,
-            &board::NextConfig::default(),
-            None,
-        )
-        .expect("board command owns claims")
-    };
+    let claim = || resident_dispatch(&bus, &command, resident);
 
     let before = bus.cursor().expect("cursor reads");
     let deferred = claim();
@@ -172,29 +203,10 @@ fn a_claim_records_only_with_its_own_remote_preparation() {
 
     // The allocator ranks `task` first for every lane, so the peer names its
     // own task.
-    let peer = Actor::Lane(seats[1].lane);
-    let visible = board(&bus, epoch, peer.clone());
-    let heads = at(&visible, &other);
-    let capture: Name = "capture".parse().expect("claim rule");
-    assert_committed(issue(
-        &bus,
-        epoch,
-        peer,
-        CommandKind::ClaimWin,
-        vec![
-            statement_witness(heads),
-            workflow_witness(heads),
-            claim_witness(heads),
-            Witness::Eligibility {
-                rule: capture.clone(),
-            },
-            residency(&visible, &seats[1]),
-        ],
-        &ClaimWin {
-            rule: capture,
-            recovery: None,
-        },
-    ));
+    assert_committed(
+        dispatch(&bus, &capture_command(&bus, epoch, &seats[1], &other))
+            .expect("board command owns claims"),
+    );
     let after_peer = bus.cursor().expect("cursor reads");
     assert_ne!(
         after_peer, before,
@@ -222,5 +234,81 @@ fn a_claim_records_only_with_its_own_remote_preparation() {
     assert_committed(claim());
     assert!(remote.take_unconsumed().is_none());
     assert_eq!(holder(&bus, epoch, &task), Some(lane));
+    clean(&root, bus);
+}
+
+/// While a completion's publication is pending, a command witnessing the task
+/// it publishes waits behind it, so nothing the push relies on can move before
+/// the completion records; an unrelated command still answers. Once the
+/// publication settles the completion records, and the held command runs
+/// against the board the completion left.
+#[test]
+fn a_pending_publication_holds_commands_on_its_task_until_it_settles() {
+    let (root, bus, epoch, seats) = fixture("remote-fence", 2);
+    let task = add_task_with_term(
+        &bus,
+        epoch,
+        "REMOTE-1kRemote5",
+        "Publish while an operator edits",
+        "/board/test",
+        Some("todo,review"),
+        &["the publication recorded"],
+    );
+    let other = add_task_with_term(
+        &bus,
+        epoch,
+        "REMOTE-1kRemote6",
+        "Edit while a publication waits",
+        "/board/test",
+        Some("todo,review"),
+        &["the operator was answered"],
+    );
+    claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
+    let (command, done) = done_command(&bus, epoch, &seats[0], &task);
+    let repository = Repository::discover(&root).expect("fixture repository resolves");
+    let remote = RemoteSteps::default();
+    let resident = Some(host(&repository).with_remote(&remote));
+
+    let deferred = task_done(&bus, &command, &done, resident);
+    let publication = remote
+        .take_deferred()
+        .unwrap_or_else(|| panic!("the completion defers its publication: {deferred:?}"));
+
+    let retitle = |task: &TaskHandle| {
+        let operator = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        fixture_command(
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            CommandKind::TaskEdit,
+            vec![statement_witness(at(&operator, task))],
+            &TaskEdit {
+                title: Some("Retitled during the publication".to_owned()),
+                ..only(task)
+            },
+        )
+    };
+    assert_committed(resident_dispatch(&bus, &retitle(&other), resident));
+    let after_unrelated = bus.cursor().expect("cursor reads");
+
+    let edit = retitle(&task);
+    let held = resident_dispatch(&bus, &edit, resident);
+    let hold = remote
+        .take_deferred()
+        .unwrap_or_else(|| panic!("the edit waits behind the publication: {held:?}"));
+    assert_eq!(bus.cursor().expect("cursor reads"), after_unrelated);
+
+    remote.offer(Finished::completion_of(&publication, Ok(published())));
+    assert_committed(task_done(&bus, &command, &done, resident));
+    assert!(remote.take_unconsumed().is_none());
+    assert_eq!(phase(&bus, epoch, &task), "review");
+
+    remote.offer(hold.run());
+    assert_committed(resident_dispatch(&bus, &edit, resident));
+    assert!(remote.take_deferred().is_none());
+    assert!(
+        remote
+            .take_unconsumed()
+            .is_some_and(|hold| hold.abandon().is_ok())
+    );
     clean(&root, bus);
 }

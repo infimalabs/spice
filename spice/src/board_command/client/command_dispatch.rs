@@ -26,6 +26,13 @@ pub(crate) fn dispatch_with_resources(
     profiles: OccupantProfiles<'_>,
     resources: Option<&resources::ResourceClaims>,
 ) -> Option<Outcome<CommandAnswer>> {
+    // A command witnessing what a pending publication relies on waits behind it.
+    if let Some(outcome) = repository
+        .and_then(|host| host.remote)
+        .and_then(|remote| remote.hold(command))
+    {
+        return Some(outcome);
+    }
     if let Some(outcome) = super::dispatch_preparation(bus, command, repository) {
         return Some(outcome);
     }

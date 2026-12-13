@@ -161,7 +161,7 @@ pub(in crate::board_command) fn stage_automatic(
     let parked = task_parked_commits(snapshot, selected.born()).cloned();
     let key = format!("{:?}", (lane_repository.worktree_root(), &parked));
     let ambient = repository.ambient.clone();
-    let git = remote_step::step(repository.remote, key, move || {
+    let git = remote_step::step(repository.remote, key, None, move || {
         spice::task_git::prepare_task_claim(&lane_repository, &ambient, parked.as_ref())
     })?
     .map_err(task_git_outcome)?;
