@@ -466,11 +466,7 @@ pub fn prepare_explicit_claim(
         || Ok(()),
         |_| Ok(()),
     )?;
-    Ok(ClaimPreparation {
-        boundary,
-        restore: None,
-        uncarried: None,
-    })
+    Ok(ClaimPreparation::observed(boundary))
 }
 /// Claim-side Git work prepared before the guarded claim fact commits.
 #[derive(Debug)]
@@ -491,6 +487,17 @@ struct ParkedRestore {
 }
 
 impl ClaimPreparation {
+    /// A preparation that only observed `boundary`, restoring no parked work,
+    /// so a refused claim leaves nothing on the lane to undo.
+    #[must_use]
+    pub const fn observed(boundary: GitBoundary) -> Self {
+        Self {
+            boundary,
+            restore: None,
+            uncarried: None,
+        }
+    }
+
     /// What the claim did with the task's parked commits, when it had any.
     #[must_use]
     pub fn transplant(&self) -> Option<&wire::intent::ClaimTransplant> {

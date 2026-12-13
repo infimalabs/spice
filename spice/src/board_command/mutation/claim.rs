@@ -1,4 +1,6 @@
 use super::*;
+mod preparation;
+use preparation::{Preparation, displaced_holder};
 
 /// One decided claim and the board snapshot it was decided against.
 ///
@@ -1193,51 +1195,20 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
         return Ok(None);
     };
     let lane = task_repository(snapshot, command, &resident)?;
-    let ambient = resident.ambient;
     let parked = task_parked_commits(snapshot, selected.born());
-    let result = match possession {
-        // Capture adopts loose commits only into implementation; a planning
-        // deliverable takes the allocator's clean boundary instead.
-        Possession::Capture if parked.is_none() && !planning::planning_deliverable(selected) => {
-            spice::task_git::prepare_explicit_claim(&lane, ambient).map(|prepared| ClaimGit {
-                boundary: prepared.boundary.clone(),
-                prepared: Some(prepared),
-            })
-        }
-        Possession::Capture if parked.is_none() => {
-            match spice::task_git::prepare_task_claim(&lane, ambient, None) {
-                Err(error) if error.reason() == "git::claim-loose-commits" => {
-                    planning::admit_capture(selected)?;
-                    return Err(task_git_outcome(error));
-                }
-                result => result.map(|prepared| ClaimGit {
-                    boundary: prepared.boundary.clone(),
-                    prepared: Some(prepared),
-                }),
-            }
-        }
-        Possession::Steal => match stolen_work(resident, snapshot, selected) {
-            Ok(Some(work)) => spice::task_git::prepare_task_claim(&lane, ambient, Some(&work)),
-            Ok(None) => spice::task_git::prepare_explicit_claim(&lane, ambient),
-            Err(reason) => {
-                spice::task_git::prepare_explicit_claim(&lane, ambient).map(|mut prepared| {
-                    prepared.uncarried = Some(reason);
-                    prepared
-                })
-            }
-        }
-        .map(|prepared| ClaimGit {
-            boundary: prepared.boundary.clone(),
-            prepared: Some(prepared),
-        }),
+    // Capture adopts loose commits only into implementation; a planning
+    // deliverable takes the allocator's clean boundary instead.
+    let planning_capture = possession == Possession::Capture
+        && parked.is_none()
+        && planning::planning_deliverable(selected);
+    let preparation = match possession {
+        Possession::Capture if parked.is_none() && !planning_capture => Preparation::Adopt,
+        Possession::Steal => Preparation::Steal(displaced_holder(resident, snapshot, selected)),
         Possession::Next | Possession::Capture | Possession::Join => {
-            spice::task_git::prepare_task_claim(&lane, ambient, parked).map(|prepared| ClaimGit {
-                boundary: prepared.boundary.clone(),
-                prepared: Some(prepared),
-            })
+            Preparation::Task(parked.cloned())
         }
         Possession::Recover | Possession::RecoverSteal => {
-            let lane = Host::new(&lane, ambient);
+            let lane = Host::new(&lane, resident.ambient);
             return recovery_git_boundary(lane, command, selected).map(|boundary| {
                 Some(ClaimGit {
                     boundary,
@@ -1246,37 +1217,24 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             });
         }
     };
-    result.map(Some).map_err(task_git_outcome)
-}
-
-/// The displaced holder's unpublished commits and dirty work, copied from its
-/// lane for a steal to replay; `Err` names why none could be carried.
-fn stolen_work(
-    resident: Host<'_>,
-    snapshot: &ValidatedSnapshot,
-    selected: &Entry,
-) -> Result<Option<wire::body::TaskParkedCommits>, String> {
-    let Some(victim) = selected.displaced_by_steal() else {
-        return Ok(None);
-    };
-    let Some(won) = snapshot
-        .facts
-        .at(victim.claimed())
-        .and_then(|envelope| envelope.fact.read::<body::ClaimWon>())
-    else {
-        return Ok(None);
-    };
-    let Some(row) = snapshot
-        .answer
-        .residency
-        .body
-        .lanes
-        .iter()
-        .find(|row| row.lane == won.lane)
-    else {
-        return Ok(None);
-    };
-    crate::board_command::copy_holder_work(resident, &row.worktree, won.git.as_ref())
+    let key = format!("{:?}", (lane.worktree_root(), &preparation));
+    let ambient = resident.ambient.clone();
+    match remote_step::step(resident.remote, key, move || {
+        preparation.run(&lane, &ambient)
+    })? {
+        Err(error) if planning_capture && error.reason() == "git::claim-loose-commits" => {
+            planning::admit_capture(selected)?;
+            Err(task_git_outcome(error))
+        }
+        result => result
+            .map(|prepared| {
+                Some(ClaimGit {
+                    boundary: prepared.boundary.clone(),
+                    prepared: Some(prepared),
+                })
+            })
+            .map_err(task_git_outcome),
+    }
 }
 
 fn recovery_git_boundary(

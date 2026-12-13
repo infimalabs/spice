@@ -110,6 +110,19 @@ impl Finished {
             result: StepResult::Completion(result),
         }
     }
+
+    /// The same claim step's result replaced by `result`, as a test's remote
+    /// would have produced it.
+    #[cfg(test)]
+    pub(crate) fn claim_of(
+        step: &Step,
+        result: Result<spice::task_git::ClaimPreparation, spice::task_git::Error>,
+    ) -> Self {
+        Self {
+            key: step.key.clone(),
+            result: StepResult::Claim(result),
+        }
+    }
 }
 
 pub(crate) enum StepResult {
