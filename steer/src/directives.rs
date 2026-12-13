@@ -226,6 +226,9 @@ pub struct Ledger {
     order: Vec<Key>,
     directives: BTreeMap<Key, Directive>,
     identities: BTreeMap<CanonicalUuid, Key>,
+    /// Each recipient's live directives by journal position, so what a lane
+    /// owes is read without visiting retired history or other recipients.
+    live: BTreeMap<Actor, BTreeMap<usize, Key>>,
 }
 
 impl Ledger {
@@ -307,13 +310,11 @@ impl Ledger {
     /// Each publication answers as exactly one directive at every urgency.
     #[must_use]
     pub fn pending(&self, lane: CanonicalUuid) -> Vec<&Directive> {
-        let recipient = Actor::Lane(lane);
-        self.order
-            .iter()
+        self.live
+            .get(&Actor::Lane(lane))
+            .into_iter()
+            .flat_map(BTreeMap::values)
             .filter_map(|key| self.directives.get(key))
-            .filter(|directive| {
-                directive.recipient == recipient && directive.disposition == Disposition::Live
-            })
             .collect()
     }
 
@@ -547,6 +548,16 @@ impl Ledger {
             .expect("validated directive remains present");
         directive.disposition = Disposition::Live;
         directive.expires = body.expires;
+        let recipient = directive.recipient.clone();
+        let position = self
+            .order
+            .iter()
+            .position(|placed| *placed == key)
+            .expect("a standing directive keeps its journal position");
+        self.live
+            .entry(recipient)
+            .or_default()
+            .insert(position, key);
         Ok(())
     }
 
@@ -618,14 +629,32 @@ impl Ledger {
             });
         }
         directive.disposition = disposition;
+        let recipient = directive.recipient.clone();
+        self.unlive(&recipient, key);
         Ok(())
     }
 
     fn place(&mut self, directive: Directive) {
+        if directive.disposition == Disposition::Live {
+            self.live
+                .entry(directive.recipient.clone())
+                .or_default()
+                .insert(self.order.len(), directive.key.clone());
+        }
         self.order.push(directive.key.clone());
         self.identities
             .insert(directive.directive, directive.key.clone());
         self.directives.insert(directive.key.clone(), directive);
+    }
+
+    /// Drop one key from its recipient's live standing.
+    fn unlive(&mut self, recipient: &Actor, key: &Key) {
+        if let Some(live) = self.live.get_mut(recipient) {
+            live.retain(|_, standing| standing != key);
+            if live.is_empty() {
+                self.live.remove(recipient);
+            }
+        }
     }
 }
 
