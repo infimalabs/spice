@@ -248,9 +248,10 @@ Beside it, **Steer**, **Task**, **Plan**, and **Design** hang as tabs matching
 **Draft** and **Help**; the pressed one wears its kind's accent: Steer neutral,
 Task green, Plan blue, Design plum.
 
-Choosing the launcher, a destination, its shortcut, or a quote expands that
-same composer into a full-height sheet: writing, the reserved action row, then
-**Principals** and the independently scrolling personal inbox. CREATE, SEND
+Choosing the launcher, a destination, its shortcut, a quote, or two quick
+Escape presses from a team composer expands that same composer into a
+full-height sheet: writing, the reserved action row, then **Principals** and
+the independently scrolling personal inbox. CREATE, SEND
 and FULL SEND use the same 72px circular control and material as team SEND.
 One shared
 page veil dims Chat beneath either side view and remains until the last closes;

@@ -13,6 +13,9 @@ above an open composer.
 Escape, **Close**, or the veil dismiss only the sheet, and focus returns to its
 opener while that opener can still take it. Repeated separate Escape presses
 toggle Help at the top level; held-key repeats and IME composition do not.
+From a team composer, a second separate Escape within 400ms of the one that
+opened Help instead closes Help at once and opens and focuses the global
+composer, leaving the team composer's draft as it was.
 An active sidebar, menu, composer or native modal takes Escape first, without
 opening Help on the same event. `?` typed into a field, pressed with Command,
 Control or Alt, or pressed over another native modal does nothing, so the image
@@ -37,6 +40,9 @@ resident's error and offer Retry.
 
 In the managed browser, toggle Help with separate Escape presses at the top
 level, including from an inline text field without changing its contents.
+From a team composer with a draft, two quick separate Escape presses must open
+and focus the global composer with Help closed and the draft unchanged; a held
+Escape, an IME-composing Escape and a slow second press must only toggle Help.
 Check that Escape first dismisses an open sidebar, menu, composer or image
 viewer without opening Help on that event. Open the sheet with `?` and with
 the control, including over an open sidebar; Escape, **Close** and the veil

@@ -51,13 +51,8 @@ the task room. Authentication normalization replaces rather than pushes.
 
 ## Keyboard help
 
-Toggle the [help sheet](MENU.md#keyboard-help) with separate Escape presses at
-the top level, including from an inline text field without altering its
-contents. Escape must first dismiss any sidebar, menu, composer or image viewer,
-without opening Help on that event. Open Help with `?` and with the control,
-including over an open sidebar; Escape, **Close** and the veil close only Help.
-Check focus return, each place link, held-key/IME suppression, and light, dark,
-desktop and 390px phone layouts without horizontal overflow or console errors.
+Run the [keyboard help checks](MENU.md#keyboard-help): they own the Escape,
+`?`, double-Escape handoff, focus-return and layout cases for the help sheet.
 
 ## Pass decisions
 
