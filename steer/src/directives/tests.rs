@@ -11,6 +11,7 @@ use wire::{Actor, CanonicalUuid, Disposition, Instant, Media};
 
 const ROOT: &str = "1kJK6N3Rx";
 const SECOND: &str = "1kJK6M0Vx";
+const THIRD: &str = "1kJK6L0Vx";
 const LANE: &str = "018f82d4-6f59-7d06-92e3-bce913116302";
 const ELSEWHERE: &str = "018f82d4-6f59-7d06-92e3-bce913116303";
 const EXPIRES: &str = "2026-08-01T07:07:19.000Z";
@@ -482,6 +483,56 @@ fn recovery_restores_only_the_exact_lapsed_directive_without_losing_payload() {
         .absorb(Steering::Acked(&acked(ROOT)))
         .expect("the recovered directive can retire normally");
     assert_eq!(ledger.disposition(&key(ROOT)), Some(Disposition::Acked));
+}
+
+#[test]
+fn a_recovered_directive_returns_to_its_journal_place_among_live_steering() {
+    let mut ledger = Ledger::new();
+    ledger
+        .absorb(Steering::Sent(&sent(ROOT)))
+        .expect("first sent");
+    let mut aside = sent(THIRD);
+    aside.recipient = Actor::Lane(elsewhere());
+    ledger
+        .absorb(Steering::Sent(&aside))
+        .expect("other lane sent");
+    ledger
+        .absorb(Steering::Sent(&sent(SECOND)))
+        .expect("second sent");
+    ledger
+        .absorb(Steering::Lapsed(&SteerLapsed {
+            key: ROOT.to_owned(),
+            recipient: Actor::Lane(lane()),
+            expires: expires(),
+        }))
+        .expect("first lapses");
+    let keys = |ledger: &Ledger| {
+        ledger
+            .pending(lane())
+            .into_iter()
+            .map(|directive| directive.key().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&ledger), [SECOND]);
+
+    ledger
+        .absorb(Steering::Recovered(&SteerRecovered {
+            directive: directive(ROOT),
+            key: ROOT.to_owned(),
+            recipient: Actor::Lane(lane()),
+            lapsed_at: expires(),
+            expires: "2026-08-01T08:07:19.000Z"
+                .parse()
+                .expect("recovery instant"),
+        }))
+        .expect("first recovers");
+    assert_eq!(keys(&ledger), [ROOT, SECOND]);
+
+    ledger
+        .absorb(Steering::Acked(&acked(SECOND)))
+        .expect("second acked");
+    assert_eq!(keys(&ledger), [ROOT]);
+    assert_eq!(ledger.pending(elsewhere()).len(), 1);
 }
 
 /// A missed acknowledgment is a diagnostic, never a retirement. Its key is

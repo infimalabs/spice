@@ -109,15 +109,20 @@ impl Ledger {
         facts: impl IntoIterator<Item = &'a wire::Envelope<wire::AnyFact>>,
     ) -> Result<(), ReplayError> {
         let order_len = self.order.len();
+        let mut live = None;
         let mut originals = BTreeMap::<Key, Option<Directive>>::new();
         for envelope in facts {
             if let Some(key) = affected_key(envelope) {
+                live.get_or_insert_with(|| self.live.clone());
                 originals
                     .entry(key.clone())
                     .or_insert_with(|| self.directives.get(&key).cloned());
             }
             if let Err(error) = self.apply_envelope(envelope) {
                 self.order.truncate(order_len);
+                if let Some(live) = live {
+                    self.live = live;
+                }
                 for (key, original) in originals {
                     match original {
                         Some(directive) => {
