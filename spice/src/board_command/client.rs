@@ -41,14 +41,7 @@ pub(crate) fn run(
     ambient: &Ambient,
 ) -> Outcome<CommandAnswer> {
     match discover_repository() {
-        Ok(repository) => dispatch_client(
-            Host {
-                repository: &repository,
-                ambient,
-            },
-            contract,
-            matches,
-        ),
+        Ok(repository) => dispatch_client(Host::new(&repository, ambient), contract, matches),
         Err(outcome) => outcome,
     }
 }
@@ -65,13 +58,7 @@ pub(crate) fn run_at(
 /// Execute `task next`, keeping the empty-drain readout beside the outcome.
 pub(crate) fn run_task_next(contract: &Contract, ambient: &Ambient) -> TaskNext {
     match discover_repository() {
-        Ok(repository) => client_next(
-            Host {
-                repository: &repository,
-                ambient,
-            },
-            contract,
-        ),
+        Ok(repository) => client_next(Host::new(&repository, ambient), contract),
         Err(outcome) => TaskNext {
             outcome,
             drain: None,

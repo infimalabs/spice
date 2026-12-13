@@ -147,6 +147,9 @@ enum CommandDispatch {
         effects: CommandEffects,
     },
     Launch(CommandLaunch),
+    /// A board command waits on its remote Git step; the live loop runs the
+    /// step and dispatches the command again with its result.
+    Remote(crate::board_command::Step),
 }
 
 struct CommandLaunch {

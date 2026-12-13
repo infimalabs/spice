@@ -10,11 +10,13 @@ use spice::repository::Repository;
 use super::*;
 
 /// The repository a resident command addresses, paired with the process
-/// environment its client and Git reads see.
+/// environment its client and Git reads see, and, on the resident's live
+/// loop, the remote steps its fetching and pushing Git work defers to.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Host<'a> {
     pub(crate) repository: &'a Repository,
     pub(crate) ambient: &'a Ambient,
+    pub(crate) remote: Option<&'a crate::board_command::RemoteSteps>,
 }
 
 impl<'a> Host<'a> {
@@ -22,6 +24,15 @@ impl<'a> Host<'a> {
         Self {
             repository,
             ambient,
+            remote: None,
+        }
+    }
+
+    /// This host with its remote Git work deferred to `remote`.
+    pub(crate) const fn with_remote(self, remote: &'a crate::board_command::RemoteSteps) -> Self {
+        Self {
+            remote: Some(remote),
+            ..self
         }
     }
 }

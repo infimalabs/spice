@@ -182,10 +182,7 @@ impl JoiningFixture {
 
     pub(crate) fn joining(&self) -> Joining<'_> {
         Joining {
-            host: Host {
-                repository: &self.repository,
-                ambient: &self.ambient,
-            },
+            host: Host::new(&self.repository, &self.ambient),
             resources: &self.resources,
         }
     }
@@ -199,7 +196,10 @@ mod progress;
 use progress::*;
 pub(crate) mod ownership;
 mod read_guard;
+pub(crate) use read_guard::task_git_outcome;
 use read_guard::*;
+mod remote_step;
+pub(crate) use remote_step::{Finished, RemoteSteps, Step};
 mod room;
 use room::room_post;
 pub(crate) use room::{

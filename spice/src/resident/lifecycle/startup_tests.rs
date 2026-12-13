@@ -23,7 +23,8 @@ fn resident_startup_leaves_a_vacant_drain_org_idle_without_work() {
     };
     let lane_runtime = fixture.lane_runtime(&bus, &capabilities, &discovery);
     let mut runtime = Runtime::new(&surface.config.lane);
-    let mut launches = super::super::launch_runtime::Runtime::new();
+    let mut launches =
+        super::super::launch_runtime::Runtime::new().expect("the remote worker starts");
     let mut seats = Seats::new();
     let mut diagnostic = Vec::new();
 
@@ -82,7 +83,8 @@ fn a_lane_whose_occupant_never_starts_parks_while_the_resident_keeps_serving() {
         profiles: None,
     };
     let mut runtime = Runtime::new(&surface.config.lane);
-    let mut launches = super::super::launch_runtime::Runtime::new();
+    let mut launches =
+        super::super::launch_runtime::Runtime::new().expect("the remote worker starts");
     let now = current_instant().expect("fixture instant reads");
     // A supervisor that published `failed` answers as a store-class fault, yet
     // only this lane's occupant failed.

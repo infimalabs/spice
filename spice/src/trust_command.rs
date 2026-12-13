@@ -245,10 +245,7 @@ pub(crate) fn report(
         Ok(repository) => repository,
         Err(outcome) => return outcome,
     };
-    let host = crate::command_client::Host {
-        repository: &repository,
-        ambient,
-    };
+    let host = crate::command_client::Host::new(&repository, ambient);
     match crate::command_client::execute_typed(
         host,
         contract,
@@ -296,10 +293,7 @@ pub(crate) fn show_report(
         Ok(repository) => repository,
         Err(outcome) => return outcome,
     };
-    let host = crate::command_client::Host {
-        repository: &repository,
-        ambient,
-    };
+    let host = crate::command_client::Host::new(&repository, ambient);
     let answer = match show(host, contract, &digest) {
         Ok(answer) => answer,
         Err(outcome) => return outcome,
@@ -476,10 +470,7 @@ pub(crate) fn rule(
     } else {
         // Revoke rejects a pended request or withdraws a grant, so it
         // witnesses whichever standing the digest holds now.
-        let host = crate::command_client::Host {
-            repository: &repository,
-            ambient,
-        };
+        let host = crate::command_client::Host::new(&repository, ambient);
         let board = match crate::board_command::current_board(host, wire::intent::BoardRead::Trust)
         {
             Ok(board) => board,

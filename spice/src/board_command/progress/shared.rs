@@ -50,19 +50,11 @@ pub(super) fn task_done_shared(
         Ok(origin) => origin,
         Err(outcome) => return outcome,
     };
-    let phase_name = phase.as_str();
-    let parked = if gate::lacks_commit_authority(phase_name) {
-        match release::prepare_release(snapshot, command, claimed, repository, Some(phase_name)) {
-            Ok(parked) => parked,
+    let CompletionGit { parked, published } =
+        match publish_task_boundary(repository, snapshot, command, entry, true) {
+            Ok(git) => git,
             Err(outcome) => return outcome,
-        }
-    } else {
-        None
-    };
-    let published = match publish_task_boundary(repository, snapshot, command, entry) {
-        Ok(published) => published,
-        Err(outcome) => return rollback_release(parked, outcome),
-    };
+        };
     let arrival = body::TaskArrived {
         task: entry.born().clone(),
         operation: Some(operation),
@@ -194,7 +186,7 @@ struct SharedCommit<'a> {
     entry: &'a Entry,
     /// The placement the round's closing arrival commits.
     placement: Option<&'a super::placement::ClosePlacement>,
-    parked: Option<spice::task_git::ParkedRelease<'a>>,
+    parked: Option<spice::task_git::ParkedRelease>,
     released_by: PendingFact,
     status: String,
     next: Option<Box<str>>,

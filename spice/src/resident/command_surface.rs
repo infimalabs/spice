@@ -83,6 +83,8 @@ pub(super) struct Surface<'a> {
     /// Retained session profiles a nudge scores, once message startup
     /// restores them.
     profiles: OnceLock<Arc<Mutex<message_surface::MessageState>>>,
+    /// The remote Git step each live dispatch consumes or defers.
+    remote: crate::board_command::RemoteSteps,
 }
 
 pub(super) struct Runtimes<'a> {
@@ -132,15 +134,13 @@ impl<'a> Surface<'a> {
             topic_tree: crate::board_command::topic_tree::TopicTree::shared(paths.data.clone()),
             resources,
             profiles: OnceLock::new(),
+            remote: crate::board_command::RemoteSteps::default(),
         }
     }
 
     /// This resident's repository with the environment its Git reads see.
     pub(super) fn host(&self) -> crate::command_client::Host<'a> {
-        crate::command_client::Host {
-            repository: self.repository,
-            ambient: &self.config.ambient,
-        }
+        crate::command_client::Host::new(self.repository, &self.config.ambient)
     }
 
     /// What an invitation join decides against: this resident's repository
@@ -258,14 +258,14 @@ impl<'a> Surface<'a> {
         if let Some(outcome) = crate::board_command::dispatch_with_resources(
             self.bus,
             command,
-            Some(crate::command_client::Host {
-                repository: self.repository,
-                ambient: &self.config.ambient,
-            }),
+            Some(self.host().with_remote(&self.remote)),
             &self.config.allocation,
             self.profiles.get().map(AsRef::as_ref),
             Some(self.resources),
         ) {
+            if let Some(step) = self.remote.take_deferred() {
+                return CommandDispatch::Remote(step);
+            }
             // The board command has already committed. Reconciliation only
             // restores advisory claim possessions and cannot replace its reply.
             let _ = self.resources.restore(self.bus, Some(self.repository));
@@ -285,6 +285,32 @@ impl<'a> Surface<'a> {
                 None,
             ),
         )))
+    }
+
+    /// Dispatch a command again with the remote step its last pass deferred.
+    /// A pass that no longer consumes the result abandons it, restoring any
+    /// Git state the step prepared for a write that did not happen.
+    pub(super) fn dispatch_finished(
+        &self,
+        seats: &mut Seats,
+        command: &wire::AdmittedCommand,
+        finished: crate::board_command::Finished,
+    ) -> CommandDispatch {
+        self.remote.offer(finished);
+        let dispatched = self.replay(seats, command).map_or_else(
+            || self.dispatch_fresh(seats, command),
+            CommandDispatch::ordinary,
+        );
+        match self
+            .remote
+            .take_unconsumed()
+            .map(crate::board_command::Finished::abandon)
+        {
+            Some(Err(error)) => {
+                CommandDispatch::ordinary(crate::board_command::task_git_outcome(error))
+            }
+            Some(Ok(())) | None => dispatched,
+        }
     }
 
     fn dispatch_lane(
@@ -525,10 +551,10 @@ impl<'a> Surface<'a> {
                         self.bus,
                         command,
                         defer,
-                        Some(crate::command_client::Host {
-                            repository: self.repository,
-                            ambient: &self.config.ambient,
-                        }),
+                        Some(crate::command_client::Host::new(
+                            self.repository,
+                            &self.config.ambient,
+                        )),
                         &self.config.steering,
                     );
                     (outcome, stopped.into_iter().collect())

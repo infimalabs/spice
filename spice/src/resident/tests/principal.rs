@@ -607,7 +607,9 @@ fn the_door_admits_each_command_under_the_roles_its_predecessor_left() {
         match command_under(kind, &body, Actor::Principal(bootstrap), id, &roles) {
             Ok(command) => match surface.dispatch_fresh(&mut seats, &command) {
                 CommandDispatch::Complete { outcome, .. } => outcome,
-                CommandDispatch::Launch(_) => panic!("a principal command launches nothing"),
+                CommandDispatch::Launch(_) | CommandDispatch::Remote(_) => {
+                    panic!("a principal command launches nothing and waits on no remote")
+                }
             },
             Err(wire::CommandRejection::Refusal(refusal)) => Outcome::Refusal(refusal),
             Err(other) => panic!("expected admission or refusal, got {other:?}"),

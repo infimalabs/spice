@@ -140,13 +140,13 @@ fn deferral_transition(
     })
 }
 
-fn prepare_deferral_release<'a>(
+fn prepare_deferral_release(
     snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     entry: &Entry,
-    repository: Option<Host<'a>>,
+    repository: Option<Host<'_>>,
     releases_claim: bool,
-) -> Result<Option<spice::task_git::ParkedRelease<'a>>, Outcome<CommandAnswer>> {
+) -> Result<Option<spice::task_git::ParkedRelease>, Outcome<CommandAnswer>> {
     let Some(resident) = repository.filter(|_| releases_claim) else {
         return Ok(None);
     };

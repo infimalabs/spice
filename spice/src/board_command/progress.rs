@@ -173,14 +173,11 @@ pub(super) fn task_done(
         Ok(origin) => origin,
         Err(outcome) => return outcome,
     };
-    let parked = match release::for_completion(&snapshot, command, entry, repository) {
-        Ok(parked) => parked,
-        Err(outcome) => return outcome,
-    };
-    let published = match publish_task_boundary(repository, &snapshot, command, entry) {
-        Ok(published) => published,
-        Err(outcome) => return rollback_release(parked, outcome),
-    };
+    let CompletionGit { parked, published } =
+        match publish_task_boundary(repository, &snapshot, command, entry, true) {
+            Ok(git) => git,
+            Err(outcome) => return outcome,
+        };
     let carried = carries_claim(
         transition.kind(),
         &transition.next().flow,
@@ -242,7 +239,7 @@ fn commit_done(
     bus: &Bus,
     write: JournalWrite,
     answer: wire::intent::TaskAnswer,
-    parked: Option<spice::task_git::ParkedRelease<'_>>,
+    parked: Option<spice::task_git::ParkedRelease>,
 ) -> Outcome<CommandAnswer> {
     let answer = CommandAnswer::Task(Box::new(answer));
     match parked {
@@ -1155,7 +1152,7 @@ fn prepare_review(
     };
     let parent = wire::TaskProvenance::Task(entry.born().clone());
     let origin = resolve_creation_origin(None, command.actor(), &snapshot, Some(parent), false)?;
-    let git = publish_task_boundary(repository, &snapshot, command, entry)?;
+    let git = publish_task_boundary(repository, &snapshot, command, entry, false)?.published;
     let creation = review_followup_creation(bus, command, &snapshot, review)?;
     Ok(PreparedReview {
         entry: entry.clone(),

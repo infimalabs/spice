@@ -60,7 +60,8 @@ fn a_pending_launch_survives_refused_wakes_and_commits_before_dark() {
         .expect("test runtime builds")
         .block_on(async {
             let mut lifecycle = lifecycle::Runtime::new(&startup.config.lane);
-            let mut launches = super::super::super::launch_runtime::Runtime::new();
+            let mut launches = super::super::super::launch_runtime::Runtime::new()
+                .expect("the remote worker starts");
             let mut diagnostic = Vec::new();
             command_surface
                 .reconcile_lifecycle(&mut lifecycle, &mut seats, &mut launches, &mut diagnostic)
@@ -72,7 +73,7 @@ fn a_pending_launch_survives_refused_wakes_and_commits_before_dark() {
             assert_eq!(lane_row(&bus, &fixture).occupant, None);
             assert_eq!(kicked(), None, "nothing kicks a lane before its start");
 
-            assert_pending_wakes_are_request_local(
+            let mut controls = assert_pending_wakes_are_request_local(
                 &fixture,
                 &bus,
                 &command_surface,
@@ -87,6 +88,7 @@ fn a_pending_launch_survives_refused_wakes_and_commits_before_dark() {
                 &mut seats,
                 &mut lifecycle,
                 &mut launches,
+                &mut controls,
                 &mut diagnostic,
             )
             .await
@@ -140,7 +142,7 @@ async fn assert_pending_wakes_are_request_local(
     seats: &mut Seats,
     lifecycle: &mut lifecycle::Runtime,
     launches: &mut super::super::super::launch_runtime::Runtime,
-) {
+) -> super::super::control_dispatch::Controls {
     let (server, control) = command_server(fixture, bus).await;
     let address = server.local_addr().expect("command address reads");
     let (shutdown, stopped) = oneshot::channel();
@@ -188,6 +190,7 @@ async fn assert_pending_wakes_are_request_local(
     client.await.expect("command client finishes");
     let _ = shutdown.send(());
     serving.await.expect("server joins").expect("server stops");
+    controls
 }
 
 async fn command_server(
