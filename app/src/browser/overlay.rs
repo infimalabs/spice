@@ -70,6 +70,11 @@ fn dismiss_topmost() -> bool {
     true
 }
 
+/// Whether a dismissible overlay has priority over an unclaimed Escape.
+pub(super) fn escape_owner_active() -> bool {
+    ESCAPE.with_borrow(|stack| !stack.active.is_empty())
+}
+
 /// Own Escape while `active`; the latest `dismiss` runs on the owner's turn.
 #[hook]
 pub(super) fn use_escape_owner(active: bool, dismiss: Callback<()>) {

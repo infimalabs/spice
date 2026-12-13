@@ -9,15 +9,15 @@
 //!
 //! Presentation reuses the sidebar's vocabulary: the sheet and veil fade
 //! together after the modal opens, the fade's real end closes it, and focus
-//! returns to the opener only while that opener can still take it. Escape,
-//! Close, and the veil dismiss only this sheet, except that a second separate
-//! Escape soon after a team composer's Escape opened it hands over to the
-//! global composer. A key never summons it over another native modal, so image
-//! viewing and annotation keep ownership of the keys; the composer's own `?`
-//! segment is an explicit press and opens it above the expanded composer too.
+//! returns to the opener only while that opener can still take it. Escape
+//! gives active overlays first refusal. In a team editor, two quick presses
+//! open the global composer directly; a lone press opens Help after the
+//! gesture window. A key never summons Help over another native modal.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+
+use gloo_timers::callback::Timeout;
 
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
@@ -38,23 +38,22 @@ pub(super) struct HelpProps {
 
 /// What a [`HelpTrigger`] needs from its [`Help`]: whether the sheet is
 /// shown, and how to open it from the pressed control. The global composer
-/// reads `handoffs` to open on each double Escape from a team composer.
+/// reads `handoffs` to open on each double Escape from a team editor.
 #[derive(Clone, PartialEq)]
 struct HelpControl {
     shown: bool,
-    open: Callback<Summons>,
+    open: Callback<Option<web_sys::Element>>,
     handoffs: u64,
 }
 
-/// Where Help was opened from and, for an Escape in a team composer, when.
-struct Summons {
-    opener: Option<web_sys::Element>,
-    lane_escape: Option<f64>,
+/// A first Escape waiting for a second press in the same team editor.
+struct PendingEscape {
+    editor: web_sys::Element,
+    pressed: f64,
+    _deadline: Timeout,
 }
 
-/// A second separate Escape this soon after one that opened Help from a team
-/// composer opens the global composer instead of only closing Help.
-const COMPOSE_HANDOFF_MILLIS: f64 = 400.0;
+const COMPOSE_HANDOFF_MILLIS: u32 = 400;
 
 const DIALOG_ID: &str = "app-help-dialog";
 const HEADING_ID: &str = "app-help-heading";
@@ -232,97 +231,107 @@ fn summons(event: &web_sys::KeyboardEvent, document: &web_sys::Document) -> bool
 }
 
 /// The element a summons came from, when focus rests on a real control.
-fn focused_opener() -> Option<web_sys::Element> {
-    let document = web_sys::window()?.document()?;
+fn focused_opener(document: &web_sys::Document) -> Option<web_sys::Element> {
     let active = document.active_element()?;
     let body = document.body().map(web_sys::Element::from);
     (Some(&active) != body.as_ref()).then_some(active)
 }
 
-/// Listen after document-level shortcut and dismissal handlers. Only an
-/// unconsumed top-level Escape falls through to Help.
+/// Listen after the dismissal stack. Resolve the team-editor gesture before
+/// opening either layer, so Help never owns the second press.
 #[hook]
-fn use_summons(open: Callback<Summons>) {
-    let current = use_mut_ref(|| open.clone());
-    *current.borrow_mut() = open;
+fn use_summons(open: Callback<Option<web_sys::Element>>, compose: Callback<()>) {
+    let current = use_mut_ref(|| (open.clone(), compose.clone()));
+    *current.borrow_mut() = (open, compose);
     use_effect_with((), move |()| {
         let registration = web_sys::window().and_then(|window| {
-            let observed = window.document()?;
-            let key = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
+            let document = window.document()?;
+            let pending = Rc::new(RefCell::new(None));
+            let key = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new({
+                let pending = Rc::clone(&pending);
                 move |event: web_sys::KeyboardEvent| {
-                    if summons(&event, &observed) {
-                        event.prevent_default();
-                        let opener = focused_opener();
-                        let lane_escape = (event.key() == "Escape"
-                            && opener.as_ref().is_some_and(team_composer_editor))
-                        .then(|| event.time_stamp());
-                        let open = current.borrow().clone();
-                        open.emit(Summons {
-                            opener,
-                            lane_escape,
-                        });
+                    if event.repeat() {
+                        return;
                     }
-                },
-            );
+                    let previous = pending.borrow_mut().take();
+                    if !summons(&event, &document) {
+                        return;
+                    }
+                    event.prevent_default();
+                    let opener = focused_opener(&document);
+                    if let Some(editor) = opener.as_ref().filter(|editor| {
+                        event.key() == "Escape"
+                            && editor.matches(".team-composer textarea").unwrap_or(false)
+                    }) {
+                        let pressed = event.time_stamp();
+                        if previous.is_some_and(|first: PendingEscape| {
+                            first.editor == *editor
+                                && pressed - first.pressed <= f64::from(COMPOSE_HANDOFF_MILLIS)
+                        }) {
+                            let compose = current.borrow().1.clone();
+                            compose.emit(());
+                        } else {
+                            let editor = editor.clone();
+                            let deadline =
+                                help_after_escape(&document, &editor, Rc::clone(&current));
+                            *pending.borrow_mut() = Some(PendingEscape {
+                                editor,
+                                pressed,
+                                _deadline: deadline,
+                            });
+                        }
+                    } else {
+                        let open = current.borrow().0.clone();
+                        open.emit(opener);
+                    }
+                }
+            });
+            let cancel = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+                pending.borrow_mut().take();
+            });
             let _ =
                 window.add_event_listener_with_callback("keydown", key.as_ref().unchecked_ref());
-            Some((window, key))
+            for event in ["focusout", "compositionstart", "blur"] {
+                let _ =
+                    window.add_event_listener_with_callback(event, cancel.as_ref().unchecked_ref());
+            }
+            Some((window, key, cancel))
         });
         move || {
-            if let Some((window, key)) = registration {
+            if let Some((window, key, cancel)) = registration {
                 let _ = window
                     .remove_event_listener_with_callback("keydown", key.as_ref().unchecked_ref());
+                for event in ["focusout", "compositionstart", "blur"] {
+                    let _ = window.remove_event_listener_with_callback(
+                        event,
+                        cancel.as_ref().unchecked_ref(),
+                    );
+                }
             }
         }
     });
 }
 
-fn team_composer_editor(element: &web_sys::Element) -> bool {
-    element.matches(".team-composer textarea").unwrap_or(false)
-}
+type HelpShortcuts = Rc<RefCell<(Callback<Option<web_sys::Element>>, Callback<()>)>>;
 
-/// A separate Escape soon after a team composer's Escape opened Help closes
-/// Help at once, without returning focus to that composer, and counts one
-/// handoff to the global composer. The window is spent by the next Escape, so a
-/// held key's repeat, a late press or a composing press closes only Help.
-fn compose_handoff(
-    dialog: &NodeRef,
-    opener: &Rc<RefCell<Option<web_sys::Element>>>,
-    lane_escape: &Rc<RefCell<Option<f64>>>,
-    handoffs: &UseStateHandle<u64>,
-) -> Callback<KeyboardEvent> {
-    let (dialog, opener, lane_escape, handoffs) = (
-        dialog.clone(),
-        opener.clone(),
-        lane_escape.clone(),
-        handoffs.clone(),
-    );
-    Callback::from(move |event: KeyboardEvent| {
-        if event.key() != "Escape" {
-            return;
-        }
-        let Some(first) = lane_escape.borrow_mut().take() else {
-            return;
-        };
-        if event.repeat()
-            || event.is_composing()
-            || event.ctrl_key()
-            || event.meta_key()
-            || event.alt_key()
-            || event.time_stamp() - first > COMPOSE_HANDOFF_MILLIS
+fn help_after_escape(
+    document: &web_sys::Document,
+    editor: &web_sys::Element,
+    current: HelpShortcuts,
+) -> Timeout {
+    let (document, editor) = (document.clone(), editor.clone());
+    Timeout::new(COMPOSE_HANDOFF_MILLIS, move || {
+        if document.active_element().as_ref() == Some(&editor)
+            && !overlay::native_modal_open(&document)
+            && !overlay::escape_owner_active()
         {
-            return;
+            let open = current.borrow().0.clone();
+            open.emit(Some(editor));
         }
-        event.prevent_default();
-        opener.borrow_mut().take();
-        if let Some(dialog) = dialog.cast::<web_sys::HtmlDialogElement>() {
-            dialog.close();
-        }
-        handoffs.set(*handoffs + 1);
     })
 }
 
-/// Open the global composer on each Help handoff after mount.
+/// Open the global composer on each double Escape after mount.
 #[hook]
 pub(in crate::browser) fn use_compose_handoff(open: Callback<()>) {
     let handoffs = use_context::<HelpControl>().map_or(0, |control| control.handoffs);
@@ -368,7 +377,6 @@ pub(super) fn help(props: &HelpProps) -> Html {
     let dialog = use_node_ref();
     let surface = use_node_ref();
     let opener = use_mut_ref(|| None::<web_sys::Element>);
-    let lane_escape = use_mut_ref(|| None::<f64>);
     let handoffs = use_state_eq(|| 0_u64);
     let requested = use_state_eq(|| false);
     let shown = use_state_eq(|| false);
@@ -404,20 +412,21 @@ pub(super) fn help(props: &HelpProps) -> Html {
         let requested = requested.clone();
         let shown = shown.clone();
         let opener = opener.clone();
-        let lane_escape = lane_escape.clone();
         let documentation = documentation.clone();
-        Callback::from(move |summons: Summons| {
+        Callback::from(move |from: Option<web_sys::Element>| {
             if closing || *shown {
                 return;
             }
-            *opener.borrow_mut() = summons.opener;
-            *lane_escape.borrow_mut() = summons.lane_escape;
+            *opener.borrow_mut() = from;
             documentation.set(false);
             shown.set(true);
             requested.set(true);
         })
     };
-    use_summons(open.clone());
+    use_summons(open.clone(), {
+        let handoffs = handoffs.clone();
+        Callback::from(move |()| handoffs.set(*handoffs + 1))
+    });
     let close = {
         let requested = requested.clone();
         Callback::from(move |()| requested.set(false))
@@ -447,7 +456,11 @@ pub(super) fn help(props: &HelpProps) -> Html {
             }
         })
     };
-    let keys = compose_handoff(&dialog, &opener, &lane_escape, &handoffs);
+    let keys = Callback::from(|event: KeyboardEvent| {
+        if event.key() == "Escape" && (event.repeat() || event.is_composing()) {
+            event.prevent_default();
+        }
+    });
     // A destination leaves at once and gives focus to where it leads; the
     // app's link handling performs the navigation.
     let leave = {
@@ -491,10 +504,7 @@ pub(in crate::browser) fn help_trigger() -> Html {
     let pressed = {
         let trigger = trigger.clone();
         Callback::from(move |_: MouseEvent| {
-            control.open.emit(Summons {
-                opener: trigger.cast::<web_sys::Element>(),
-                lane_escape: None,
-            });
+            control.open.emit(trigger.cast::<web_sys::Element>());
         })
     };
     html! {
