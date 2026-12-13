@@ -193,6 +193,110 @@ async fn assert_pending_wakes_are_request_local(
     controls
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_pending_remote_command_accepts_only_exact_retries() {
+    use super::super::control_dispatch::{admit_remote_retry, complete_response};
+    use crate::resident::launch_runtime::remote::{Authority, Worker};
+
+    let fixture = LaunchFixture::new();
+    let bus = Bus::start(journal::Journal::in_memory().expect("fixture journal opens"))
+        .expect("fixture bus starts");
+    seed_vacant_lane(&bus, &fixture);
+    let (server, mut control) = command_server(&fixture, &bus).await;
+    let address = server.local_addr().expect("command address reads");
+    let (shutdown, stopped) = oneshot::channel();
+    let serving = tokio::spawn(server.up_until(async move {
+        let _ = stopped.await;
+    }));
+    let (epoch, operator) = (fixture.epoch, fixture.occupant);
+    let issue = |lane| {
+        tokio::task::spawn_blocking(move || remote_retry_client(address, epoch, operator, lane))
+    };
+
+    let original = issue(fixture.lane);
+    let mut worker = Worker::start().expect("worker starts");
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    worker.submit(
+        crate::board_command::Step::substitute(move || {
+            let _ = gate.recv();
+        }),
+        Authority::Command {
+            requests: vec![remote_retry_request(&mut control).await],
+            lifecycle_released: false,
+        },
+    );
+    let exact = issue(fixture.lane);
+    let request = remote_retry_request(&mut control).await;
+    assert!(admit_remote_retry(&mut worker, request).await.is_none());
+
+    let changed = issue(fixture.occupant);
+    let request = remote_retry_request(&mut control).await;
+    assert!(admit_remote_retry(&mut worker, request).await.is_none());
+    let refused = tokio::time::timeout(testing::DEADLOCK_GUARD, changed)
+        .await
+        .expect("changed request gets an answer before the remote completes")
+        .expect("changed request client finishes");
+    assert!(matches!(refused.outcome, Outcome::Refusal(refusal)
+        if refusal.reason() == "command::identity-reused"));
+
+    release.send(()).expect("the remote step is pending");
+    let Authority::Command { requests, .. } = worker.recv().await.authority else {
+        panic!("the remote step belongs to the original command");
+    };
+    for request in requests {
+        complete_response(
+            request,
+            environment_fault("git::publish-failed", "the remote step failed"),
+        )
+        .await;
+    }
+    for client in [original, exact] {
+        let response = client.await.expect("exact client finishes");
+        assert!(matches!(response.outcome, Outcome::Fault(fault)
+            if fault.reason == "git::publish-failed"));
+    }
+    let _ = shutdown.send(());
+    serving.await.expect("server joins").expect("server stops");
+    bus.shutdown().expect("fixture bus stops");
+}
+
+async fn remote_retry_request(control: &mut serve::axum::Control) -> serve::axum::ControlRequest {
+    tokio::time::timeout(testing::DEADLOCK_GUARD, control.recv())
+        .await
+        .expect("the client submits its request")
+        .expect("control is open")
+}
+
+fn remote_retry_client(
+    address: std::net::SocketAddr,
+    epoch: CanonicalUuid,
+    operator: CanonicalUuid,
+    lane: CanonicalUuid,
+) -> wire::Response<serde_json::Value> {
+    let mut socket = command_client(address, epoch, operator);
+    let command = wire::Command {
+        v: wire::WireVersion::CURRENT,
+        id: "018f82d4-6f59-7d06-92e3-000000000073"
+            .parse()
+            .expect("command identity"),
+        epoch,
+        kind: wire::CommandKind::LaneState,
+        expected: Vec::new(),
+        body: wire::intent::LaneState {
+            lane,
+            action: wire::intent::LaneAction::Wake,
+            worktree: None,
+        },
+    };
+    socket
+        .send(tungstenite::Message::Binary(
+            wire::encode(&command).expect("command encodes").into(),
+        ))
+        .expect("command sends");
+    wire::decode(&socket.read().expect("correlated response").into_data())
+        .expect("command response decodes")
+}
+
 async fn command_server(
     fixture: &LaunchFixture,
     bus: &Bus,
@@ -237,12 +341,11 @@ async fn command_server(
     .expect("command server binds")
 }
 
-fn exercise_commands(
+fn command_client(
     address: std::net::SocketAddr,
     epoch: CanonicalUuid,
-    lane: CanonicalUuid,
     operator: CanonicalUuid,
-) {
+) -> tungstenite::WebSocket<std::net::TcpStream> {
     use tungstenite::Message;
     use tungstenite::client::IntoClientRequest as _;
     use tungstenite::http::header::ORIGIN;
@@ -271,6 +374,18 @@ fn exercise_commands(
         .expect("hello sends");
     let _: wire::Accepted = wire::decode(&socket.read().expect("accepted frame").into_data())
         .expect("operator authenticates");
+    socket
+}
+
+fn exercise_commands(
+    address: std::net::SocketAddr,
+    epoch: CanonicalUuid,
+    lane: CanonicalUuid,
+    operator: CanonicalUuid,
+) {
+    use tungstenite::Message;
+
+    let mut socket = command_client(address, epoch, operator);
     for turn in 0..3 {
         let id: CanonicalUuid = format!("018f82d4-6f59-7d06-92e3-0000000000{:02x}", 70 + turn)
             .parse()

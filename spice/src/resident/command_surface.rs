@@ -892,18 +892,20 @@ pub(in crate::resident) fn replay_command(
     let replayed = command.clone();
     match bus.read(move |read| read.command_replay(&replayed)) {
         Ok(Some(journal::CommandReplay::Exact(outcome))) => Some(outcome),
-        Ok(Some(journal::CommandReplay::Conflict)) => Some(Outcome::Refusal(Refusal::bare(
-            wire::RefusalDiagnostic::new(
-                "command::identity-reused",
-                Some("id".to_owned()),
-                Some("an unused identity or the exact original request".to_owned()),
-                Some(command.id().to_string()),
-            ),
-        ))),
+        Ok(Some(journal::CommandReplay::Conflict)) => Some(identity_reused(command.id())),
         Ok(None) => None,
         Err(error) => Some(super::store_fault(
             "command::receipt-unreadable",
             &error.to_string(),
         )),
     }
+}
+
+pub(in crate::resident) fn identity_reused(id: CanonicalUuid) -> Outcome<CommandAnswer> {
+    Outcome::Refusal(Refusal::bare(wire::RefusalDiagnostic::new(
+        "command::identity-reused",
+        Some("id".to_owned()),
+        Some("an unused identity or the exact original request".to_owned()),
+        Some(id.to_string()),
+    )))
 }
