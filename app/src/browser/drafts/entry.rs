@@ -170,6 +170,7 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
     let expand = presentation.open.clone();
     use_summons(props, &expanded, busy);
     use_mode_shortcuts(&mode, &expand, busy);
+    crate::browser::help::use_compose_handoff(expand.clone());
     // Whether a press would submit something, read again on every edit and
     // whenever quotes or images come or go without raising input.
     let form = use_node_ref();
