@@ -287,6 +287,11 @@ impl<'a> Surface<'a> {
         )))
     }
 
+    /// The remote steps this resident's dispatches consume, defer, and fence.
+    pub(super) const fn remote(&self) -> &crate::board_command::RemoteSteps {
+        &self.remote
+    }
+
     /// Dispatch a command again with the remote step its last pass deferred.
     /// A pass that no longer consumes the result abandons it, restoring any
     /// Git state the step prepared for a write that did not happen.

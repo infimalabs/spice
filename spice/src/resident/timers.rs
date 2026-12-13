@@ -755,6 +755,18 @@ fn lapsed_work(
     };
     crate::board_command::copy_holder_work(host, &row.worktree, won.git.as_ref())
 }
+
+/// The task a claim lapse, claim renewal, or deferral wake moves, named by the
+/// handle it was armed under.
+pub(super) fn moved_task(event: &TimerEvent) -> Option<wire::TaskStamp> {
+    if !matches!(
+        event.kind(),
+        TimerKind::ClaimLapse | TimerKind::ClaimRenew | TimerKind::TaskWake
+    ) {
+        return None;
+    }
+    event.owner().parse::<TaskHandle>().ok()?.born().ok()
+}
 fn renew_claim(
     bus: &Bus,
     authority: RenewalAuthority,

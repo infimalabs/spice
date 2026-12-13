@@ -29,6 +29,7 @@ pub(super) async fn accept(
         completed,
     )
     .await;
+    wakes.release_held_timers(command_surface, seats, diagnostic)?;
     match settled {
         Settled::Command(witness) => {
             if let Some(witness) = witness {

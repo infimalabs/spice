@@ -8,21 +8,30 @@
 //! which the same [`step`] call returns in place of the work. A pass whose
 //! inputs changed meanwhile records a fresh step instead, and the stale result
 //! is abandoned.
+//!
+//! A publication's push cannot be taken back, so while its step is pending
+//! the subjects its command witnessed are fenced: a command witnessing any of
+//! them waits behind the step on a hold, and dispatches again only after the
+//! publication has settled.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use wire::Outcome;
 use wire::intent::CommandAnswer;
+use wire::{CanonicalUuid, Outcome, TaskStamp, Witness};
 
 use super::read_guard::CompletionGit;
 
 /// One dispatch's view of remote steps: the result it may consume and the
-/// step it recorded instead.
+/// step it recorded instead, beside the fences of pending publications.
 #[derive(Default)]
 pub(crate) struct RemoteSteps {
     finished: RefCell<Option<Finished>>,
     deferred: RefCell<Option<Step>>,
+    /// The subjects each pending publication's command witnessed, by the key
+    /// of the step it waits on.
+    fences: RefCell<BTreeMap<String, Subjects>>,
 }
 
 impl fmt::Debug for RemoteSteps {
@@ -32,8 +41,10 @@ impl fmt::Debug for RemoteSteps {
 }
 
 impl RemoteSteps {
-    /// Offer a finished step to the next dispatch.
+    /// Offer a finished step to the next dispatch. The publication it settles
+    /// no longer fences anything.
     pub(crate) fn offer(&self, finished: Finished) {
+        self.fences.borrow_mut().remove(&finished.key);
         *self.finished.borrow_mut() = Some(finished);
     }
 
@@ -45,6 +56,69 @@ impl RemoteSteps {
     /// A finished step the last dispatch did not consume.
     pub(crate) fn take_unconsumed(&self) -> Option<Finished> {
         self.finished.borrow_mut().take()
+    }
+
+    /// Whether a pending publication fences `task`.
+    pub(crate) fn fences_task(&self, task: &TaskStamp) -> bool {
+        self.fences
+            .borrow()
+            .values()
+            .any(|fence| fence.tasks.contains(task))
+    }
+
+    /// When `command` witnesses a subject a pending publication fences,
+    /// record a hold behind it and answer the pending fault its dispatch
+    /// returns in place of running.
+    pub(crate) fn hold(&self, command: &wire::AdmittedCommand) -> Option<Outcome<CommandAnswer>> {
+        let subjects = Subjects::of(command);
+        if !self
+            .fences
+            .borrow()
+            .values()
+            .any(|fence| fence.overlaps(&subjects))
+        {
+            return None;
+        }
+        *self.deferred.borrow_mut() = Some(Step {
+            key: String::new(),
+            work: Box::new(|| StepResult::Hold),
+        });
+        Some(pending())
+    }
+}
+
+/// The tasks and lanes a command's witnesses bind.
+#[derive(Default)]
+struct Subjects {
+    tasks: BTreeSet<TaskStamp>,
+    lanes: BTreeSet<CanonicalUuid>,
+}
+
+impl Subjects {
+    fn of(command: &wire::AdmittedCommand) -> Self {
+        let mut subjects = Self::default();
+        for witness in command.expected() {
+            match witness {
+                Witness::Task { task, .. }
+                | Witness::Workflow { task, .. }
+                | Witness::Completion { task, .. }
+                | Witness::Claim { task, .. }
+                | Witness::Lease { task, .. }
+                | Witness::Deferral { task, .. }
+                | Witness::Assignment { task, .. } => {
+                    subjects.tasks.insert(task.clone());
+                }
+                Witness::Residency { lane, .. } => {
+                    subjects.lanes.insert(*lane);
+                }
+                _ => {}
+            }
+        }
+        subjects
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        !self.tasks.is_disjoint(&other.tasks) || !self.lanes.is_disjoint(&other.lanes)
     }
 }
 
@@ -94,7 +168,7 @@ impl Finished {
                 ..
             })) => parked.rollback(),
             StepResult::Claim(Ok(prepared)) => prepared.rollback(),
-            StepResult::Completion(_) | StepResult::Claim(Err(_)) => Ok(()),
+            StepResult::Completion(_) | StepResult::Claim(Err(_)) | StepResult::Hold => Ok(()),
         }
     }
 
@@ -128,6 +202,8 @@ impl Finished {
 pub(crate) enum StepResult {
     Completion(Result<CompletionGit, Outcome<CommandAnswer>>),
     Claim(Result<spice::task_git::ClaimPreparation, spice::task_git::Error>),
+    /// A fenced command's turn behind the publication it waited on.
+    Hold,
 }
 
 pub(in crate::board_command) trait StepOutput:
@@ -145,7 +221,7 @@ impl StepOutput for Result<CompletionGit, Outcome<CommandAnswer>> {
     fn unwrap(result: StepResult) -> Option<Self> {
         match result {
             StepResult::Completion(result) => Some(result),
-            StepResult::Claim(_) => None,
+            StepResult::Claim(_) | StepResult::Hold => None,
         }
     }
 }
@@ -158,7 +234,7 @@ impl StepOutput for Result<spice::task_git::ClaimPreparation, spice::task_git::E
     fn unwrap(result: StepResult) -> Option<Self> {
         match result {
             StepResult::Claim(result) => Some(result),
-            StepResult::Completion(_) => None,
+            StepResult::Completion(_) | StepResult::Hold => None,
         }
     }
 }
@@ -166,10 +242,13 @@ impl StepOutput for Result<spice::task_git::ClaimPreparation, spice::task_git::E
 /// Run `work`, whose Git fetches or pushes, inline or as a resident step.
 ///
 /// `inputs` names every input `work` reads, so a re-dispatch consumes a
-/// finished result only when it would have run the very same work.
+/// finished result only when it would have run the very same work. When
+/// `work` publishes for `publisher`, a deferred step fences every subject
+/// that command witnessed until the step is offered back.
 pub(in crate::board_command) fn step<T: StepOutput>(
     remote: Option<&RemoteSteps>,
     inputs: String,
+    publisher: Option<&wire::AdmittedCommand>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Outcome<CommandAnswer>> {
     let Some(remote) = remote else {
@@ -181,15 +260,25 @@ pub(in crate::board_command) fn step<T: StepOutput>(
         Some(finished) if finished.key == key => {
             return Ok(T::unwrap(finished.result).expect("a step key names its output type"));
         }
-        Some(finished) => remote.offer(finished),
+        Some(finished) => *remote.finished.borrow_mut() = Some(finished),
         None => {}
+    }
+    if let Some(publisher) = publisher {
+        remote
+            .fences
+            .borrow_mut()
+            .insert(key.clone(), Subjects::of(publisher));
     }
     *remote.deferred.borrow_mut() = Some(Step {
         key,
         work: Box::new(move || work().wrap()),
     });
-    Err(super::environment_fault(
+    Err(pending())
+}
+
+fn pending() -> Outcome<CommandAnswer> {
+    super::environment_fault(
         "resident::remote-step-pending",
         "the command waits on its remote Git step",
-    ))
+    )
 }

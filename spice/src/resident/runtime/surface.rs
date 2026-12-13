@@ -368,6 +368,7 @@ pub(super) async fn run_surface(
         launches: super::launch_runtime::Runtime::new()?,
         door,
         reconciliation: lifecycle::Reconciliation::default(),
+        held_timers: Vec::new(),
     };
     let mut controls = Controls {
         control,
@@ -1214,6 +1215,9 @@ struct Wakes {
     launches: super::launch_runtime::Runtime,
     door: capture::SupervisorReports,
     reconciliation: lifecycle::Reconciliation,
+    /// Fired claim and deferral timers whose task a pending publication
+    /// fences, consumed once it settles.
+    held_timers: Vec<bus::timer::TimerEvent>,
 }
 
 impl Wakes {
@@ -1232,11 +1236,31 @@ impl Wakes {
             )
         })?;
         let bus = command_surface.bus();
+        if timers::moved_task(&timer)
+            .is_some_and(|task| command_surface.remote().fences_task(&task))
+        {
+            self.held_timers.push(timer);
+            return Ok(());
+        }
         let fired = self
             .timers
             .consume(bus, timer, Some(command_surface.host()))?;
         accept_timer_fired(bus, command_surface, &mut self.lifecycle, fired)?;
         self.settle(command_surface, seats, diagnostic)
+    }
+
+    /// Consume each held timer again now that a publication has settled; one
+    /// still fenced is held again.
+    fn release_held_timers(
+        &mut self,
+        command_surface: &command_surface::Surface<'_>,
+        seats: &mut Seats,
+        diagnostic: &mut dyn io::Write,
+    ) -> CommandResult<()> {
+        for timer in std::mem::take(&mut self.held_timers) {
+            self.accept_timer(command_surface, seats, diagnostic, Some(timer))?;
+        }
+        Ok(())
     }
 
     /// Reconcile for one journal commit the timers do not already cover, then
