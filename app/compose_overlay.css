@@ -287,7 +287,7 @@
 }
 /* Utility tabs hang from the strip's inline end, one layer above its rail.
    Only the outside lower corners round. A pressed destination, and Draft when
-   engaged, wear the sheet's accent; Draft has no press in Ask, and Help stays
+   engaged, wear the sheet's accent; Draft has no press in Steer, and Help stays
    live while admission seals the composition. */
 .app-compose-dialog .app-compose-utility-tabs {
   position: absolute;

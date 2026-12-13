@@ -243,9 +243,9 @@ only with none chosen, chosen pills are solid accent among muted outlines, and
 choosing never resizes a pill or the dialog. Several
 chosen agents each get one card and one toast names every outcome; a refusal
 keeps the composition with only refused agents chosen.
-A durably accepted best-matched Ask must close the sheet,
+A durably accepted send using Any must close the sheet,
 open that response's exact primary composer in Chat, reveal a hidden team and
-focus its writing field; Back restores the preceding route. Repeat the Ask
+focus its writing field; Back restores the preceding route. Repeat the send
 while already on that agent's route: focus must still reach its writing field,
 without another history entry. Chosen agents or a broadcast must not hand off.
 While the response is pending, keep the route. If the
@@ -263,19 +263,20 @@ dialog is still open. Every send, creation, save and refusal reports on the
 shared toast and fades: compare the composer's and the Draft editor's height
 before and after each, and find no status line in either.
 
-Press Command-Enter in Ask mode: one send goes to the chosen or best-matched
+Outside text fields, press `s` to open Steer; check Help lists the same key.
+Press Command-Enter in Steer mode: one send goes to the chosen or best-matched
 agent; in Task mode the first line alone creates nothing, and a blank line and
 pitch paragraph create once. Press All with two or more agents, vacant
-included, or hold Command-Shift in a focused Ask with two or more occupied:
+included, or hold Command-Shift in Steer with two or more occupied:
 All presses and SEND compresses into the team's tinted FULL SEND; unchecking
-one agent keeps the rest and, like releasing, restores SEND. Press
-Command-Shift-Enter on an Ask: the dialog goes pending, each occupied agent
+one agent keeps the rest and, like releasing, restores SEND.
+Press Command-Shift-Enter in Steer: the dialog goes pending, each occupied agent
 gets one authored-body card, and acceptance clears the composer. Other modes
 leave composition and board unchanged.
 
 Switch all four kinds with text, quotes and images present: the dialog,
 editor, reserved action row, circular action and inbox rectangles must not
-move or resize through any mode change, resizing or media addition. Only Ask
+move or resize through any mode change, resizing or media addition. Only Steer
 shows the To row's choices; work modes hide them without collapsing
 it and change the textarea's title/pitch/context template, never adding a
 Pitch, Topic or second context field. Quotes stay above the editor. Images use
@@ -288,7 +289,7 @@ Compare the destination, DRAFT and HELP tabs with the hanging totals: only
 each run's outside lower corners round, each tab owns its lower border, and no
 strip-wide divider or accent rail crosses them. Check each kind's
 [accent](OVERVIEW.md#drafts-and-oops-intake) in both themes; Draft is inert
-for Ask.
+in Steer.
 
 Compare CREATE, SEND and FULL SEND with a team SEND: each is the same 72px
 circle with the same edge, transmitted-glass face, catch, typography and press
@@ -299,8 +300,8 @@ writing, immediate reduced-motion settlement, focus outside the closed strip,
 and no Escape reopening during close. Empty/whitespace content
 leaves Send/Create muted; applicable content lights the team SEND backlight
 without a readiness rim. Hover/focus brighten it; pressing dims it. Held
-Command adds the 2px command ring: Ask shares FULL's semantic blue while Task,
-Plan and Design retain their kind accent; Ask's Command-Shift ring uses ink.
+Command adds the 2px command ring: Steer shares FULL's semantic blue while Task,
+Plan and Design retain their kind accent; Steer's Command-Shift ring uses ink.
 
 Send text, then an image alone: each arrives once and clears on acceptance.
 Reload unsent text, quotes and an image; all survive. Create work with title,

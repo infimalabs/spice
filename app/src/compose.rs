@@ -15,11 +15,11 @@
 
 use core::fmt;
 
-/// The current Chat destination of a durably accepted best-matched Ask.
+/// The Chat destination of steering accepted for an automatically chosen lane.
 /// Explicit recipients keep their existing post-send surface. A vanished lane
 /// has no substitute: the acceptance notice remains the truthful outcome.
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn accepted_ask_target(
+pub(crate) fn steer_chat_target(
     requested: Option<wire::CanonicalUuid>,
     accepted: wire::CanonicalUuid,
     lanes: Option<&crate::runtime::LaneView>,

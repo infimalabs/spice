@@ -23,18 +23,18 @@ pub(super) const BROADCAST_HELP_ID: &str = "app-compose-broadcast-help";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    Message,
+    Steer,
     Task,
     Plan,
     Design,
 }
 
 impl Mode {
-    const ALL: [Self; 4] = [Self::Message, Self::Task, Self::Plan, Self::Design];
+    const ALL: [Self; 4] = [Self::Steer, Self::Task, Self::Plan, Self::Design];
 
     const fn shortcut(self) -> &'static str {
         match self {
-            Self::Message => "a",
+            Self::Steer => "s",
             Self::Task => "t",
             Self::Plan => "p",
             Self::Design => "d",
@@ -49,7 +49,7 @@ impl Mode {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Message => "Ask",
+            Self::Steer => "Steer",
             Self::Task => "Task",
             Self::Plan => "Plan",
             Self::Design => "Design",
@@ -59,7 +59,7 @@ impl Mode {
     /// The one visible composer's accessible name.
     const fn title_label(self) -> &'static str {
         match self {
-            Self::Message => "Ask or steer",
+            Self::Steer => "Steering message",
             Self::Task => "Task statement",
             Self::Plan => "Plan statement",
             Self::Design => "Design statement",
@@ -70,7 +70,7 @@ impl Mode {
     /// blank line, then optional context.
     const fn placeholder(self) -> &'static str {
         match self {
-            Self::Message => "A plain question or steering for an agent (required)",
+            Self::Steer => "Ask a question or give an agent direction (required)",
             Self::Task => {
                 "A short name for the finished result (required)\n\nOne plain sentence on \
                  who can then do what, and why (required)\n\nThe durable need, mechanism, \
@@ -92,7 +92,7 @@ impl Mode {
     /// A quoted source adds only description context, never a title or pitch.
     const fn quote_placeholder(self) -> &'static str {
         match self {
-            Self::Message => "What to ask or say about this source.",
+            Self::Steer => "What to ask or say about this source.",
             Self::Task => "What this source adds to the task's context.",
             Self::Plan => "What this source adds to the plan's scope.",
             Self::Design => "Evidence this source adds to the question.",
@@ -104,7 +104,7 @@ impl Mode {
     /// accent of the work's intent.
     const fn base_accent(self) -> Option<usize> {
         match self {
-            Self::Message => None,
+            Self::Steer => None,
             Self::Task => Some(0),
             Self::Plan => Some(crate::watchband::PLAN_BASE),
             Self::Design => Some(crate::watchband::DESIGN_BASE),
@@ -113,7 +113,7 @@ impl Mode {
 
     const fn intent(self) -> &'static str {
         match self {
-            Self::Message | Self::Task => "",
+            Self::Steer | Self::Task => "",
             Self::Plan => "plan",
             Self::Design => "design",
         }
@@ -156,7 +156,7 @@ impl PartialEq for Props {
 #[function_component]
 pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
     let expanded = use_state_eq(|| false);
-    let mode = use_state_eq(|| Mode::Message);
+    let mode = use_state_eq(|| Mode::Steer);
     // Off unless the operator turns it on; it holds until the page reloads.
     let draft = use_state_eq(|| false);
     let sending = use_state_eq(|| false);
@@ -195,14 +195,14 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
     super::use_file_on_arrival(runtime, &props.controls, &props.sender);
     let recipients = use_recipients(props, runtime);
     let available = |kind| props.connection.is_online() && runtime.is_some_and(|r| r.offers(kind));
-    let message = *mode == Mode::Message;
+    let message = *mode == Mode::Steer;
     let ready = if message {
         available(CommandKind::SteerSend)
     } else {
         available(CommandKind::TaskAdd) && (*draft || available(CommandKind::TaskFile))
     };
     let created = created(props, &presentation);
-    let accepted_ask = use_accepted_ask(
+    let accepted_steer = use_accepted_steer(
         props,
         close.clone(),
         presentation.finish.clone(),
@@ -214,7 +214,7 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
         *draft,
         sending.clone(),
         created,
-        accepted_ask,
+        accepted_steer,
         &recipients,
     );
     let targets = runtime.map_or_else(Vec::new, |runtime| {
@@ -391,7 +391,7 @@ fn created(props: &Props, presentation: &presentation::Presentation) -> Callback
     })
 }
 
-/// The agents an Ask names; none asks the best-matched agent.
+/// The named recipients. With none selected, the resident picks one agent.
 #[hook]
 fn use_recipients(
     props: &Props,
@@ -399,32 +399,32 @@ fn use_recipients(
 ) -> UseStateHandle<BTreeSet<CanonicalUuid>> {
     let recipients = use_state_eq(BTreeSet::<CanonicalUuid>::new);
     use_current_recipients(runtime, &recipients);
-    use_settled_ask(props, &recipients);
+    use_settled_steer(props, &recipients);
     recipients
 }
 
 /// Resolve acceptance after runtime publication, outside its mutable borrow.
 #[hook]
-fn use_accepted_ask(
+fn use_accepted_steer(
     props: &Props,
     close: Callback<()>,
     finish: Callback<()>,
     expanded: bool,
 ) -> Callback<(Option<CanonicalUuid>, CanonicalUuid)> {
-    let accepted_ask = use_state_eq(|| None::<(Option<CanonicalUuid>, CanonicalUuid)>);
+    let accepted_steer = use_state_eq(|| None::<(Option<CanonicalUuid>, CanonicalUuid)>);
     let focus_after_close = use_state_eq(|| None::<CanonicalUuid>);
     {
-        let accepted_ask = accepted_ask.clone();
+        let accepted_steer = accepted_steer.clone();
         let surface = props.surface.clone();
         let navigate = props.navigate.clone();
         let focus_after_close = focus_after_close.clone();
-        use_effect_with(*accepted_ask, move |answer| {
+        use_effect_with(*accepted_steer, move |answer| {
             if let Some((requested, accepted)) = answer {
-                accepted_ask.set(None);
+                accepted_steer.set(None);
                 let lane = {
                     let surface = surface.read();
                     let lanes = surface.as_ref().and_then(AppRuntime::lanes);
-                    crate::compose::accepted_ask_target(*requested, *accepted, lanes)
+                    crate::compose::steer_chat_target(*requested, *accepted, lanes)
                 };
                 if let Some(lane) = lane {
                     focus_after_close.set(Some(lane));
@@ -453,10 +453,10 @@ fn use_accepted_ask(
             }
         });
     }
-    Callback::from(move |answer| accepted_ask.set(Some(answer)))
+    Callback::from(move |answer| accepted_steer.set(Some(answer)))
 }
 
-/// Keep only chosen agents the current roster still presents, so an Ask never
+/// Keep only chosen agents the current roster still presents, so a send never
 /// names an agent the operator can no longer see.
 #[hook]
 fn use_current_recipients(
@@ -478,17 +478,17 @@ fn use_current_recipients(
     });
 }
 
-/// Report each settled several-agent Ask once, every branch's outcome in one
+/// Report a multi-agent send once, with every branch's outcome in one
 /// toast. A refusal keeps the composition and narrows the chosen agents to
 /// those it did not reach, so sending again retries only them.
 #[hook]
-fn use_settled_ask(props: &Props, recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>) {
+fn use_settled_steer(props: &Props, recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>) {
     let fanout = props
         .submissions
         .status
         .settled(ComposerSource::Creator)
         .map(|outcome| outcome.fanout);
-    // An Ask that settled before this composer mounted was already reported.
+    // A send that settled before this composer mounted was already reported.
     let reported = use_mut_ref(|| fanout);
     let status = props.submissions.status.clone();
     let surface = props.surface.clone();
@@ -514,8 +514,7 @@ fn use_settled_ask(props: &Props, recipients: &UseStateHandle<BTreeSet<Canonical
     });
 }
 
-/// Every branch of a settled Ask by agent name: who was asked, and who was
-/// not and why.
+/// Name the accepted and refused recipients, without implying delivery.
 fn settlement_summary(outcome: &FanoutOutcome, lanes: Option<&crate::runtime::LaneView>) -> String {
     let name = |lane: &CanonicalUuid| {
         lanes
@@ -525,8 +524,8 @@ fn settlement_summary(outcome: &FanoutOutcome, lanes: Option<&crate::runtime::La
     };
     let mut parts = Vec::with_capacity(outcome.refused.len() + 2);
     if !outcome.admitted.is_empty() {
-        let asked = outcome.admitted.iter().map(name).collect::<Vec<_>>();
-        parts.push(format!("Asked {}.", asked.join(", ")));
+        let accepted = outcome.admitted.iter().map(name).collect::<Vec<_>>();
+        parts.push(format!("Accepted for {}.", accepted.join(", ")));
     }
     for (lane, reason) in &outcome.refused {
         parts.push(format!("Not sent to {}: {reason}", name(lane)));
@@ -547,7 +546,7 @@ fn roster(lanes: &crate::runtime::LaneView) -> impl Iterator<Item = &crate::runt
         .filter(move |member| seen.insert(member.lane))
 }
 
-/// Whether an Ask names every agent on a roster of two or more, vacant or
+/// Whether a send names every agent on a roster of two or more, vacant or
 /// occupied. Compare identities as well as counts so a roster replacement
 /// cannot show FULL SEND during the recipient-pruning render.
 fn names_whole_roster(runtime: Option<&AppRuntime>, recipients: &BTreeSet<CanonicalUuid>) -> bool {
@@ -562,7 +561,7 @@ fn names_whole_roster(runtime: Option<&AppRuntime>, recipients: &BTreeSet<Canoni
     all_named && members > 1 && recipients.len() == members
 }
 
-/// The action row always reserves Ask's recipient footprint, so switching a
+/// The action row always reserves Steer's recipient footprint, so switching a
 /// destination cannot resize the sheet. Work's title, pitch and longer context
 /// stay in the one composer above; only the intent remains a hidden form choice.
 fn details(
@@ -570,7 +569,7 @@ fn details(
     recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
     mode: Mode,
 ) -> Html {
-    let message = mode == Mode::Message;
+    let message = mode == Mode::Steer;
     html! {
         <div class="app-compose-details">
             {recipient_field(runtime, recipients, message)}
@@ -605,7 +604,7 @@ fn command_keys(
         }
         if event.shift_key() {
             event.prevent_default();
-            if mode == Mode::Message && !busy && !event.repeat() {
+            if mode == Mode::Steer && !busy && !event.repeat() {
                 broadcast.emit(());
             }
             return;
@@ -654,12 +653,12 @@ fn broadcast(props: &Props, targets: Vec<BroadcastTarget>, busy: bool) -> Callba
     })
 }
 
-/// Whether pressing the trailing action would submit: an Ask holds text, a
+/// Whether pressing the trailing action would submit: a message holds text, a
 /// quote or an image; work's one composer decodes to a non-empty title and
 /// pitch.
 fn submits_something(mode: Mode, composer: &ComposerDrafts) -> bool {
     let draft = current_composer_draft(NEW_DRAFT_KEY, composer);
-    if mode == Mode::Message {
+    if mode == Mode::Steer {
         return !draft.body.trim().is_empty()
             || !draft.quotes.is_empty()
             || !draft.attachments.is_empty();
@@ -668,10 +667,10 @@ fn submits_something(mode: Mode, composer: &ComposerDrafts) -> bool {
     !title.is_empty() && !pitch.is_empty()
 }
 
-/// The To row's trailing action: Send in Ask mode, Create otherwise. Both words
+/// The To row's trailing action: Send in Steer mode, Create otherwise. Both words
 /// fill SEND's fixed label box; Create's glyphs compress to fit it. It takes the
-/// team SEND's backlit glass only once a press would submit, and its label: an
-/// Ask naming every agent on the roster, or a held broadcast stroke that would
+/// team SEND's backlit glass only once a press would submit, and its label: a
+/// send naming every agent on the roster, or a held broadcast stroke that would
 /// reach the whole fleet, compresses it into FULL SEND. While a submission is
 /// admitted it keeps its word and reads busy, as the team SEND does.
 fn submit_action(
@@ -689,7 +688,7 @@ fn submit_action(
             disabled={!ready || sending}>
             // Distinct keys replace the label between words: patching one into
             // the other would run FULL SEND's morph on CREATE's glyphs.
-            if mode == Mode::Message {
+            if mode == Mode::Steer {
                 <span key="send" class="team-send-label">
                     <span class="team-send-full" aria-hidden="true">{"Full"}</span>
                     <span class="team-send-word">{"Send"}</span>
@@ -723,7 +722,7 @@ fn mode_controls(mode: &UseStateHandle<Mode>, sending: bool) -> Html {
 
 /// Draft shares the rail's top pair of tabs with Help. Pressed, Create records
 /// an author-held Draft. Unpressed, Create submits that Draft for triage through
-/// the board's shared validator. It has no meaning for an Ask and seals itself
+/// the board's shared validator. It has no meaning in Steer and seals itself
 /// while a submission is being admitted.
 fn draft_control(mode: &UseStateHandle<Mode>, draft: &UseStateHandle<bool>, sending: bool) -> Html {
     let toggle_draft = {
@@ -732,9 +731,9 @@ fn draft_control(mode: &UseStateHandle<Mode>, draft: &UseStateHandle<bool>, send
     };
     html! {
         <button type="button" class="app-horn-tab app-horn-tab--down app-compose-utility-tab app-compose-draft"
-            aria-pressed={draft.to_string()} disabled={sending || **mode == Mode::Message}
+            aria-pressed={draft.to_string()} disabled={sending || **mode == Mode::Steer}
             title={match (**mode, **draft) {
-                (Mode::Message, _) => "Draft applies to Task, Plan and Design",
+                (Mode::Steer, _) => "Draft applies to Task, Plan and Design",
                 (_, true) => "Draft on: Create records a Draft to finish later",
                 (_, false) => "Draft off: Create submits the Draft for triage now",
             }}
@@ -744,10 +743,9 @@ fn draft_control(mode: &UseStateHandle<Mode>, draft: &UseStateHandle<bool>, send
     }
 }
 
-/// The agents an Ask goes to: one fixed row of choices that scrolls inline, so
+/// One fixed row of recipient choices that scrolls inline, so
 /// no choice resizes the sheet. With none chosen (Any) the resident picks the
-/// best-matched agent; All chooses the whole roster; each chosen agent is asked
-/// once, and each pill toggles alone.
+/// best eligible agent; All chooses the whole roster, and each pill toggles alone.
 fn recipient_field(
     runtime: Option<&AppRuntime>,
     recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
@@ -801,12 +799,12 @@ fn recipient_field(
             <div class="app-compose-recipients">
                 <button type="button" class="app-compose-recipient-choice"
                     aria-pressed={any.to_string()} onclick={clear}
-                    title="The resident picks the best-matched agent, preferring a vacant one">
+                    title="The resident picks one eligible agent">
                     {"Any"}
                 </button>
                 <button type="button" class="app-compose-recipient-choice"
                     aria-pressed={all.to_string()} disabled={everyone.is_empty()} onclick={choose_all}
-                    title="Every agent is asked once">
+                    title="Send to every agent on the roster">
                     {"All"}
                 </button>
                 {for members.into_iter().map(|member| {
@@ -868,7 +866,7 @@ fn submit(
     draft: bool,
     sending: UseStateHandle<bool>,
     open: Callback<TaskStamp>,
-    accepted_ask: Callback<(Option<CanonicalUuid>, CanonicalUuid)>,
+    accepted_steer: Callback<(Option<CanonicalUuid>, CanonicalUuid)>,
     recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
 ) -> Callback<SubmitEvent> {
     let controls = props.controls.clone();
@@ -886,11 +884,11 @@ fn submit(
             return;
         };
         let context = current_composer_draft(NEW_DRAFT_KEY, &controls.composer);
-        if mode == Mode::Message {
+        if mode == Mode::Steer {
             let mut chosen = recipients.iter().copied();
             match (chosen.next(), chosen.next()) {
                 (None, _) => {
-                    send_message(&controls, &sender, None, context, &sending, &accepted_ask)
+                    send_message(&controls, &sender, None, context, &sending, &accepted_steer)
                 }
                 (Some(lane), None) => {
                     send_message(
@@ -899,11 +897,11 @@ fn submit(
                         Some(lane),
                         context,
                         &sending,
-                        &accepted_ask,
+                        &accepted_steer,
                     );
                 }
                 (Some(_), Some(_)) => {
-                    ask_several(
+                    steer_chosen(
                         &controls,
                         &sender,
                         &submissions,
@@ -937,10 +935,9 @@ fn submit(
     })
 }
 
-/// Ask every chosen agent once, as one fanout that settles as one. Each chosen
-/// agent must still be reachable, so the Ask goes to exactly the chosen agents
-/// or to none of them.
-fn ask_several(
+/// Send to the chosen agents as one fanout that settles as one. Each chosen
+/// agent must still be reachable before submitting the fanout.
+fn steer_chosen(
     controls: &Controls,
     sender: &SenderHandle,
     submissions: &SubmissionHandle,
@@ -948,7 +945,7 @@ fn ask_several(
     online: bool,
     recipients: &BTreeSet<CanonicalUuid>,
 ) {
-    if !submits_something(Mode::Message, &controls.composer) {
+    if !submits_something(Mode::Steer, &controls.composer) {
         controls
             .results
             .settled("Write a message or attach an image.");
@@ -975,7 +972,7 @@ fn ask_several(
                 .and_then(|member| member.name.clone())
                 .unwrap_or_else(|| lane.to_string());
             controls.results.settled(format!(
-                "{name} cannot receive an Ask now; deselect it to ask the others."
+                "{name} cannot receive this message now; deselect it to send to the others."
             ));
             return;
         };
@@ -989,10 +986,10 @@ fn ask_several(
         &controls.composer,
         submissions,
     ) {
-        // The settled Ask reports every agent's outcome in place of this.
+        // The settled fanout reports every agent's outcome in place of this.
         controls
             .results
-            .pending(format!("Asking {} agents…", targets.len()));
+            .pending(format!("Sending to {} agents…", targets.len()));
     }
 }
 
@@ -1002,7 +999,7 @@ fn send_message(
     lane: Option<CanonicalUuid>,
     context: crate::composer_drafts::ComposerDraft,
     sending: &UseStateHandle<bool>,
-    accepted_ask: &Callback<(Option<CanonicalUuid>, CanonicalUuid)>,
+    accepted_steer: &Callback<(Option<CanonicalUuid>, CanonicalUuid)>,
 ) {
     let prepared = match prepare_submission(context, MediaPlacement::Markdown) {
         Ok(prepared) if !prepared.message.trim().is_empty() => prepared,
@@ -1021,7 +1018,7 @@ fn send_message(
     let composer = controls.composer.clone();
     let pending = sending.clone();
     let sent = Rc::new(prepared.snapshot);
-    let accepted_ask = accepted_ask.clone();
+    let accepted_steer = accepted_steer.clone();
     let respond = Rc::new(
         move |result: Result<wire::intent::DirectiveAnswer, String>| {
             pending.set(false);
@@ -1040,7 +1037,7 @@ fn send_message(
                         return;
                     };
                     results.settled(format!("Message accepted for agent {answered}."));
-                    accepted_ask.emit((lane, answered));
+                    accepted_steer.emit((lane, answered));
                 }
                 Err(error) => {
                     results.settled(error);

@@ -114,7 +114,7 @@
 .team-composer .team-send:not(:disabled):is(:active, [data-touch-contact]) .team-send-label { translate: 0 .5px; }
 /* Complete coverage divides the original SEND footprint into two compressed words. */
 :is(.team-composer .team-send, .app-compose-submit) .team-send-full { position: absolute; inset: 0; inline-size: 4ch; pointer-events: none; color: var(--focus); font-weight: 800; opacity: var(--team-send-full-opacity); transform: scaleX(var(--team-send-full-scale)); transform-origin: left center; transition: transform var(--app-motion-fast) var(--app-ease-standard), opacity var(--app-motion-fast) var(--app-ease-standard); }
-/* The Ask sheet rebuilds its roles achromatic; FULL keeps the page's focus tint there. */
+/* The Steer sheet rebuilds its roles achromatic; FULL keeps the page's focus tint there. */
 .app-compose-dialog .app-compose-submit .team-send-full { color: var(--app-semantic-focus); }
 :is(.team-composer .team-send, .app-compose-submit) .team-send-word { position: absolute; inset: 0; inline-size: 4ch; transform: translateX(var(--team-send-word-offset)) scaleX(var(--team-send-word-scale)); transform-origin: left center; transition: transform var(--app-motion-fast) var(--app-ease-standard); }
 :is(.team-composer .team-send, .app-compose-submit)[data-full-send="true"] .team-send-label { --team-send-full-opacity: 1; --team-send-full-scale: .5; --team-send-word-offset: 2ch; --team-send-word-scale: .5; }
@@ -251,9 +251,9 @@
 html[data-command-modifier-held="true"][data-shift-modifier-held="true"] .team-composer:has(.composer-shard--primary[data-broadcast-source-eligible="true"] textarea:focus) .team-send { --team-send-command-accent: var(--ink); --team-send-command-ring: 0 0 0 var(--team-send-command-ring-width) var(--team-send-command-accent); }
 html[data-command-modifier-held="true"][data-shift-modifier-held="true"] .team-composer:has(.composer-shard--primary[data-broadcast-source-eligible="true"] textarea:focus) .team-send::after { background: var(--team-send-broadcast-rim, transparent); }
 html[data-command-modifier-held="true"] .team-composer:has(.composer-shard--primary[data-command-submit-eligible="true"] textarea:focus) .team-send:not(:disabled) { --team-send-command-ring: 0 0 0 var(--team-send-command-ring-width) var(--team-send-command-accent); }
-/* The global composer rings Send/Create alike; with Shift only an Ask broadcasts. */
+/* The global composer rings Send/Create alike; with Shift only Steer broadcasts. */
 html[data-command-modifier-held="true"]:not([data-shift-modifier-held="true"]) .app-compose-dialog:focus-within .app-compose-submit[data-lit="true"]:not(:disabled) { --app-compose-command-ring: 0 0 0 var(--team-send-command-ring-width) var(--focus); }
-/* Ask is intentionally achromatic, but its ordinary command cue keeps the
+/* Steer is intentionally achromatic, but its ordinary command cue keeps the
    same semantic blue as FULL; work modes retain their kind-owned focus. */
 html[data-command-modifier-held="true"]:not([data-shift-modifier-held="true"]) .app-compose-entry[data-base-flavor="neutral"] .app-compose-dialog:focus-within .app-compose-submit[data-lit="true"]:not(:disabled) { --app-compose-command-ring: 0 0 0 var(--team-send-command-ring-width) var(--app-semantic-focus); }
 html[data-command-modifier-held="true"][data-shift-modifier-held="true"] .app-compose-dialog:focus-within .app-compose-submit[data-lit="true"]:not(:disabled):has(> .team-send-label) { --app-compose-command-ring: 0 0 0 var(--team-send-command-ring-width) var(--ink); }
