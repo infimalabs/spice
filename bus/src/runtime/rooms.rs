@@ -2,22 +2,39 @@
 
 use std::sync::mpsc;
 
-use super::{BusError, BusReadError, BusReader, FactPage, JournalRead, Request};
+use super::{BusError, BusReadError, BusReader, JournalRead, Request};
 
 impl BusReader {
-    /// Read one bounded page of current room-authority facts through a
-    /// captured horizon.
-    pub fn app_rooms(
+    /// Read the positions of current room-authority facts through a captured
+    /// horizon, in journal order.
+    pub fn app_room_positions(
         &self,
-        start: journal::FactPageStart,
         horizon: journal::crossing::Seq,
-        budget: journal::FactReadBudget,
-    ) -> Result<FactPage, BusReadError> {
+    ) -> Result<Vec<journal::crossing::Seq>, BusReadError> {
         let (answer, receiver) = mpsc::sync_channel(1);
         self.requests
-            .send(Request::Read(JournalRead::AppRooms {
-                start,
+            .send(Request::Read(JournalRead::AppRoomPositions {
                 horizon,
+                answer,
+            }))
+            .map_err(|_| BusReadError::Bus(BusError::Closed))?;
+        receiver
+            .recv()
+            .map_err(|_| BusReadError::Bus(BusError::Closed))?
+            .map_err(BusReadError::Head)
+    }
+
+    /// Read the facts at `positions`, in order, stopping before the first
+    /// that would exceed `budget`.
+    pub fn app_facts_at(
+        &self,
+        positions: Vec<journal::crossing::Seq>,
+        budget: journal::FactReadBudget,
+    ) -> Result<Vec<journal::crossing::Envelope<journal::crossing::AnyFact>>, BusReadError> {
+        let (answer, receiver) = mpsc::sync_channel(1);
+        self.requests
+            .send(Request::Read(JournalRead::AppFactsAt {
+                positions,
                 budget,
                 answer,
             }))

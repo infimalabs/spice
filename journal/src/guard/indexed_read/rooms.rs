@@ -14,7 +14,7 @@ use super::{
 mod publication;
 mod support;
 
-use support::{ROOM_AUTHORITY_PAGE, ROOM_AUTHORITY_REMAINING, probe_limit};
+use support::{ROOM_AUTHORITY_POSITIONS, probe_limit};
 impl JournalRead<'_> {
     /// Current repository OOPS generation, absent before its first transition.
     pub fn oops_generation(

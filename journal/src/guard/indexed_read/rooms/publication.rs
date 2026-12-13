@@ -6,8 +6,8 @@ use rusqlite::{OptionalExtension, params};
 use wire::rooms::RoomAuthorityStamp;
 
 use super::{
-    FactReadBudget, GuardError, JournalRead, ROOM_AUTHORITY_PAGE, ROOM_AUTHORITY_REMAINING,
-    SelectedFactPage, admitted_envelope_length, decode_bounded_fact, probe_limit, read_metrics,
+    FactReadBudget, GuardError, JournalRead, ROOM_AUTHORITY_POSITIONS, SelectedFactPage,
+    admitted_envelope_length, decode_bounded_fact, probe_limit, read_metrics,
 };
 
 impl JournalRead<'_> {
@@ -478,94 +478,98 @@ impl JournalRead<'_> {
             .map_err(|_| GuardError::Invalid(format!("room publication count {count} is invalid")))
     }
 
-    /// One page of the facts behind current room authority through
+    /// The positions of the facts behind current room authority through
     /// `horizon`, in journal order: every room publication, the current head
     /// of each proposal and authorization, every conversation record, the
     /// opening and current steering head of each directive a publication or
     /// conversation names, and every Design notice.
     ///
+    /// The set spans all room history, so a reader pages it by keeping these
+    /// positions and reading facts at them, not by recomputing it per page.
     /// A head that moves past `horizon` leaves this set, so the facts after
     /// `horizon` complete the authority it describes without overlap.
-    pub fn room_authority_page(
+    pub fn room_authority_positions(
         &self,
-        start: crate::FactPageStart,
         horizon: wire::Seq,
-        budget: FactReadBudget,
-    ) -> Result<wire::Packed<wire::Envelope<wire::AnyFact>>, GuardError> {
+    ) -> Result<Vec<wire::Seq>, GuardError> {
         if self.cursor.is_none_or(|cursor| horizon > cursor) {
             return Err(GuardError::Invalid(format!(
                 "room authority horizon {horizon} is beyond cursor {:?}",
                 self.cursor
             )));
         }
-        let first = match start {
-            crate::FactPageStart::After(after) => after.map_or(1, |after| after.get() + 1),
-            crate::FactPageStart::At(position) => position.get(),
-        };
-        let sql = |value: u64| {
-            i64::try_from(value)
-                .map_err(|_| GuardError::Invalid("room authority position exceeds SQLite".into()))
-        };
-        let (first, last) = (sql(first)?, sql(horizon.get())?);
-        let noticed = wire::FactKind::DesignNoticed.as_str();
+        let last = i64::try_from(horizon.get())
+            .map_err(|_| GuardError::Invalid("room authority position exceeds SQLite".into()))?;
         read_metrics::observe_query();
         let mut statement = self
             .connection
-            .prepare(ROOM_AUTHORITY_PAGE)
+            .prepare(ROOM_AUTHORITY_POSITIONS)
             .map_err(GuardError::Store)?;
         let mut rows = statement
-            .query(params![noticed, first, last, probe_limit(budget)?])
+            .query(params![wire::FactKind::DesignNoticed.as_str(), last])
             .map_err(GuardError::Store)?;
-        let mut facts = Vec::with_capacity(budget.rows());
-        let mut decoded = 0usize;
-        let mut continuation = None;
+        let mut positions = Vec::new();
         while let Some(row) = rows.next().map_err(GuardError::Store)? {
             let seq = row.get::<_, i64>(0).map_err(GuardError::Store)?;
             read_metrics::observe_row();
+            positions.push(
+                u64::try_from(seq)
+                    .ok()
+                    .and_then(wire::Seq::new)
+                    .ok_or_else(|| {
+                        GuardError::Invalid(format!("room authority position {seq} is invalid"))
+                    })?,
+            );
+        }
+        Ok(positions)
+    }
+
+    /// Read the facts at `positions`, in the order given, stopping before the
+    /// first that would exceed `budget`'s rows or decoded bytes; the first
+    /// fact is always read. A position beyond this guard's cursor or naming
+    /// no fact is refused.
+    pub fn facts_at(
+        &self,
+        positions: &[wire::Seq],
+        budget: FactReadBudget,
+    ) -> Result<Vec<wire::Envelope<wire::AnyFact>>, GuardError> {
+        if let Some(beyond) = positions
+            .iter()
+            .find(|seq| self.cursor.is_none_or(|cursor| **seq > cursor))
+        {
+            return Err(GuardError::Invalid(format!(
+                "fact position {beyond} is beyond journal cursor {:?}",
+                self.cursor
+            )));
+        }
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT seq, kind, length(envelope), envelope FROM fact_envelopes WHERE seq = ?1",
+            )
+            .map_err(GuardError::Store)?;
+        let mut facts = Vec::with_capacity(positions.len().min(budget.rows()));
+        let mut decoded_bytes = 0usize;
+        for position in positions.iter().take(budget.rows()) {
+            let seq = i64::try_from(position.get())
+                .map_err(|_| GuardError::Invalid("fact position exceeds SQLite".to_owned()))?;
+            read_metrics::observe_query();
+            let mut rows = statement.query(params![seq]).map_err(GuardError::Store)?;
+            let row = rows
+                .next()
+                .map_err(GuardError::Store)?
+                .ok_or_else(|| GuardError::Invalid(format!("fact position {seq} names no fact")))?;
+            read_metrics::observe_row();
             let length =
                 admitted_envelope_length(seq, row.get::<_, i64>(2).map_err(GuardError::Store)?)?;
-            if facts.len() == budget.rows()
-                || (!facts.is_empty() && decoded.saturating_add(length) > budget.decoded_bytes())
-            {
-                continuation = Some(seq);
+            if !facts.is_empty() && decoded_bytes.saturating_add(length) > budget.decoded_bytes() {
                 break;
             }
             let (fact, length) = decode_bounded_fact(row, seq, 1, 2, 3)?;
-            decoded = decoded.saturating_add(length);
+            decoded_bytes = decoded_bytes.saturating_add(length);
             facts.push(fact);
         }
-        drop(rows);
-        let overflow = continuation
-            .map(|continuation| {
-                read_metrics::observe_query();
-                let omitted = self
-                    .connection
-                    .query_row(
-                        ROOM_AUTHORITY_REMAINING,
-                        params![noticed, continuation, last],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .map_err(GuardError::Store)?;
-                Ok(wire::Overflow {
-                    omitted: u64::try_from(omitted).map_err(|_| {
-                        GuardError::Invalid(format!("room authority count {omitted} is invalid"))
-                    })?,
-                    continuation: u64::try_from(continuation)
-                        .ok()
-                        .and_then(wire::Seq::new)
-                        .ok_or_else(|| {
-                            GuardError::Invalid(format!(
-                                "room authority position {continuation} is invalid"
-                            ))
-                        })?,
-                })
-            })
-            .transpose()?;
-        Ok(wire::Packed {
-            rows: facts,
-            overflow,
-            horizon,
-        })
+        Ok(facts)
     }
 
     /// The read's horizon as SQLite spells it, absent on an empty journal.

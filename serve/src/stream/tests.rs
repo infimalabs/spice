@@ -636,6 +636,11 @@ fn operator_room_snapshot_meets_live_facts_at_one_horizon() {
         [seq(second.last())]
     );
     assert!(packed.overflow.is_none());
+    assert_eq!(
+        source.room_position_reads(),
+        1,
+        "room continuations page the positions the first room page read"
+    );
     assert!(subscription.is_live());
     assert_eq!(subscription.cursor(), Some(seq(second.last())));
 

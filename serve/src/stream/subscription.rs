@@ -42,6 +42,9 @@ pub struct Subscription {
     pub(super) pending: BTreeMap<ViewSubject, Seq>,
     pub(super) barrier: Option<AppHeads>,
     pub(super) catch_up: Option<AppHeads>,
+    /// Room-authority positions through the barrier horizon, kept from the
+    /// first room page until the last so continuations never recompute them.
+    pub(super) room_positions: Option<Vec<Seq>>,
     pub(super) rows: usize,
     pub(super) message_generation: Option<u64>,
     pub(super) quota_generation: Option<u64>,
@@ -351,11 +354,19 @@ impl Subscription {
                 }
             }
             ViewSubject::Rooms => {
-                let start = continuation.map_or(
-                    journal::FactPageStart::After(None),
-                    journal::FactPageStart::At,
-                );
-                let packed = present_facts(source.rooms(start, horizon)?);
+                if continuation.is_none() {
+                    self.room_positions = Some(source.room_positions(horizon)?);
+                }
+                let positions = self
+                    .room_positions
+                    .as_deref()
+                    .expect("a pending room continuation keeps its positions");
+                let first =
+                    continuation.map_or(0, |cursor| positions.partition_point(|&seq| seq < cursor));
+                let packed = present_facts(source.rooms(&positions[first..], horizon)?);
+                if packed.overflow.is_none() {
+                    self.room_positions = None;
+                }
                 self.record_page(subject, &packed, StreamFact::seq);
                 StreamFrame::Rooms {
                     v: WireVersion::CURRENT,
