@@ -182,14 +182,10 @@ claimant set one, and opens that group. Once placed, the fact names the topic.
 
 ## Global composer
 
-The command-bar composer has one primary writing area for the selected Ask,
-Task, Plan, or Design. For work, that primary area alone supplies the title,
-pitch, and optional longer context. Each Quote+ press adds another removable,
-full-size composer to the same fixed watchband. Its source and explanation
-enter the created work's long description only; it cannot supply or replace
-the title, pitch, kind, acceptance, or creation action. Quote composers retain
-source order. The watchband scrolls between full-size panes without changing
-the outer sheet or overlapping the fixed destination and Create rail.
+The [global composer](OVERVIEW.md#drafts-and-oops-intake) keeps one primary
+writing area. Each Quote+ press adds a removable full-size pane. Quote panes
+stay in source order and scroll within the watchband without resizing the
+sheet or overlapping its fixed action rail.
 
 ## Team composer controls
 

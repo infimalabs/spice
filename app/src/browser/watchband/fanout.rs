@@ -1,5 +1,5 @@
 //! One composition sent to several agents as one fanout: a team or fleet
-//! broadcast, or an Ask to chosen agents.
+//! broadcast, or a send to chosen agents from the global composer.
 
 use super::*;
 
@@ -8,7 +8,7 @@ use super::*;
 pub(in crate::browser) enum Composition {
     /// A broadcast's primary body and direct images; its quotes stay drafted.
     Primary,
-    /// An Ask's whole composition, quotes included.
+    /// The whole composition, quotes included.
     Whole,
 }
 

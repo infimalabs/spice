@@ -244,8 +244,8 @@ The global composer is the left companion to the right Spice sidebar. Its
 circular operator-avatar launcher exactly mirrors the Spice button's size and
 browser-edge position. The operator's face fills it inside a hairline rim,
 without an initials band; a small badge carries the personal inbox's open count.
-Beside it, **Ask**, **Task**, **Plan**, and **Design** hang as tabs matching
-**Draft** and **Help**; the pressed one wears its kind's accent: Ask neutral,
+Beside it, **Steer**, **Task**, **Plan**, and **Design** hang as tabs matching
+**Draft** and **Help**; the pressed one wears its kind's accent: Steer neutral,
 Task green, Plan blue, Design plum.
 
 Choosing the launcher, a destination, its shortcut, or a quote expands that
@@ -259,38 +259,36 @@ left and right sheets coexist above that veil. On a phone, Spice temporarily
 hides the left sheet and closing Spice restores it. Opening and dismissal
 preserve the laid-out composer and return focus outside.
 
-**Ask** is the default; expanded, its writing line reads **Ask or steer
-(required)**. Beside **To**, a wrapping row offers **Any**, pressed while
-none is chosen, **All**, which chooses every current agent and is pressed
-while all are chosen, and a pill per current agent; chosen pills are solid
-accent and each toggles alone, so All then unchecking one keeps the rest.
+**Steer** is the default. Ask a question or give an agent direction here
+without creating a board entry. The **To** row offers **Any**, pressed while
+none is chosen, **All**, pressed when every current agent is chosen, and a
+pill per current agent. Chosen pills are solid accent and toggle individually:
+choosing All and then unchecking one keeps the rest.
 With
 none chosen, the resident picks the best eligible agent from retained
 conversation profiles, possibly starting a vacant one; acceptance closes the
 sheet and focuses that agent's Chat composer, or toasts if the roster lacks
 it; Back returns. One chosen agent is a named send. Several each get the whole
 composition once, as one fanout needing all reachable; the composer holds
-until every branch settles, then one toast names who was asked and why any
-refused. Refusal keeps the composition with only refused agents chosen; full
-acceptance clears it. Only best-matched Asks navigate.
+until every branch settles, then one toast names the accepted recipients and
+any refusals. Refusal keeps the composition with only refused agents chosen; full
+acceptance clears it. Only sends with **Any** selected navigate.
 
 The composer and Draft editor report progress and every acceptance, creation,
 save, or refusal through the shared toast; neither owns a status line.
-Command- or Control-Enter submits from any control. Adding Shift broadcasts an
-Ask's text and direct images as one fanout to every occupied agent, ignoring
+Command- or Control-Enter submits from any control. In Steer, adding Shift
+broadcasts the text and direct images to every occupied agent, ignoring
 the choice while retaining drafted quotes; work modes do not broadcast. A held
 stroke that would press Send/Create rings it as team SEND's command ring does,
-in theme ink for an Ask's broadcast.
+in theme ink for a Steer broadcast.
 
-All four kinds share one textarea; kind, recipient, image count, and resizing
-never move or resize the sheet, editor, action or inbox, and only Ask shows To
-in the action row (see the [composer checks](BROWSER.md#draft-composer-parity)). The open sheet's
-inline-end edge mirrors the Spice sidebar's. Quotes sit above the editor;
-direct images use the team composers' bounded thumbnail strip over its lower
-inline end and can also be chosen, pasted, or dropped.
+Modes share the editor and action row; only Steer shows **To**. Quotes stay
+above the editor and direct images use the same bounded thumbnail strip as
+team composers. See the [composer checks](BROWSER.md#draft-composer-parity)
+for layout and attachment behavior.
 
-Draft defaults off, is disabled for Ask, and holds until reload. Send/Create
-lights only when submission is possible: Ask needs text, a quote, or an image;
+Draft defaults off, is disabled in Steer, and holds until reload. Send/Create
+lights only when submission is possible: Steer needs text, a quote, or an image;
 work needs title and pitch. With Draft off, Create files the work at once,
 read-only from its admitted row; with Draft on it records an editable Draft.
 

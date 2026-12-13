@@ -2,8 +2,8 @@
 //!
 //! Each use reads the stored document afresh and each send writes it back, so
 //! tabs sharing the origin add to one history instead of overwriting it. A
-//! send that reaches several lanes, a broadcast or an Ask, enters each one's
-//! history as if typed there. A document that is corrupt or beyond the
+//! send that reaches several lanes enters each one's history as if typed there.
+//! A document that is corrupt or beyond the
 //! current bounds is replaced by what [`InputHistory::restore`] keeps of it.
 
 use std::cell::RefCell;
