@@ -83,8 +83,7 @@ pub(super) async fn dispatch_control(
 ) -> CommandResult<ControlDispatch> {
     let request = request
         .ok_or_else(|| environment_fault("serve::control-closed", "app control receiver closed"))?;
-    // A retry of a command still waiting on its remote step waits with it.
-    let Some(request) = launches.remote.attach(request) else {
+    let Some(request) = admit_remote_retry(&mut launches.remote, request).await else {
         return Ok(ControlDispatch::default());
     };
     let replayed = command_surface.replay(seats, request.command());
@@ -201,6 +200,22 @@ pub(super) async fn dispatch_control_burst(
         };
     }
     Ok(burst)
+}
+
+/// Preserve the durable replay identity rule while the original still waits.
+pub(super) async fn admit_remote_retry(
+    worker: &mut remote::Worker,
+    request: serve::axum::ControlRequest,
+) -> Option<serve::axum::ControlRequest> {
+    match worker.attach(request) {
+        remote::Attachment::Fresh(request) => Some(request),
+        remote::Attachment::Joined => None,
+        remote::Attachment::Conflict(request) => {
+            let outcome = command_surface::identity_reused(request.command().id());
+            complete_response(request, outcome).await;
+            None
+        }
+    }
 }
 
 pub(super) async fn complete_response(

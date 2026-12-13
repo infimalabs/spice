@@ -13,6 +13,13 @@ use wire::CanonicalUuid;
 
 use crate::board_command::{Finished, Step};
 
+/// How a request relates to the remote commands already waiting.
+pub(in crate::resident) enum Attachment {
+    Fresh(serve::axum::ControlRequest),
+    Joined,
+    Conflict(serve::axum::ControlRequest),
+}
+
 /// Who waits on a remote step's result.
 pub(in crate::resident) enum Authority {
     /// One command's control requests: the first that deferred, then each
@@ -75,12 +82,11 @@ impl Worker {
             .expect("the remote worker thread outlives its sender");
     }
 
-    /// Attach `request` to the step its command already waits on, or hand it
-    /// back when that command waits on none.
+    /// Join only the same principal's exact request to a pending result.
     pub(in crate::resident) fn attach(
         &mut self,
         request: serve::axum::ControlRequest,
-    ) -> Option<serve::axum::ControlRequest> {
+    ) -> Attachment {
         let command = request.command().id();
         let waiting = self
             .waiting
@@ -93,10 +99,17 @@ impl Worker {
             });
         match waiting {
             Some(requests) => {
+                let original = requests[0].command();
+                let retry = request.command();
+                if original.actor() != retry.actor()
+                    || original.canonical_request() != retry.canonical_request()
+                {
+                    return Attachment::Conflict(request);
+                }
                 requests.push(request);
-                None
+                Attachment::Joined
             }
-            None => Some(request),
+            None => Attachment::Fresh(request),
         }
     }
 
