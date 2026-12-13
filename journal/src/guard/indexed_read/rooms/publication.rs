@@ -542,10 +542,14 @@ impl JournalRead<'_> {
                 self.cursor
             )));
         }
+        // Check the length in SQLite before projecting the blob, so a byte
+        // overflow probe does not load an envelope the next page will read.
         let mut statement = self
             .connection
             .prepare(
-                "SELECT seq, kind, length(envelope), envelope FROM fact_envelopes WHERE seq = ?1",
+                "SELECT seq, kind, length(envelope), \
+                        CASE WHEN length(envelope) <= ?2 THEN envelope END \
+                 FROM fact_envelopes WHERE seq = ?1",
             )
             .map_err(GuardError::Store)?;
         let mut facts = Vec::with_capacity(positions.len().min(budget.rows()));
@@ -553,8 +557,16 @@ impl JournalRead<'_> {
         for position in positions.iter().take(budget.rows()) {
             let seq = i64::try_from(position.get())
                 .map_err(|_| GuardError::Invalid("fact position exceeds SQLite".to_owned()))?;
+            let remaining = if facts.is_empty() {
+                crate::MAX_DURABLE_FACT_ENVELOPE_BYTES
+            } else {
+                budget.decoded_bytes().saturating_sub(decoded_bytes)
+            };
+            let limit = i64::try_from(remaining).expect("a durable byte limit fits in SQLite");
             read_metrics::observe_query();
-            let mut rows = statement.query(params![seq]).map_err(GuardError::Store)?;
+            let mut rows = statement
+                .query(params![seq, limit])
+                .map_err(GuardError::Store)?;
             let row = rows
                 .next()
                 .map_err(GuardError::Store)?
@@ -562,7 +574,7 @@ impl JournalRead<'_> {
             read_metrics::observe_row();
             let length =
                 admitted_envelope_length(seq, row.get::<_, i64>(2).map_err(GuardError::Store)?)?;
-            if !facts.is_empty() && decoded_bytes.saturating_add(length) > budget.decoded_bytes() {
+            if length > remaining {
                 break;
             }
             let (fact, length) = decode_bounded_fact(row, seq, 1, 2, 3)?;
