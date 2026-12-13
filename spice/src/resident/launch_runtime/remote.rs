@@ -46,6 +46,11 @@ impl Worker {
             .name("spice-remote-git".to_owned())
             .spawn(move || {
                 for (ticket, step) in queue {
+                    // An abandoned worker starts nothing more: no one will
+                    // record a queued step's result.
+                    if sender.is_closed() {
+                        break;
+                    }
                     if let Err(mpsc::error::SendError((_, finished))) =
                         sender.send((ticket, step.run()))
                     {
@@ -125,9 +130,10 @@ impl Worker {
 }
 
 impl Drop for Worker {
-    /// Let the step in flight finish, then abandon every result nobody will
-    /// record.
+    /// Let only the step already running finish, then abandon every result
+    /// nobody will record; queued steps never start.
     fn drop(&mut self) {
+        self.finished.close();
         drop(self.steps.take());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -190,5 +196,34 @@ mod tests {
             *events.lock().expect("events lock"),
             ["first began", "first ended", "second", "third"]
         );
+    }
+
+    /// Abandonment closes the result channel first, so the running step
+    /// finishes unrecorded and the queued one never starts.
+    #[test]
+    fn an_abandoned_worker_never_starts_a_queued_step() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let (began, running) = std_mpsc::channel::<()>();
+        let (release, gate) = std_mpsc::channel::<()>();
+        let mut worker = Worker::start().expect("the remote worker starts");
+        let first = Arc::clone(&events);
+        let blocked = Step::substitute(move || {
+            began.send(()).expect("the test watches the running step");
+            gate.recv().expect("the test releases the running step");
+            first.lock().expect("events lock").push("running ended");
+        });
+        worker.submit(blocked, Authority::Automatic(uuid(1)));
+        let queued = Arc::clone(&events);
+        let step = Step::substitute(move || queued.lock().expect("events lock").push("queued ran"));
+        worker.submit(step, Authority::Automatic(uuid(2)));
+        running.recv().expect("the first step starts");
+
+        worker.finished.close();
+        release
+            .send(())
+            .expect("the running step waits on its gate");
+        drop(worker);
+
+        assert_eq!(*events.lock().expect("events lock"), ["running ended"]);
     }
 }
