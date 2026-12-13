@@ -10,9 +10,9 @@
 //! Presentation reuses the sidebar's vocabulary: the sheet and veil fade
 //! together after the modal opens, the fade's real end closes it, and focus
 //! returns to the opener only while that opener can still take it. Escape
-//! gives active overlays first refusal. In a team editor, two quick presses
-//! open the global composer directly; a lone press opens Help after the
-//! gesture window. A key never summons Help over another native modal.
+//! gives active overlays first refusal. Two quick unclaimed presses open the
+//! global composer directly; a lone press opens Help after the gesture window.
+//! A key never summons Help over another native modal.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ pub(super) struct HelpProps {
 
 /// What a [`HelpTrigger`] needs from its [`Help`]: whether the sheet is
 /// shown, and how to open it from the pressed control. The global composer
-/// reads `handoffs` to open on each double Escape from a team editor.
+/// reads `handoffs` to open on each double Escape.
 #[derive(Clone, PartialEq)]
 struct HelpControl {
     shown: bool,
@@ -46,9 +46,9 @@ struct HelpControl {
     handoffs: u64,
 }
 
-/// A first Escape waiting for a second press in the same team editor.
+/// An unclaimed Escape waiting for a second press at the same focus.
 struct PendingEscape {
-    editor: web_sys::Element,
+    opener: Option<web_sys::Element>,
     pressed: f64,
     _deadline: Timeout,
 }
@@ -92,7 +92,7 @@ const SECTIONS: &[Section] = &[
             },
             Row {
                 keys: &[&["Esc"]],
-                action: "Twice quickly in a team composer: open the global composer, keeping that draft",
+                action: "Twice quickly with nothing to dismiss: open the global composer",
             },
             Row {
                 keys: &[&["Tab"], &["Shift", "Tab"]],
@@ -237,7 +237,7 @@ fn focused_opener(document: &web_sys::Document) -> Option<web_sys::Element> {
     (Some(&active) != body.as_ref()).then_some(active)
 }
 
-/// Listen after the dismissal stack. Resolve the team-editor gesture before
+/// Listen after the dismissal stack. Resolve the Escape gesture before
 /// opening either layer, so Help never owns the second press.
 #[hook]
 fn use_summons(open: Callback<Option<web_sys::Element>>, compose: Callback<()>) {
@@ -255,43 +255,49 @@ fn use_summons(open: Callback<Option<web_sys::Element>>, compose: Callback<()>) 
                     }
                     let previous = pending.borrow_mut().take();
                     if !summons(&event, &document) {
+                        if event.key() != "Escape" || !event.default_prevented() {
+                            let _ = overlay::take_escape_dismissal();
+                        }
                         return;
                     }
                     event.prevent_default();
                     let opener = focused_opener(&document);
-                    if let Some(editor) = opener.as_ref().filter(|editor| {
-                        event.key() == "Escape"
-                            && editor.matches(".team-composer textarea").unwrap_or(false)
-                    }) {
-                        let pressed = event.time_stamp();
-                        if previous.is_some_and(|first: PendingEscape| {
-                            first.editor == *editor
-                                && pressed - first.pressed <= f64::from(COMPOSE_HANDOFF_MILLIS)
-                        }) {
-                            let compose = current.borrow().1.clone();
-                            compose.emit(());
-                        } else {
-                            let editor = editor.clone();
-                            let deadline =
-                                help_after_escape(&document, &editor, Rc::clone(&current));
-                            *pending.borrow_mut() = Some(PendingEscape {
-                                editor,
-                                pressed,
-                                _deadline: deadline,
-                            });
-                        }
-                    } else {
+                    let dismissal = overlay::take_escape_dismissal();
+                    if event.key() != "Escape" {
                         let open = current.borrow().0.clone();
                         open.emit(opener);
+                        return;
+                    }
+                    let pressed = event.time_stamp();
+                    let recent = |first| pressed - first <= f64::from(COMPOSE_HANDOFF_MILLIS);
+                    if dismissal.is_some_and(recent)
+                        || previous.is_some_and(|first: PendingEscape| {
+                            first.opener == opener && recent(first.pressed)
+                        })
+                    {
+                        let compose = current.borrow().1.clone();
+                        compose.emit(());
+                    } else {
+                        let deadline =
+                            help_after_escape(&document, opener.clone(), Rc::clone(&current));
+                        *pending.borrow_mut() = Some(PendingEscape {
+                            opener,
+                            pressed,
+                            _deadline: deadline,
+                        });
                     }
                 }
             });
-            let cancel = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+            let cancel = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
                 pending.borrow_mut().take();
+                // Focus return is part of Escape dismissal, not a new gesture.
+                if event.type_() != "focusout" {
+                    let _ = overlay::take_escape_dismissal();
+                }
             });
             let _ =
                 window.add_event_listener_with_callback("keydown", key.as_ref().unchecked_ref());
-            for event in ["focusout", "compositionstart", "blur"] {
+            for event in ["focusout", "compositionstart", "blur", "pointerdown"] {
                 let _ =
                     window.add_event_listener_with_callback(event, cancel.as_ref().unchecked_ref());
             }
@@ -301,7 +307,7 @@ fn use_summons(open: Callback<Option<web_sys::Element>>, compose: Callback<()>) 
             if let Some((window, key, cancel)) = registration {
                 let _ = window
                     .remove_event_listener_with_callback("keydown", key.as_ref().unchecked_ref());
-                for event in ["focusout", "compositionstart", "blur"] {
+                for event in ["focusout", "compositionstart", "blur", "pointerdown"] {
                     let _ = window.remove_event_listener_with_callback(
                         event,
                         cancel.as_ref().unchecked_ref(),
@@ -316,17 +322,17 @@ type HelpShortcuts = Rc<RefCell<(Callback<Option<web_sys::Element>>, Callback<()
 
 fn help_after_escape(
     document: &web_sys::Document,
-    editor: &web_sys::Element,
+    opener: Option<web_sys::Element>,
     current: HelpShortcuts,
 ) -> Timeout {
-    let (document, editor) = (document.clone(), editor.clone());
+    let document = document.clone();
     Timeout::new(COMPOSE_HANDOFF_MILLIS, move || {
-        if document.active_element().as_ref() == Some(&editor)
+        if focused_opener(&document) == opener
             && !overlay::native_modal_open(&document)
             && !overlay::escape_owner_active()
         {
             let open = current.borrow().0.clone();
-            open.emit(Some(editor));
+            open.emit(opener);
         }
     })
 }
