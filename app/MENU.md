@@ -11,15 +11,14 @@ help sheet over the shared frosted veil. The sheet and veil fade like the
 sidebar. The control stays live while a submission is pending and opens Help
 above an open composer.
 Escape, **Close**, or the veil dismiss only the sheet, and focus returns to its
-opener while that opener can still take it. Repeated separate Escape presses
-toggle Help at the top level; held-key repeats and IME composition do not.
-From a team composer, Help waits 400ms before opening. A second separate
-Escape in the same editor within that window opens and focuses the global
-composer directly, leaving the team draft as it was. Moving focus or starting
-text composition cancels the pending gesture.
-An active sidebar, menu, composer or native modal takes Escape first, without
-opening Help on the same event. `?` typed into a field, pressed with Command,
-Control or Alt, or pressed over another native modal does nothing, so the image
+opener while that opener can still take it. With nothing to dismiss, a lone
+Escape opens Help after 400ms. A quick second Escape opens and focuses the
+global composer instead, without changing any draft. An active sidebar, menu
+or composer takes Escape first; if the first press dismisses the last app
+overlay, a quick second press can open the composer. Native modals keep
+their own keys. Moving focus or starting text composition cancels a pending
+Help opening; held-key repeats do not count. `?` typed into a field, pressed
+with Command, Control or Alt, or pressed over another native modal does nothing, so the image
 viewer and annotation keep their keys. The sheet links to Chat, Work and Spice
 and lists the current shortcuts by area. `SECTIONS` in `src/browser/help.rs` is
 the shortcut inventory: a change to any shortcut handler updates its row there.
@@ -39,13 +38,13 @@ and new identities invalidate old bytes. Request sequencing rejects late replies
 Loading exposes `aria-busy`; refusals retain the last accepted page, report the
 resident's error and offer Retry.
 
-In the managed browser, toggle Help with separate Escape presses at the top
-level, including from an inline text field without changing its contents.
-From a team composer with a draft, the first Escape must leave focus in that
-editor; two quick separate presses must open and focus the global composer
-without showing Help or changing the draft. Check that a lone press opens
-Help after the window, key repeat does not promote the gesture, and moving
-focus or starting text composition cancels the pending Help.
+In the managed browser, check the shortcut with page focus in Chat, after
+dismissing the Work or Spice panel, from a focused control, and in a team editor
+with a draft. With nothing to dismiss, the first Escape must leave focus in
+place. A quick second press must open and focus the global composer without
+showing Help or changing the draft, and a lone press
+must open Help after the window. Check that a held key does not promote the
+gesture, and moving focus or starting text composition cancels the pending Help.
 Check that Escape first dismisses an open sidebar, menu, composer or image
 viewer without opening Help on that event. Open the sheet with `?` and with
 the control, including over an open sidebar; Escape, **Close** and the veil

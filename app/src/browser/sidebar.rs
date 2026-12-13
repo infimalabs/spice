@@ -116,6 +116,7 @@ pub(super) fn use_controls(mounted: bool, requested: Request, close: Callback<()
         presented.clone(),
         closing.clone(),
         return_focus.clone(),
+        sheet_ref.clone(),
     );
     let leave = leave_callback(
         content.clone(),
@@ -232,29 +233,41 @@ fn complete_close_callback(
     presented: UseStateHandle<bool>,
     closing: UseStateHandle<bool>,
     return_focus: Rc<RefCell<Option<ReturnFocus>>>,
+    sheet: NodeRef,
 ) -> Callback<()> {
     Callback::from(move |()| {
-        let launcher = return_focus
-            .borrow_mut()
-            .take()
-            .and_then(ReturnFocus::resolve)
-            .or_else(|| {
+        let remembered = return_focus.borrow_mut().take();
+        if !focus_left_sidebar(&sheet)
+            && let Some(launcher) = remembered.and_then(ReturnFocus::resolve).or_else(|| {
                 content
                     .as_ref()
                     .and_then(Content::focus_key)
                     .and_then(ReturnFocus::resolve_key)
-            });
-        if let Some(element) =
-            launcher.and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+            })
         {
-            let options = web_sys::FocusOptions::new();
-            options.set_prevent_scroll(true);
-            let _ = element.focus_with_options(&options);
+            overlay::return_focus(&launcher);
         }
         presented.set(false);
         closing.set(false);
         content.set(None);
     })
+}
+
+/// A surface opened during the close transition can already own focus.
+fn focus_left_sidebar(sheet: &NodeRef) -> bool {
+    let focused_outside = || {
+        let sheet = sheet.cast::<web_sys::Element>()?;
+        let document = sheet.owner_document()?;
+        let focused = document.active_element()?;
+        let layer = sheet.closest(".app-sidebar-layer").ok()??;
+        Some(
+            document
+                .body()
+                .is_none_or(|body| focused != web_sys::Element::from(body))
+                && !layer.contains(Some(&focused)),
+        )
+    };
+    focused_outside().unwrap_or(false)
 }
 
 /// Focus enters the sidebar when it opens. Content swaps leave focus inside the

@@ -19,6 +19,7 @@ const PRESENT_FALLBACK_MILLIS: u32 = 50;
 struct EscapeStack {
     next: u64,
     active: Vec<(u64, Dismissal)>,
+    last_dismissal: Option<f64>,
     _listener: Option<Closure<dyn FnMut(web_sys::KeyboardEvent)>>,
 }
 
@@ -44,6 +45,7 @@ impl EscapeStack {
                         }
                         if dismiss_topmost() {
                             event.prevent_default();
+                            remember_escape_dismissal(&event);
                         }
                     },
                 );
@@ -54,6 +56,7 @@ impl EscapeStack {
         Self {
             next: 0,
             active: Vec::new(),
+            last_dismissal: None,
             _listener: listener,
         }
     }
@@ -68,6 +71,18 @@ fn dismiss_topmost() -> bool {
     let dismissal = dismissal.borrow().clone();
     dismissal.emit(());
     true
+}
+
+fn remember_escape_dismissal(event: &KeyboardEvent) {
+    let unmodified = !event.ctrl_key() && !event.meta_key() && !event.alt_key();
+    ESCAPE.with_borrow_mut(|stack| {
+        stack.last_dismissal = unmodified.then(|| event.time_stamp());
+    });
+}
+
+/// An Escape that dismissed an app layer without opening Help.
+pub(super) fn take_escape_dismissal() -> Option<f64> {
+    ESCAPE.with_borrow_mut(|stack| stack.last_dismissal.take())
 }
 
 /// Whether a dismissible overlay has priority over an unclaimed Escape.
@@ -182,6 +197,7 @@ pub(super) fn dismiss_disclosure_on_escape(event: KeyboardEvent) {
     event.prevent_default();
     event.stop_propagation();
     dismiss_disclosure(&disclosure, true);
+    remember_escape_dismissal(&event);
 }
 
 fn disclosure(target: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
