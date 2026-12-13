@@ -282,10 +282,7 @@ pub(crate) fn board_view(
         Ok(repository) => repository,
         Err(outcome) => return crate::typed_outcome(outcome),
     };
-    let repository = Host {
-        repository: &repository,
-        ambient,
-    };
+    let repository = Host::new(&repository, ambient);
     // An export carries the complete board exactly as the resident answers
     // it; a view reads only the open board and the evidence it is judged by.
     let read = match &request.output {

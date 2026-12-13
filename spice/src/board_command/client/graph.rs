@@ -100,10 +100,7 @@ fn graph_view_in<R: std::borrow::Borrow<Repository>>(
         Ok(repository) => repository,
         Err(outcome) => return crate::typed_outcome(outcome),
     };
-    let repository = Host {
-        repository: repository.borrow(),
-        ambient,
-    };
+    let repository = Host::new(repository.borrow(), ambient);
     let reply = if handout {
         let body = BoardHandout {
             output: name.clone(),

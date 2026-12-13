@@ -29,6 +29,10 @@ use super::{
 use super::{lane_surface, supervisor};
 
 mod availability;
+mod backoff;
+use backoff::Backoff;
+mod remote_claim;
+use remote_claim::{abandon, abandon_untargeted};
 mod fault_reports;
 mod holds;
 mod launch;
@@ -152,89 +156,18 @@ enum Attempted {
     TrustReconciled,
     /// The occupant never started; its seat and any reserved claim are released.
     Unstarted(Outcome<()>),
-}
-
-/// Process-local lifecycle backoff; durable eligibility remains in the bus.
-#[derive(Default)]
-struct Backoff {
-    timed: BTreeMap<CanonicalUuid, Instant>,
-    parked: BTreeMap<CanonicalUuid, Trigger>,
-}
-
-impl Backoff {
-    fn retain_targets(&mut self, targets: &[Target]) {
-        self.timed
-            .retain(|lane, _| targets.iter().any(|target| target.lane == *lane));
-        self.parked
-            .retain(|lane, _| targets.iter().any(|target| target.lane == *lane));
-    }
-
-    fn release(&mut self, lane: CanonicalUuid) {
-        self.timed.remove(&lane);
-        self.parked.remove(&lane);
-    }
-
-    fn release_all(&mut self) {
-        self.timed.clear();
-        self.parked.clear();
-    }
-
-    fn due(&self, lane: CanonicalUuid, trigger: Trigger, eligible_at: Instant) -> Option<Instant> {
-        if self.parked.get(&lane) == Some(&trigger) {
-            return None;
-        }
-        Some(
-            self.timed
-                .get(&lane)
-                .copied()
-                .filter(|deadline| *deadline > eligible_at)
-                .unwrap_or(eligible_at),
-        )
-    }
-
-    fn refused(
-        &mut self,
-        trigger: Trigger,
-        lane: CanonicalUuid,
-        reason: &str,
-        now: Instant,
-        diagnostic: &mut dyn std::io::Write,
-    ) -> CommandResult<Option<WakeDeadline>> {
-        if !start_refusal_is_retryable(reason) {
-            self.timed.remove(&lane);
-            self.parked.insert(lane, trigger);
-            let _ = writeln!(
-                diagnostic,
-                "lifecycle parked trigger={} lane={} reason={}",
-                trigger.as_str(),
-                lane,
-                reason,
-            );
-            return Ok(None);
-        }
-
-        let deadline = after(now, RETRY_SECONDS)?;
-        self.timed.insert(lane, deadline);
-        let _ = writeln!(
-            diagnostic,
-            "lifecycle refused trigger={} lane={} reason={} retry={}",
-            trigger.as_str(),
-            lane,
-            reason,
-            deadline,
-        );
-        Ok(Some(WakeDeadline {
-            lane,
-            at: deadline,
-            kind: WakeKind::Task,
-        }))
-    }
+    /// The claim waits on its remote Git step; its result reconciles again.
+    Remote(crate::board_command::Step),
 }
 
 pub(super) struct Runtime {
     backoff: Backoff,
     holds: Holds,
     launching: BTreeSet<CanonicalUuid>,
+    /// The remote Git step an automatic claim consumes or defers.
+    remote: crate::board_command::RemoteSteps,
+    /// Finished claim steps awaiting their lane's next attempt.
+    finished: BTreeMap<CanonicalUuid, crate::board_command::Finished>,
     /// How long after its seating an occupant's unsettled death is young.
     young: Duration,
     /// How long a hold keeps the lane from its next wake.
@@ -364,6 +297,8 @@ impl Runtime {
         Self {
             backoff: Backoff::default(),
             launching: BTreeSet::new(),
+            remote: crate::board_command::RemoteSteps::default(),
+            finished: BTreeMap::new(),
             holds: Holds::new(config.deaths()),
             young: config.young().get(),
             hold: config.hold().get(),
@@ -471,6 +406,7 @@ impl Runtime {
         self.faults
             .retain(|lane| targets.iter().any(|target| target.lane == lane));
         targets.retain(|target| !self.launching.contains(&target.lane));
+        abandon_untargeted(&mut self.finished, &targets, diagnostic);
         self.backoff.retain_targets(&targets);
         let mut parks = targets
             .iter()
@@ -542,6 +478,20 @@ impl Runtime {
                 let _ = writeln!(
                     diagnostic,
                     "lifecycle establishing trigger={} lane={}",
+                    trigger.as_str(),
+                    lane
+                );
+                Ok(None)
+            }
+            Ok(Attempted::Remote(step)) => {
+                self.launching.insert(lane);
+                launches.remote.submit(
+                    step,
+                    super::launch_runtime::remote::Authority::Automatic(lane),
+                );
+                let _ = writeln!(
+                    diagnostic,
+                    "lifecycle fetching trigger={} lane={}",
                     trigger.as_str(),
                     lane
                 );
@@ -704,18 +654,27 @@ impl Runtime {
                 None,
             ),
             Trigger::DrainQueue => {
+                if let Some(finished) = self.finished.remove(&lane) {
+                    self.remote.offer(finished);
+                }
                 let claim = crate::board_command::claim_automatic(
                     bus,
                     snapshot,
-                    host,
+                    host.with_remote(&self.remote),
                     crate::board_command::AutomaticSeat {
                         epoch,
                         lane,
                         occupant,
                     },
                     &config.allocation,
-                )
-                .map_err(typed_outcome)?;
+                );
+                if let Some(finished) = self.remote.take_unconsumed() {
+                    abandon(finished, diagnostic);
+                }
+                if let Some(step) = self.remote.take_deferred() {
+                    return Ok(Attempted::Remote(step));
+                }
+                let claim = claim.map_err(typed_outcome)?;
                 begin_work(
                     resident,
                     seats,

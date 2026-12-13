@@ -217,10 +217,7 @@ impl TapeAdmission {
 
     fn joining(&self) -> crate::board_command::Joining<'_> {
         crate::board_command::Joining {
-            host: crate::command_client::Host {
-                repository: &self.repository,
-                ambient: &self.ambient,
-            },
+            host: crate::command_client::Host::new(&self.repository, &self.ambient),
             resources: &self.resources,
         }
     }

@@ -9,13 +9,13 @@ use super::*;
 /// never from a second read taken later. This is the shape `DocPlan` already
 /// runs, where the plan carries the snapshot its decision was made against and
 /// the later steps consume it.
-pub(in crate::board_command) struct ClaimPlan<'a> {
+pub(in crate::board_command) struct ClaimPlan {
     snapshot: ValidatedSnapshot,
     pub(in crate::board_command) selected: Entry,
     /// The selected row is the actor's own unsubmitted draft, which this
     /// capture submits in the same write.
     submit: bool,
-    grant: ClaimGrant<'a>,
+    grant: ClaimGrant,
     next: Option<Box<str>>,
     room_context: Option<Box<str>>,
     possession: Possession,
@@ -65,7 +65,7 @@ pub(in crate::board_command) fn claim_plan<'a>(
     repository: Option<Host<'a>>,
     allocation: &board::NextConfig,
     profiles: OccupantProfiles<'_>,
-) -> Result<ClaimPlan<'a>, Outcome<CommandAnswer>> {
+) -> Result<ClaimPlan, Outcome<CommandAnswer>> {
     claim_plan_with_resources(bus, command, win, repository, allocation, profiles, None)
 }
 
@@ -77,7 +77,7 @@ fn claim_plan_with_resources<'a>(
     allocation: &board::NextConfig,
     profiles: OccupantProfiles<'_>,
     resources: Option<&resources::ResourceClaims>,
-) -> Result<ClaimPlan<'a>, Outcome<CommandAnswer>> {
+) -> Result<ClaimPlan, Outcome<CommandAnswer>> {
     let possession = possession_rule(win)?;
     // A named claim decides against its exact witnessed task even when that
     // task is settled, so its refusal names ineligibility rather than absence.
@@ -178,7 +178,7 @@ fn refuse_if_actor_already_claims(
 /// contract rather than an accident of writing: each step here can refuse, and
 /// the caller sees the first refusal only, so a seat that cannot be read is
 /// reported before a boundary that cannot be captured.
-pub(in crate::board_command) struct ClaimGrant<'a> {
+pub(in crate::board_command) struct ClaimGrant {
     lane: wire::CanonicalUuid,
     occupant: wire::CanonicalUuid,
     at: Instant,
@@ -186,7 +186,7 @@ pub(in crate::board_command) struct ClaimGrant<'a> {
     maximum: Instant,
     git: Option<GitBoundary>,
     source: body::SourceBoundary,
-    prepared_git: Option<spice::task_git::ClaimPreparation<'a>>,
+    prepared_git: Option<spice::task_git::ClaimPreparation>,
 }
 
 /// Resolve the seat, the deadlines and the two boundaries one claim records.
@@ -197,7 +197,7 @@ pub(in crate::board_command) fn claim_grant<'a>(
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
     possession: Possession,
-) -> Result<ClaimGrant<'a>, Outcome<CommandAnswer>> {
+) -> Result<ClaimGrant, Outcome<CommandAnswer>> {
     let (lane, occupant) = claim_residency(command)?;
     let (at, expiry, maximum) = claim_deadlines()?;
     let git = claim_git_boundary(repository, snapshot, command, selected, possession)?;
@@ -251,9 +251,9 @@ impl TrustStanding {
 }
 
 /// Claim state prepared for a task made ready in the same transaction.
-pub(super) struct PreparedClaim<'a> {
-    grant: ClaimGrant<'a>,
-    prepared_git: Option<spice::task_git::ClaimPreparation<'a>>,
+pub(super) struct PreparedClaim {
+    grant: ClaimGrant,
+    prepared_git: Option<spice::task_git::ClaimPreparation>,
     recovery: Option<String>,
     trust_standing: Option<TrustStanding>,
 }
@@ -270,7 +270,7 @@ pub(super) fn prepare_capture_claim<'a>(
     selected: &Entry,
     creating: bool,
     environment: Option<wire::Environment>,
-) -> Result<PreparedClaim<'a>, Outcome<CommandAnswer>> {
+) -> Result<PreparedClaim, Outcome<CommandAnswer>> {
     let claim_rule = command.expected().iter().find_map(|witness| match witness {
         Witness::Eligibility { rule }
             if matches!(rule.as_str(), "capture" | "recover" | CAPTURE_WORK_RULE) =>
@@ -379,13 +379,7 @@ pub(super) fn prepare_join_claim<'a>(
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
     resources: Option<&'a resources::ResourceClaims>,
-) -> Result<
-    (
-        PreparedClaim<'a>,
-        Option<resources::ResourceReservation<'a>>,
-    ),
-    Outcome<CommandAnswer>,
-> {
+) -> Result<(PreparedClaim, Option<resources::ResourceReservation<'a>>), Outcome<CommandAnswer>> {
     if !command
         .expected()
         .iter()
@@ -445,7 +439,7 @@ pub(super) fn prepare_join_claim<'a>(
     ))
 }
 
-impl<'a> PreparedClaim<'a> {
+impl PreparedClaim {
     pub(super) fn at(&self) -> Instant {
         self.grant.at
     }
@@ -495,7 +489,7 @@ impl<'a> PreparedClaim<'a> {
         write: &mut JournalWrite,
         command: &wire::AdmittedCommand,
         selected: &Entry,
-    ) -> Result<Option<spice::task_git::ClaimPreparation<'a>>, Outcome<CommandAnswer>> {
+    ) -> Result<Option<spice::task_git::ClaimPreparation>, Outcome<CommandAnswer>> {
         self.append_with_cause(write, command, selected, None)
     }
 
@@ -505,7 +499,7 @@ impl<'a> PreparedClaim<'a> {
         command: &wire::AdmittedCommand,
         selected: &Entry,
         cause: Option<PendingFact>,
-    ) -> Result<Option<spice::task_git::ClaimPreparation<'a>>, Outcome<CommandAnswer>> {
+    ) -> Result<Option<spice::task_git::ClaimPreparation>, Outcome<CommandAnswer>> {
         let Self {
             grant,
             prepared_git,
@@ -564,7 +558,7 @@ fn claim_answer(
     selected: &Entry,
     snapshot: &ValidatedSnapshot,
     reading: ClaimReading,
-    prepared: Option<&spice::task_git::ClaimPreparation<'_>>,
+    prepared: Option<&spice::task_git::ClaimPreparation>,
     nothing_stolen: bool,
 ) -> wire::intent::ClaimAnswer {
     let ClaimReading {
@@ -1170,9 +1164,9 @@ pub(in crate::board_command) fn claim_lease(
     Ok((expiry, expiry))
 }
 
-pub(in crate::board_command) struct ClaimGit<'a> {
+pub(in crate::board_command) struct ClaimGit {
     boundary: GitBoundary,
-    prepared: Option<spice::task_git::ClaimPreparation<'a>>,
+    prepared: Option<spice::task_git::ClaimPreparation>,
 }
 
 /// Commits and dirty work the task's latest release parked for its next claim.
@@ -1194,7 +1188,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     command: &wire::AdmittedCommand,
     selected: &Entry,
     possession: Possession,
-) -> Result<Option<ClaimGit<'a>>, Outcome<CommandAnswer>> {
+) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
     let Some(resident) = repository else {
         return Ok(None);
     };
@@ -1243,10 +1237,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             })
         }
         Possession::Recover | Possession::RecoverSteal => {
-            let lane = Host {
-                repository: &lane,
-                ambient,
-            };
+            let lane = Host::new(&lane, ambient);
             return recovery_git_boundary(lane, command, selected).map(|boundary| {
                 Some(ClaimGit {
                     boundary,

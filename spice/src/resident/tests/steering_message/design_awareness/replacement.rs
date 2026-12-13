@@ -561,19 +561,13 @@ fn score_clients(
     let ambient = spice::ambient::Ambient::default();
     let lane_outcome = crate::command_client::as_lane(test_uuid(FIRST), || {
         crate::board_command::run_at(
-            crate::command_client::Host {
-                repository,
-                ambient: &ambient,
-            },
+            crate::command_client::Host::new(repository, &ambient),
             leaf,
             contract,
         )
     });
     let operator_outcome = crate::board_command::run_at(
-        crate::command_client::Host {
-            repository,
-            ambient: &spice::ambient::Ambient::default(),
-        },
+        crate::command_client::Host::new(repository, &spice::ambient::Ambient::default()),
         leaf,
         contract,
     );

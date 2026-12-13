@@ -380,7 +380,7 @@ fn an_empty_allocator_retains_its_exact_diagnostic() {
 ///
 /// The allocator config is the one `dispatch` builds, so the plan is the plan
 /// the ordinary command door would have made.
-fn plan_claim(bus: &Bus, command: &wire::AdmittedCommand) -> ClaimPlan<'static> {
+fn plan_claim(bus: &Bus, command: &wire::AdmittedCommand) -> ClaimPlan {
     match claim_plan(
         bus,
         command,

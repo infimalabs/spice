@@ -84,8 +84,8 @@ impl Runtime {
                 dead.log(diagnostic, pending.trigger.as_str(), pending.lane);
                 Ok(None)
             }
-            Ok(Attempted::Launching(_)) => {
-                unreachable!("one launch completion cannot begin another launch")
+            Ok(Attempted::Launching(_) | Attempted::Remote(_)) => {
+                unreachable!("one launch completion cannot begin another launch or claim")
             }
             Ok(Attempted::Retry(_) | Attempted::TrustReconciled) => {
                 unreachable!("retained-seat delivery does not establish a new process")
@@ -149,10 +149,7 @@ pub(super) fn settle_launch(
         config,
         ..
     } = resident;
-    let host = crate::command_client::Host {
-        repository,
-        ambient: &config.ambient,
-    };
+    let host = crate::command_client::Host::new(repository, &config.ambient);
     match trigger {
         Trigger::PendingInbox => {
             let woken = woken.expect("an inbox wake retains the steering it was woken for");

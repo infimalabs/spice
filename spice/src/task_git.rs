@@ -332,15 +332,15 @@ pub fn has_snapshot_recovery(repository: &Repository, ambient: &Ambient) -> Resu
 /// The journal retains the exact commit identity. If the guarded board write
 /// refuses, `rollback` restores that commit to the lane.
 #[derive(Debug)]
-pub struct ParkedRelease<'a> {
+pub struct ParkedRelease {
     parked: wire::body::TaskParkedCommits,
     root: PathBuf,
-    ambient: &'a Ambient,
+    ambient: Ambient,
     before: String,
     snapshot: Option<snapshot::Captured>,
 }
 
-impl ParkedRelease<'_> {
+impl ParkedRelease {
     /// Exact durable payload written beside `ClaimFreed`.
     #[must_use]
     pub const fn parked(&self) -> &wire::body::TaskParkedCommits {
@@ -349,7 +349,7 @@ impl ParkedRelease<'_> {
 
     /// Undo a prepared release after its board write failed.
     pub fn rollback(self) -> Result<(), Error> {
-        let root = Worktree::new(&self.root, self.ambient);
+        let root = Worktree::new(&self.root, &self.ambient);
         let current = required_read(root, &["rev-parse", "HEAD"], "read parked lane HEAD")?;
         if current != self.before {
             materialize_and_update(
@@ -371,11 +371,11 @@ impl ParkedRelease<'_> {
 /// The lane returns to the newest commit it shares with published history.
 /// Dirty work is saved as a separate dangling commit and replayed uncommitted.
 /// Open merges and paused replays must be resolved before releasing possession.
-pub fn prepare_free<'a>(
+pub fn prepare_free(
     repository: &Repository,
-    ambient: &'a Ambient,
+    ambient: &Ambient,
     opening: Option<&GitBoundary>,
-) -> Result<Option<ParkedRelease<'a>>, Error> {
+) -> Result<Option<ParkedRelease>, Error> {
     let root = Worktree::new(repository.worktree_root(), ambient);
     recover_pending(root)?;
     let Some(carry::Collected { parked, snapshot }) = carry::collect(root, opening)? else {
@@ -395,19 +395,19 @@ pub fn prepare_free<'a>(
     Ok(Some(ParkedRelease {
         parked,
         root: root.to_path_buf(),
-        ambient,
+        ambient: ambient.clone(),
         before,
         snapshot,
     }))
 }
 
 /// Validate planning history before parking in-flight edits for the next phase.
-pub fn prepare_planning_free<'a>(
+pub fn prepare_planning_free(
     repository: &Repository,
-    ambient: &'a Ambient,
+    ambient: &Ambient,
     phase: &str,
     opening: Option<&GitBoundary>,
-) -> Result<Option<ParkedRelease<'a>>, Error> {
+) -> Result<Option<ParkedRelease>, Error> {
     let root = Worktree::new(repository.worktree_root(), ambient);
     recover_pending(root)?;
     snapshot::require_releasable(root)?;
@@ -458,7 +458,7 @@ pub fn prepare_claim(repository: &Repository, ambient: &Ambient) -> Result<GitBo
 pub fn prepare_explicit_claim(
     repository: &Repository,
     ambient: &Ambient,
-) -> Result<ClaimPreparation<'static>, Error> {
+) -> Result<ClaimPreparation, Error> {
     let boundary = prepare_claim_observed(
         repository,
         ambient,
@@ -474,23 +474,23 @@ pub fn prepare_explicit_claim(
 }
 /// Claim-side Git work prepared before the guarded claim fact commits.
 #[derive(Debug)]
-pub struct ClaimPreparation<'a> {
+pub struct ClaimPreparation {
     pub boundary: GitBoundary,
-    restore: Option<ParkedRestore<'a>>,
+    restore: Option<ParkedRestore>,
     /// Why a steal could not copy the displaced holder's work onto this lane.
     pub uncarried: Option<String>,
 }
 
 #[derive(Debug)]
-struct ParkedRestore<'a> {
+struct ParkedRestore {
     root: PathBuf,
-    ambient: &'a Ambient,
+    ambient: Ambient,
     before: String,
     restored: String,
     report: wire::intent::ClaimTransplant,
 }
 
-impl ClaimPreparation<'_> {
+impl ClaimPreparation {
     /// What the claim did with the task's parked commits, when it had any.
     #[must_use]
     pub fn transplant(&self) -> Option<&wire::intent::ClaimTransplant> {
@@ -502,7 +502,7 @@ impl ClaimPreparation<'_> {
         let Some(restore) = self.restore else {
             return Ok(());
         };
-        let root = Worktree::new(&restore.root, restore.ambient);
+        let root = Worktree::new(&restore.root, &restore.ambient);
         let current = required_read(root, &["rev-parse", "HEAD"], "read restored lane HEAD")?;
         if current != restore.restored {
             return Err(Error::fault(
@@ -526,11 +526,11 @@ impl ClaimPreparation<'_> {
 /// The commits are cherry-picked, oldest first, onto whatever HEAD the claim
 /// fast-forwarded to. A conflict does not refuse the claim: Git's cherry-pick
 /// stays paused in the worktree for the claimant, and the report says so.
-pub fn prepare_task_claim<'a>(
+pub fn prepare_task_claim(
     repository: &Repository,
-    ambient: &'a Ambient,
+    ambient: &Ambient,
     parked: Option<&wire::body::TaskParkedCommits>,
-) -> Result<ClaimPreparation<'a>, Error> {
+) -> Result<ClaimPreparation, Error> {
     let root = Worktree::new(repository.worktree_root(), ambient);
     if has_snapshot_recovery(repository, ambient)? {
         return Err(Error::refusal(
@@ -577,7 +577,7 @@ pub fn prepare_task_claim<'a>(
         boundary,
         restore: Some(ParkedRestore {
             root: root.to_path_buf(),
-            ambient,
+            ambient: ambient.clone(),
             before,
             restored: replayed.head,
             report: replayed.report,
@@ -1073,10 +1073,13 @@ fn fetch(root: Worktree<'_>, target: &Target) -> Result<(), Error> {
         branch = target.branch,
         remote = target.remote,
     );
-    let fetched = run(
-        root,
-        &["fetch", "--update-head-ok", &target.remote, &refspec],
-    )?;
+    let fetched = {
+        let _turn = remote::turn();
+        run(
+            root,
+            &["fetch", "--update-head-ok", &target.remote, &refspec],
+        )?
+    };
     if fetched.success() {
         Ok(())
     } else {
@@ -1420,6 +1423,7 @@ fn push(
             "inspect the task landing parents before retrying completion",
         ));
     }
+    let _turn = remote::turn();
     run(
         root,
         &[
@@ -1459,6 +1463,7 @@ pub use launch::{LaunchAdvance, LaunchSkip};
 mod loose;
 pub use loose::{LooseWork, Unlanded, loose_work, unfinished_operation, unlanded};
 mod recovery;
+mod remote;
 mod resolution;
 pub use recovery::{
     Recovery, RecoveryClaim, RestoreOutcome, bind_recovery_claim, pending_recovery,

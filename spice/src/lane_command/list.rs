@@ -25,10 +25,7 @@ pub(super) fn run(
         Err(outcome) => return outcome,
     };
     match command_client::execute_typed(
-        command_client::Host {
-            repository,
-            ambient,
-        },
+        command_client::Host::new(repository, ambient),
         contract,
         CommandKind::BoardRead,
         Vec::new(),

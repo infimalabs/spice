@@ -505,25 +505,91 @@ pub(super) fn task_repository(
     Ok(repository)
 }
 
+/// Git work one phase completion records: a planning phase's parked edits
+/// and the published phase boundary.
+pub(crate) struct CompletionGit {
+    pub(crate) parked: Option<spice::task_git::ParkedRelease>,
+    pub(crate) published: Option<GitBoundary>,
+}
+
+/// Park a planning phase's in-flight edits when `park` asks, then integrate
+/// and publish the phase. Both fetch and the publication pushes, so this is
+/// one remote step; a failed publication restores the parked edits.
 pub(super) fn publish_task_boundary(
     repository: Option<Host<'_>>,
     snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     entry: &Entry,
-) -> Result<Option<GitBoundary>, Outcome<CommandAnswer>> {
+    park: bool,
+) -> Result<CompletionGit, Outcome<CommandAnswer>> {
     let Some(resident) = repository else {
-        return Ok(None);
+        return Ok(CompletionGit {
+            parked: None,
+            published: None,
+        });
     };
     let lane = task_repository(snapshot, command, &resident)?;
-    let actor = command.actor().to_string();
+    let claimed = entry.claim_of(command.actor()).map(|held| held.claimed());
+    let opening = claimed.and_then(|claimed| {
+        snapshot
+            .facts
+            .at(claimed)
+            .and_then(|envelope| envelope.fact.read::<body::ClaimWon>())
+            .and_then(|won| won.git)
+    });
+    let park = park && gate::lacks_commit_authority(entry.workflow().phase.as_str());
+    let key = format!(
+        "{:?}",
+        (
+            lane.worktree_root(),
+            entry.handle(),
+            entry.statement(),
+            entry.workflow(),
+            command.actor(),
+            claimed,
+            &opening,
+            park,
+        )
+    );
+    let (entry, actor, ambient) = (
+        entry.clone(),
+        command.actor().clone(),
+        resident.ambient.clone(),
+    );
+    remote_step::step(resident.remote, key, move || {
+        let phase = entry.workflow().phase.as_str();
+        let parked = if park {
+            spice::task_git::prepare_planning_free(&lane, &ambient, phase, opening.as_ref())
+                .map_err(task_git_outcome)?
+        } else {
+            None
+        };
+        match publish_claimed(&lane, &ambient, &entry, &actor, opening.as_ref()) {
+            Ok(published) => Ok(CompletionGit {
+                parked,
+                published: Some(published),
+            }),
+            Err(outcome) => Err(rollback_release(parked, outcome)),
+        }
+    })?
+}
+
+fn publish_claimed(
+    lane: &Repository,
+    ambient: &Ambient,
+    entry: &Entry,
+    actor: &Actor,
+    opening: Option<&GitBoundary>,
+) -> Result<GitBoundary, Outcome<CommandAnswer>> {
     let at = current_instant()?;
-    let active = board::Active::admit(entry, command.actor(), at).map_err(|error| {
+    let active = board::Active::admit(entry, actor, at).map_err(|error| {
         refusal(
             "git::resolution-claim-refused",
             Some(error.to_string()),
             "renew or win the exact active task phase before retrying its Git boundary",
         )
     })?;
+    let actor = actor.to_string();
     let metadata = spice::task_git::Metadata {
         label: entry.handle().as_str(),
         title: &entry.statement().title,
@@ -532,26 +598,11 @@ pub(super) fn publish_task_boundary(
         phase: entry.workflow().phase.as_str(),
         actor: &actor,
     };
-    let opening = entry.claim_of(command.actor()).and_then(|held| {
-        snapshot
-            .facts
-            .at(held.claimed())
-            .and_then(|envelope| envelope.fact.read::<body::ClaimWon>())
-            .and_then(|won| won.git)
-    });
-    match spice::task_git::publish_claimed(
-        &lane,
-        resident.ambient,
-        metadata,
-        &active,
-        opening.as_ref(),
-    ) {
-        Ok(boundary) => Ok(Some(boundary)),
-        Err(error) => Err(task_git_outcome(error)),
-    }
+    spice::task_git::publish_claimed(lane, ambient, metadata, &active, opening)
+        .map_err(task_git_outcome)
 }
 
-pub(super) fn task_git_outcome(error: spice::task_git::Error) -> Outcome<CommandAnswer> {
+pub(crate) fn task_git_outcome(error: spice::task_git::Error) -> Outcome<CommandAnswer> {
     match error.class() {
         spice::task_git::ErrorClass::Refusal => refusal(
             error.reason(),
@@ -1034,12 +1085,12 @@ pub(super) fn actor_subscription(
     Ok(subscription.clone())
 }
 
-pub(super) enum PreparedTaskGit<'a> {
-    Release(spice::task_git::ParkedRelease<'a>),
-    Claim(spice::task_git::ClaimPreparation<'a>),
+pub(super) enum PreparedTaskGit {
+    Release(spice::task_git::ParkedRelease),
+    Claim(spice::task_git::ClaimPreparation),
 }
 
-impl PreparedTaskGit<'_> {
+impl PreparedTaskGit {
     fn rollback(self) -> Result<(), spice::task_git::Error> {
         match self {
             Self::Release(prepared) => prepared.rollback(),
@@ -1066,7 +1117,7 @@ pub(super) fn committed_with_task_git(
     bus: &Bus,
     write: JournalWrite,
     body: CommandAnswer,
-    prepared: PreparedTaskGit<'_>,
+    prepared: PreparedTaskGit,
 ) -> Outcome<CommandAnswer> {
     match bus.commit(write) {
         Ok(CommitOutcome::Committed(commit)) => Outcome::Reply(Reply {

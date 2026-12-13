@@ -153,11 +153,13 @@ pub(super) fn fixture(
     lane_count: usize,
 ) -> (FixtureRoot, Bus, CanonicalUuid, Vec<Seat>) {
     let number = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
-    let root = FixtureRoot(std::env::temp_dir().join(format!(
+    let requested = std::env::temp_dir().join(format!(
         "spice-board-command-{name}-{}-{number}",
         std::process::id()
-    )));
-    fs::create_dir_all(root.join(".git")).expect("fixture repository exists");
+    ));
+    fs::create_dir_all(requested.join(".git")).expect("fixture repository exists");
+    // Seated worktrees name canonical roots, as a resident resolves them.
+    let root = FixtureRoot(fs::canonicalize(&requested).expect("fixture root canonicalizes"));
     let path = root.join("authority.sqlite3");
     let journal = journal::Journal::open(&path).expect("fixture journal opens");
     let bus = Bus::start(journal).expect("fixture bus starts");

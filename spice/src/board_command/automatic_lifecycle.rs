@@ -68,24 +68,24 @@ pub(crate) fn claim_automatic(
     }
 }
 
-struct PreparedClaim<'a> {
+struct PreparedClaim {
     write: JournalWrite,
     selected: Entry,
     entries: Vec<Entry>,
     task: TaskHandle,
     born: TaskStamp,
     actor: Actor,
-    git: spice::task_git::ClaimPreparation<'a>,
+    git: spice::task_git::ClaimPreparation,
     ownership: wire::intent::TaskOwnership,
 }
 
-fn prepare_claim<'a>(
+fn prepare_claim(
     bus: &Bus,
     observed: &bus::TaskSnapshot,
-    repository: Host<'a>,
+    repository: Host<'_>,
     seat: AutomaticSeat,
     allocation: &board::NextConfig,
-) -> Result<PreparedClaim<'a>, Outcome<CommandAnswer>> {
+) -> Result<PreparedClaim, Outcome<CommandAnswer>> {
     let AutomaticSeat { lane, occupant, .. } = seat;
     let actor = Actor::Lane(lane);
     let snapshot = validated_snapshot_for_automatic(
@@ -144,25 +144,26 @@ fn prepare_claim<'a>(
     clippy::too_many_arguments,
     reason = "one staged claim names its write, seat, task, lease and cause"
 )]
-pub(in crate::board_command) fn stage_automatic<'a>(
+pub(in crate::board_command) fn stage_automatic(
     write: &mut JournalWrite,
     bus: &Bus,
-    repository: Host<'a>,
+    repository: Host<'_>,
     snapshot: &ValidatedSnapshot,
     (row, seat): (&wire::LaneResidency, AutomaticSeat),
     selected: &Entry,
     (expiry, maximum): (Instant, Instant),
     cause: Option<PendingFact>,
-) -> Result<spice::task_git::ClaimPreparation<'a>, Outcome<CommandAnswer>> {
+) -> Result<spice::task_git::ClaimPreparation, Outcome<CommandAnswer>> {
     snapshot.guard_ownership(write);
     let actor = Actor::Lane(seat.lane);
     let source = claim_source_boundary(bus, &seat.lane)?;
     let lane_repository = lane_repository(repository, &row.worktree)?;
-    let git = spice::task_git::prepare_task_claim(
-        &lane_repository,
-        repository.ambient,
-        task_parked_commits(snapshot, selected.born()),
-    )
+    let parked = task_parked_commits(snapshot, selected.born()).cloned();
+    let key = format!("{:?}", (lane_repository.worktree_root(), &parked));
+    let ambient = repository.ambient.clone();
+    let git = remote_step::step(repository.remote, key, move || {
+        spice::task_git::prepare_task_claim(&lane_repository, &ambient, parked.as_ref())
+    })?
     .map_err(task_git_outcome)?;
     let at = write.at();
     if let Err(outcome) = mint_claim(

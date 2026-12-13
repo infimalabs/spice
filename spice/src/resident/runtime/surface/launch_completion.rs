@@ -39,8 +39,12 @@ pub(super) async fn accept(
     }
 }
 
-/// Settle every launch still proving its session before the resident goes
-/// dark.
+/// Settle every remote step and launch still in flight before the resident
+/// goes dark.
+///
+/// A command waiting on its remote step dispatches with the step's result and
+/// gets its ordinary answer; an automatic claim's step is abandoned, restoring
+/// whatever it prepared, since no claim begins once the resident goes dark.
 ///
 /// A successor generation adopts only occupants committed to the residency
 /// head, so a completion the dark resident never receives would leave its
@@ -54,8 +58,23 @@ pub(super) async fn settle_before_dark(
     seats: &mut Seats,
     lifecycle: &mut lifecycle::Runtime,
     launches: &mut super::super::launch_runtime::Runtime,
+    controls: &mut Controls,
     diagnostic: &mut dyn io::Write,
 ) -> CommandResult<()> {
+    while launches.remote.in_flight() {
+        let completed = launches.remote.recv().await;
+        remote_completion::settle(
+            command_surface,
+            seats,
+            lifecycle,
+            launches,
+            controls,
+            diagnostic,
+            completed,
+        )
+        .await;
+    }
+    lifecycle.abandon_remote(diagnostic);
     while launches.in_flight() {
         let completed = launches.recv().await;
         settle(command_surface, seats, lifecycle, diagnostic, completed).await?;

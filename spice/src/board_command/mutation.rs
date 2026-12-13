@@ -247,8 +247,8 @@ impl PreparedTask {
     }
 }
 
-struct AtomicClaim<'a> {
-    prepared: PreparedClaim<'a>,
+struct AtomicClaim {
+    prepared: PreparedClaim,
     answer: Box<wire::intent::ClaimAnswer>,
 }
 
@@ -259,7 +259,7 @@ fn prepare_mutation_claim<'a>(
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
     requested: bool,
-) -> Result<Option<AtomicClaim<'a>>, Outcome<CommandAnswer>> {
+) -> Result<Option<AtomicClaim>, Outcome<CommandAnswer>> {
     if !requested {
         return Ok(None);
     }
@@ -283,7 +283,7 @@ fn prepare_mutation_write(
     command: &wire::AdmittedCommand,
     entry: &Entry,
     snapshot: &ValidatedSnapshot,
-    atomic_claim: Option<&AtomicClaim<'_>>,
+    atomic_claim: Option<&AtomicClaim>,
 ) -> Result<JournalWrite, Outcome<CommandAnswer>> {
     let at = match atomic_claim {
         Some(claim) => claim.prepared.at(),
@@ -568,7 +568,7 @@ fn prepare_creation_claim<'a>(
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
     requested: bool,
-) -> Result<Option<PreparedClaim<'a>>, Outcome<CommandAnswer>> {
+) -> Result<Option<PreparedClaim>, Outcome<CommandAnswer>> {
     if !requested {
         return Ok(None);
     }
@@ -647,11 +647,11 @@ pub(super) fn task_review_roots(review: &TaskReview) -> Vec<wire::TaskStamp> {
 /// One creation admitted against its snapshot: the prepared heads, the entry
 /// the task stands as once born, the dependency witnesses that guard the
 /// write, any claim taken in the same transaction, and its duplicate screen.
-struct AdmittedCreation<'a> {
+struct AdmittedCreation {
     prepared: PreparedTask,
     post: Entry,
     dependency_witnesses: Vec<Witness>,
-    claim: Option<PreparedClaim<'a>>,
+    claim: Option<PreparedClaim>,
     duplicates: duplicate::DuplicateScreen,
 }
 

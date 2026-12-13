@@ -466,7 +466,7 @@ pub(super) fn append_target(
 }
 
 fn rollback_prepared(
-    prepared: Option<spice::task_git::ClaimPreparation<'_>>,
+    prepared: Option<spice::task_git::ClaimPreparation>,
     outcome: Outcome<CommandAnswer>,
 ) -> Outcome<CommandAnswer> {
     match prepared {

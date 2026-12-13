@@ -3,6 +3,7 @@ mod capabilities;
 mod control_dispatch;
 mod input;
 mod launch_completion;
+mod remote_completion;
 
 use std::sync::Arc;
 
@@ -364,7 +365,7 @@ pub(super) async fn run_surface(
     let mut wakes = Wakes {
         timers: backgrounds.timers,
         lifecycle: backgrounds.lifecycle,
-        launches: super::launch_runtime::Runtime::new(),
+        launches: super::launch_runtime::Runtime::new()?,
         door,
         reconciliation: lifecycle::Reconciliation::default(),
     };
@@ -550,10 +551,38 @@ async fn await_message_startup(
                     deliver_owed_inbox(command_surface, &mut controls.inbox_deliveries).await?;
                 }
             },
-            completed = wakes.launches.recv() => launch_completion::accept(
-                command_surface, seats, wakes, diagnostic, completed,
-            ).await?,
+            continued = wakes.launches.next() => {
+                accept_continuation(command_surface, seats, wakes, controls, diagnostic, continued)
+                    .await?;
+            }
             ending = &mut *server_task => return Err(server_outcome(ending)),
+        }
+    }
+}
+
+/// Settle one launch completion or finished remote step.
+async fn accept_continuation(
+    command_surface: &command_surface::Surface<'_>,
+    seats: &mut Seats,
+    wakes: &mut Wakes,
+    controls: &mut Controls,
+    diagnostic: &mut dyn io::Write,
+    continued: super::launch_runtime::Continuation,
+) -> CommandResult<()> {
+    match continued {
+        super::launch_runtime::Continuation::Launch(completed) => {
+            launch_completion::accept(command_surface, seats, wakes, diagnostic, completed).await
+        }
+        super::launch_runtime::Continuation::Remote(completed) => {
+            remote_completion::accept(
+                command_surface,
+                seats,
+                wakes,
+                controls,
+                diagnostic,
+                completed,
+            )
+            .await
         }
     }
 }
@@ -714,8 +743,9 @@ impl LiveSurface<'_, '_> {
             completed = self.controls.quota.recv() => self.controls.quota.accept(completed),
             Some(change) = self.controls.live_changes.recv() => change.record(bus, epoch),
             committed = self.timer_commits.recv() => self.accept_commit_turn(committed)?,
-            completed = self.wakes.launches.recv() => launch_completion::accept(
-                command_surface, self.seats, &mut self.wakes, self.diagnostic, completed,
+            continued = self.wakes.launches.next() => accept_continuation(
+                command_surface, self.seats, &mut self.wakes, &mut self.controls, self.diagnostic,
+                continued,
             ).await?,
             ending = &mut self.server_task => return Err(server_outcome(ending)),
         }

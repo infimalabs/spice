@@ -44,13 +44,12 @@ fn release_transition(
     })
 }
 
-pub(super) fn prepare_release<'a>(
+fn prepare_release(
     snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     claimed: Seq,
-    repository: Option<Host<'a>>,
-    planning_phase: Option<&str>,
-) -> Result<Option<spice::task_git::ParkedRelease<'a>>, Outcome<CommandAnswer>> {
+    repository: Option<Host<'_>>,
+) -> Result<Option<spice::task_git::ParkedRelease>, Outcome<CommandAnswer>> {
     let Some(resident) = repository else {
         return Ok(None);
     };
@@ -60,30 +59,8 @@ pub(super) fn prepare_release<'a>(
         .at(claimed)
         .and_then(|envelope| envelope.fact.read::<body::ClaimWon>())
         .and_then(|won| won.git);
-    if let Some(phase) = planning_phase {
-        spice::task_git::prepare_planning_free(&lane, resident.ambient, phase, opening.as_ref())
-            .map_err(task_git_outcome)
-    } else {
-        spice::task_git::prepare_free(&lane, resident.ambient, opening.as_ref())
-            .map_err(task_git_outcome)
-    }
-}
-
-pub(super) fn for_completion<'a>(
-    snapshot: &ValidatedSnapshot,
-    command: &wire::AdmittedCommand,
-    entry: &Entry,
-    repository: Option<Host<'a>>,
-) -> Result<Option<spice::task_git::ParkedRelease<'a>>, Outcome<CommandAnswer>> {
-    let phase = entry.workflow().phase.as_str();
-    if !gate::lacks_commit_authority(phase) {
-        return Ok(None);
-    }
-    let claimed = entry
-        .claim_of(command.actor())
-        .expect("completion requires a claim")
-        .claimed();
-    prepare_release(snapshot, command, claimed, repository, Some(phase))
+    spice::task_git::prepare_free(&lane, resident.ambient, opening.as_ref())
+        .map_err(task_git_outcome)
 }
 
 fn append_release(
@@ -208,7 +185,7 @@ pub(in crate::board_command) fn claim_free(
     } else {
         snapshot.ownership(&transition.post)
     };
-    let parked = match prepare_release(&snapshot, command, transition.claimed, repository, None) {
+    let parked = match prepare_release(&snapshot, command, transition.claimed, repository) {
         Ok(parked) => parked,
         Err(outcome) => return outcome,
     };

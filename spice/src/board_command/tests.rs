@@ -45,6 +45,7 @@ mod close_placement;
 mod creation_context;
 mod drive;
 mod placement;
+mod remote_step;
 mod routing_capture;
 mod topic_lineage;
 mod topic_seat_words;
@@ -95,10 +96,7 @@ fn allocation_for(answer: &BoardAnswer, actor: &Actor) -> board::Allocation {
 }
 
 fn host(repository: &Repository) -> Host<'_> {
-    Host {
-        repository,
-        ambient: &AMBIENT,
-    }
+    Host::new(repository, &AMBIENT)
 }
 /// Real moved-task outcomes consumed by the task URI submission contract.
 pub(crate) struct MovedUriJoinOutcomes {

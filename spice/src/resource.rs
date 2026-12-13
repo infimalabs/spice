@@ -1043,10 +1043,7 @@ impl Seat {
                 ));
             }
             let repository = repository()?;
-            let host = Host {
-                repository: &repository,
-                ambient: &self.ambient,
-            };
+            let host = Host::new(&repository, &self.ambient);
             return crate::command_client::as_lane(self.lane, || text.replace(host, content));
         }
         let document = match &request.resource {
@@ -1072,10 +1069,7 @@ impl Seat {
                     ));
                 }
                 let repository = repository()?;
-                let host = Host {
-                    repository: &repository,
-                    ambient: &self.ambient,
-                };
+                let host = Host::new(&repository, &self.ambient);
                 crate::command_client::as_lane(self.lane, || text.document(host))?
             }
         };
@@ -1102,10 +1096,7 @@ impl Seat {
             }
         };
         let repository = repository()?;
-        let host = Host {
-            repository: &repository,
-            ambient: &self.ambient,
-        };
+        let host = Host::new(&repository, &self.ambient);
         crate::command_client::as_lane(self.lane, || act.submit(host, self.lane, content, carrier))
     }
 
@@ -1166,10 +1157,7 @@ impl Seat {
         let contract = crate::cli::selected_contract(&matches)
             .expect("the generated parser selects only registered contracts");
         let leaf = crate::cli::selected_matches(&matches);
-        let host = Host {
-            repository,
-            ambient: &self.ambient,
-        };
+        let host = Host::new(repository, &self.ambient);
         let document = match contract.path {
             ["task", "artifact", ..] => {
                 let outcome = crate::task_artifact_command::run_at(repository, leaf, contract);

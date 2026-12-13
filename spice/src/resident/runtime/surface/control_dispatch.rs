@@ -1,6 +1,7 @@
 //! Fair resident command dispatch, including deferred launch replies.
 
 use super::*;
+use crate::resident::launch_runtime::remote;
 pub(in crate::resident) enum ControlDeliveryTurn {
     Control,
     Delivery,
@@ -82,6 +83,10 @@ pub(super) async fn dispatch_control(
 ) -> CommandResult<ControlDispatch> {
     let request = request
         .ok_or_else(|| environment_fault("serve::control-closed", "app control receiver closed"))?;
+    // A retry of a command still waiting on its remote step waits with it.
+    let Some(request) = launches.remote.attach(request) else {
+        return Ok(ControlDispatch::default());
+    };
     let replayed = command_surface.replay(seats, request.command());
     let is_replay = replayed.is_some();
     let dark = is_dark_command(request.command());
@@ -91,6 +96,7 @@ pub(super) async fn dispatch_control(
             seats,
             lifecycle,
             launches,
+            controls,
             diagnostic,
         )
         .await?;
@@ -120,6 +126,14 @@ pub(super) async fn dispatch_control(
         CommandDispatch::Launch(launch) => {
             lifecycle.begin_external_launch(launch.lane);
             launches.start_command(launch, request, lifecycle_released, command, epoch);
+            return Ok(ControlDispatch::default());
+        }
+        CommandDispatch::Remote(step) => {
+            let authority = remote::Authority::Command {
+                requests: vec![request],
+                lifecycle_released,
+            };
+            launches.remote.submit(step, authority);
             return Ok(ControlDispatch::default());
         }
     };
