@@ -552,7 +552,7 @@ fn commit_design(bus: &Bus, design: &str) -> JournalCommit {
 }
 
 /// Commit one operator post in `design`'s room.
-fn commit_post(bus: &Bus, design: &str, publication: &str) -> JournalCommit {
+fn commit_post(bus: &Bus, design: &str, publication: &str, text: String) -> JournalCommit {
     let mut write = JournalWrite::new(
         Actor::TEST_PRINCIPAL,
         "thread:operator".parse().expect("origin"),
@@ -564,9 +564,7 @@ fn commit_post(bus: &Bus, design: &str, publication: &str) -> JournalCommit {
             wire::rooms::RoomPublished {
                 room: design.parse().expect("design stamp"),
                 publication: publication.parse().expect("publication stamp"),
-                content: wire::rooms::RoomPublicationContent::Authored {
-                    text: "ship it".to_owned(),
-                },
+                content: wire::rooms::RoomPublicationContent::Authored { text },
             },
             FactCause::Root,
         )
@@ -581,14 +579,25 @@ fn commit_post(bus: &Bus, design: &str, publication: &str) -> JournalCommit {
 /// room snapshot at that same horizon, and only later facts arrive live.
 #[test]
 fn operator_room_snapshot_meets_live_facts_at_one_horizon() {
+    assert_room_snapshot_continuation(1, "ship it".to_owned());
+}
+
+#[test]
+fn room_snapshot_defers_a_fact_beyond_its_byte_budget() {
+    // The text alone takes the aggregate budget. The indivisible envelope
+    // must overflow the first page but still fit as the next page's first row.
+    assert_room_snapshot_continuation(2, "x".repeat(journal::MAX_RETAINED_FACT_PAGE_BYTES));
+}
+
+fn assert_room_snapshot_continuation(rows: usize, second_text: String) {
     let bus = fixture(2);
     commit_design(&bus, "dVsYdDj70");
-    let first = commit_post(&bus, "dVsYdDj70", "dVsYdDj7d");
-    let second = commit_post(&bus, "dVsYdDj70", "dVsYdDj7f");
+    let first = commit_post(&bus, "dVsYdDj70", "dVsYdDj7d", "ship it".to_owned());
+    let second = commit_post(&bus, "dVsYdDj70", "dVsYdDj7f", second_text);
     let source = Source::new(
         bus.reader(),
         epoch(),
-        1,
+        rows,
         presenter(),
         operator_book(),
         config_revision(),
@@ -609,10 +618,9 @@ fn operator_room_snapshot_meets_live_facts_at_one_horizon() {
         packed.rows.iter().map(StreamFact::seq).collect::<Vec<_>>(),
         [seq(first.last())]
     );
-    let continuation = packed
-        .overflow
-        .expect("one-row pages overflow")
-        .continuation;
+    let overflow = packed.overflow.expect("the second post was deferred");
+    assert_eq!(overflow.omitted, 1);
+    assert_eq!(overflow.continuation, seq(second.last()));
     assert!(!subscription.is_live());
 
     let request = StreamRequest::Continue {
@@ -622,7 +630,7 @@ fn operator_room_snapshot_meets_live_facts_at_one_horizon() {
         subject: ViewSubject::Rooms,
         cursor: StreamCursor {
             epoch: epoch(),
-            seq: continuation,
+            seq: overflow.continuation,
         },
     };
     let StreamFrame::Rooms { packed, .. } = subscription
@@ -644,7 +652,7 @@ fn operator_room_snapshot_meets_live_facts_at_one_horizon() {
     assert!(subscription.is_live());
     assert_eq!(subscription.cursor(), Some(seq(second.last())));
 
-    let committed = commit_post(&bus, "dVsYdDj70", "dVsYdDj7g");
+    let committed = commit_post(&bus, "dVsYdDj70", "dVsYdDj7g", "ship it".to_owned());
     let written = seq(committed.first());
     let delivery = subscription
         .advance(&source, committed)
