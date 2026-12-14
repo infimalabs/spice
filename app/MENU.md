@@ -127,7 +127,7 @@ arrangement and can accept repeated joins without changing identity.
 A team keeps its identity whoever leaves and dissolves when a departure leaves one member,
 who returns to the team named for itself. Dropping a card on another card
 reorders teams through guarded `team::arrange`; other changes move one member.
-No-op releases send nothing. Teams stop at six members: full teams refuse
+No-op releases send nothing. Teams stop at nine members: full teams refuse
 joins but allow reordering and departure. This is not a total-agent or
 team-count cap. Every change witnesses the revision the roster displayed;
 fresh creation also names the agent's observed source team, and the resident
@@ -289,8 +289,8 @@ into that team, which keeps its identity, primary composer, and member order and
 appends the source members in order. The pip stack and the team menu open the
 same **Swap positions** and **Join into** choices by keyboard or tap, and the
 menu's **Disband team** leaves every member as an unassigned lone seat. Escape
-returns focus to whichever opened the menu. Joins stop at six members: a target
-that would make a seventh is shown unavailable and sends nothing. Every
+returns focus to whichever opened the menu. A join that would create a team
+of more than nine is shown unavailable and sends nothing. Every
 accepted arrangement, including disbanding, sends the complete topology at the
 drawn revision. **Disband team** toasts its typed refusal and refreshes that
 topology; cancellation or a removed source sends nothing.

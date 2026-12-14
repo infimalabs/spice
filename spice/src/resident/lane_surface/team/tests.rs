@@ -231,48 +231,73 @@ fn independent_creation_is_required_before_repeated_joins() {
 }
 
 #[test]
-fn membership_admission_stops_at_six_without_changing_a_refused_head() {
-    let mut state = head(&[(1, 9), (2, 9), (3, 9), (4, 9), (5, 9), (6, 6), (7, 7)]);
-    move_member(&mut state, uuid(6), uuid(9)).expect("sixth member joins");
+fn ninth_member_joins_but_a_tenth_leaves_the_head_unchanged() {
+    let team = uuid(20);
+    let mut state = head(
+        &(1..=8)
+            .map(|member| (member, 20))
+            .chain([(9, 9), (10, 10)])
+            .collect::<Vec<_>>(),
+    );
+    move_member(&mut state, uuid(9), team).expect("ninth member joins");
     assert_eq!(
-        state.team_members(uuid(9)).collect::<Vec<_>>(),
-        (1..=6).map(uuid).collect::<Vec<_>>(),
+        state.team_members(team).collect::<Vec<_>>(),
+        (1..=9).map(uuid).collect::<Vec<_>>(),
     );
     let full = state.clone();
-    let Err(Outcome::Refusal(refusal)) = move_member(&mut state, uuid(7), uuid(9)) else {
-        panic!("seventh member must be refused");
+    let Err(Outcome::Refusal(refusal)) = move_member(&mut state, uuid(10), team) else {
+        panic!("tenth member must be refused");
     };
     assert_eq!(refusal.reason(), "team::member-limit");
     assert_eq!(state, full);
 
-    move_member(&mut state, uuid(6), uuid(6)).expect("member leaves a full team");
-    move_member(&mut state, uuid(7), uuid(9)).expect("vacated capacity admits another member");
+    move_member(&mut state, uuid(9), uuid(9)).expect("member leaves a full team");
+    move_member(&mut state, uuid(10), team).expect("vacated capacity admits another member");
     assert_eq!(
-        state.team_members(uuid(9)).collect::<Vec<_>>(),
-        vec![uuid(1), uuid(2), uuid(3), uuid(4), uuid(5), uuid(7)],
+        state.team_members(team).collect::<Vec<_>>(),
+        (1..=8).chain([10]).map(uuid).collect::<Vec<_>>(),
     );
 }
 
 #[test]
-fn complete_arrangements_cannot_grow_a_team_past_six() {
-    let state = head(&[(1, 9), (2, 9), (3, 9), (4, 9), (5, 9), (6, 6), (7, 7)]);
+fn complete_arrangements_admit_nine_ordered_members_but_not_ten() {
+    let team = uuid(20);
+    let state = head(
+        &(1..=7)
+            .map(|member| (member, 20))
+            .chain([(8, 21), (9, 21), (10, 10)])
+            .collect::<Vec<_>>(),
+    );
     let request = |count: u8| TeamArrange {
         topology_revision: state.topology_revision,
         teams: std::iter::once(wire::intent::TeamArrangement {
-            team: uuid(9),
+            team,
             lanes: (1..=count).map(uuid).collect(),
         })
         .chain(
-            ((count + 1)..=7).map(|member| wire::intent::TeamArrangement {
+            ((count + 1)..=10).map(|member| wire::intent::TeamArrangement {
                 team: uuid(member),
                 lanes: vec![uuid(member)],
             }),
         )
         .collect(),
     };
-    admit_arrangement(&state, &request(6)).expect("six-member arrangement admitted");
-    let Err(Outcome::Refusal(refusal)) = admit_arrangement(&state, &request(7)) else {
-        panic!("seven-member arrangement must be refused");
+    let arrangement = admit_arrangement(&state, &request(9)).expect("nine-member merge admitted");
+    let merged = arranged_head(&state, &arrangement, 1).expect("merged formation has a head");
+    let restored: wire::ResidencyHead =
+        wire::decode(&wire::encode(&merged).expect("head encodes")).expect("head decodes");
+    assert_eq!(restored.topology_revision, 1);
+    assert_eq!(subscription_ids(&restored), vec![uuid(10), team]);
+    assert_eq!(
+        grouping(&restored),
+        (1..=9)
+            .map(|member| (uuid(member), team))
+            .chain([(uuid(10), uuid(10))])
+            .collect::<Vec<_>>(),
+    );
+
+    let Err(Outcome::Refusal(refusal)) = admit_arrangement(&state, &request(10)) else {
+        panic!("ten-member arrangement must be refused");
     };
     assert_eq!(refusal.reason(), "team::member-limit");
 
@@ -363,16 +388,19 @@ fn formation_instants_follow_membership_until_the_formation_ends() {
 
 #[test]
 fn explicit_formation_splits_a_full_team_and_survives_restatement() {
-    let rows = (1..=12)
-        .map(|member| (member, if member <= 6 { 20 } else { 21 }))
+    let cap = u8::try_from(wire::head::TEAM_MEMBER_LIMIT).expect("fixture member IDs fit");
+    let rows = (1..=2 * cap)
+        .map(|member| (member, if member <= cap { 20 } else { 21 }))
         .collect::<Vec<_>>();
     let mut state = head(&rows);
     state.subscriptions[0].name = Some("builders".to_owned());
     state.subscriptions[0].fast_mode = true;
-    state.lanes[5].occupant = Some(uuid(80));
-    state.lanes[5].lineage.push(uuid(80));
+    let member = uuid(cap);
+    let index = usize::from(cap - 1);
+    state.lanes[index].occupant = Some(uuid(80));
+    state.lanes[index].lineage.push(uuid(80));
     let before = state.clone();
-    let change = form_member(&mut state, uuid(6), uuid(20)).unwrap();
+    let change = form_member(&mut state, member, uuid(20)).unwrap();
     let fresh = change.team;
     assert!(
         !before
@@ -381,11 +409,11 @@ fn explicit_formation_splits_a_full_team_and_survives_restatement() {
             .any(|row| row.lane == fresh || row.team == fresh)
     );
     let mut expected_lanes = before.lanes.clone();
-    expected_lanes[5].team = fresh;
+    expected_lanes[index].team = fresh;
     assert_eq!(state.lanes, expected_lanes);
-    assert_eq!(state.team_members(uuid(20)).count(), 5);
-    assert_eq!(state.team_members(uuid(21)).count(), 6);
-    assert_eq!(state.team_members(fresh).collect::<Vec<_>>(), vec![uuid(6)]);
+    assert_eq!(state.team_members(uuid(20)).count(), usize::from(cap - 1));
+    assert_eq!(state.team_members(uuid(21)).count(), usize::from(cap));
+    assert_eq!(state.team_members(fresh).collect::<Vec<_>>(), vec![member]);
     let inherited = subscription_row(&state, fresh).unwrap().unwrap();
     assert_eq!(
         (inherited.drive, inherited.drain, inherited.fast_mode),
@@ -424,8 +452,8 @@ fn explicit_formation_splits_a_full_team_and_survives_restatement() {
         grouping(&arranged_head(&state, &arranged, 1).unwrap()),
         grouping(&state)
     );
-    move_member(&mut state, uuid(6), uuid(6)).unwrap();
-    assert_eq!(state.lanes[5].team, uuid(6));
+    move_member(&mut state, member, member).unwrap();
+    assert_eq!(state.lanes[index].team, member);
     assert!(subscription_row(&state, fresh).unwrap().is_none());
 }
 
