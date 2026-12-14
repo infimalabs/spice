@@ -187,14 +187,6 @@ impl MessageFeed {
         {
             return Err(MessagePublishError::InvalidHistory);
         }
-        // A bootstrap cursor names the lane's newest page, which a publication
-        // during the read can overlap. A located cursor pages strictly before
-        // an immutable durable record, so newer work cannot invalidate it.
-        if requested.iter().any(|cursor| cursor.before.is_none())
-            && read.generation != self.generation.load(Ordering::Acquire)
-        {
-            return Err(MessagePublishError::StaleGeneration);
-        }
         for message in &mut messages {
             message.quotes = self.presenter.present(&message.text);
         }
@@ -275,7 +267,10 @@ impl MessageFeed {
             return Err(MessagePublishError::StaleGeneration);
         }
         if cursor.before.is_none() && frontier.before.is_some() {
-            return Err(MessagePublishError::StaleGeneration);
+            return Ok(HistoryLaneRead {
+                messages: Vec::new(),
+                frontier: *frontier,
+            });
         }
         let retained_before = cursor.before.and_then(|locus| {
             read.retained
@@ -307,8 +302,16 @@ impl MessageFeed {
         )
         .map(Some)
         .map(Ok)
-        .unwrap_or_else(|| source_history_page(read, cursor.lane, before.as_ref()))?;
-        let Some(mut page) = page else {
+        .unwrap_or_else(|| source_history_page(read, cursor.lane, before.as_ref()));
+        if cursor.before.is_none()
+            && let Some(frontier) = self.advanced_bootstrap(cursor.lane, read.generation)?
+        {
+            return Ok(HistoryLaneRead {
+                messages: Vec::new(),
+                frontier,
+            });
+        }
+        let Some(mut page) = page? else {
             return Ok(HistoryLaneRead {
                 messages: Vec::new(),
                 frontier: *frontier,
@@ -319,6 +322,9 @@ impl MessageFeed {
             return Err(MessagePublishError::InvalidHistory);
         }
         validate_history_page(cursor.lane, before.as_ref(), &page)?;
+        if cursor.before.is_none() && page.more && page.messages.is_empty() {
+            return Err(MessagePublishError::InvalidHistory);
+        }
         let next = page.messages.first().map(|message| message.locus);
         let frontier = wire::TranscriptLaneFrontier {
             lane: cursor.lane,
@@ -338,6 +344,29 @@ impl MessageFeed {
             messages: page.messages,
             frontier,
         })
+    }
+
+    /// A cold read follows its own lane's live edge, not a sibling's publication.
+    fn advanced_bootstrap(
+        &self,
+        lane: wire::CanonicalUuid,
+        generation: u64,
+    ) -> Result<Option<wire::TranscriptLaneFrontier>, MessagePublishError> {
+        if generation == self.current_generation() {
+            return Ok(None);
+        }
+        let retained = self
+            .retained
+            .lock()
+            .map_err(|_| MessagePublishError::Unavailable)?;
+        let frontier = self
+            .frontiers(&retained, Some(&BTreeSet::from([lane])))?
+            .pop()
+            .ok_or(MessagePublishError::InvalidHistory)?;
+        match frontier.state {
+            wire::TranscriptLaneState::Unavailable => Err(MessagePublishError::InvalidHistory),
+            _ => Ok(frontier.before.is_some().then_some(frontier)),
+        }
     }
 
     /// Resolve one issued page anchor, marking it most recently used.
@@ -412,7 +441,8 @@ impl MessageFeed {
             if selected.is_some_and(|selected| !selected.contains(&lane)) {
                 continue;
             }
-            if !available {
+            let source_open = history_open.contains(&lane);
+            if !available && !source_open {
                 frontiers.push(wire::TranscriptLaneFrontier {
                     lane,
                     state: wire::TranscriptLaneState::Unavailable,
@@ -425,7 +455,7 @@ impl MessageFeed {
                 .filter(|message| message.lane == lane && visible_message(message))
                 .collect::<Vec<_>>();
             let start = message_floor_start(&visible);
-            let truncated = start > 0 || history_open.contains(&lane);
+            let truncated = start > 0 || source_open;
             frontiers.push(wire::TranscriptLaneFrontier {
                 lane,
                 state: if truncated {
@@ -593,7 +623,7 @@ impl MessagePublisher {
         Ok(())
     }
 
-    /// Name lanes whose initial retained page has older durable history.
+    /// Name lanes that can page durable history, including cold lanes with no initial cards.
     pub fn set_history_open(
         &self,
         lanes: impl IntoIterator<Item = wire::CanonicalUuid>,
@@ -1091,7 +1121,7 @@ pub enum MessagePublishError {
     InvalidHistory,
     /// A history cursor does not name one current truncated lane edge.
     InvalidHistoryCursor,
-    /// A cold-bootstrap cursor crossed a publication, or its lane is no longer truncated.
+    /// The lane is no longer truncated.
     StaleGeneration,
     /// The durable journal frontier could not be captured for publication.
     DurableHorizon(String),

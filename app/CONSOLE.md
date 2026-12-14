@@ -271,26 +271,21 @@ cross that browser bridge.
 
 ## Composer and stream
 
-The composer rides in the Chat plane's scroll content, and its measured height
-is the plane's spacer and scroll padding. Message planes never paint a
-scrollbar; wheel and trackpad scrolling stay native. Exposure follows [Chat
-scroll passively controls composer
-exposure](../docs/invariants/lifecycle.md#surface-chat-scroll-passively-controls-composer-exposure).
-Programmatic focus moves the caret without scrolling the viewport, fleet,
-member strip, or plane; the composer's own focus transition still reveals a
-collapsed draft. The fleet opens at its canonical right edge and holds it
-through resizes only while the operator leaves it there.
+The measured composer sets its Chat plane's spacer and scroll padding.
+Wheel and trackpad scrolling stay native without a visible scrollbar.
+[Chat scroll controls exposure](../docs/invariants/lifecycle.md#surface-chat-scroll-passively-controls-composer-exposure).
+Programmatic focus reveals a collapsed draft without scrolling. The fleet
+starts at the right edge, holding it on resize until the operator leaves it.
 
-A member strip paints canonical member zero at its right edge, beside the
-controls. Tab order instead reads as a person does: one team's member
-composers left to right, each heading and its fields in order, then the team's
-controls, then the next team. Elsewhere, and inside an open modal dialog, the
-browser's order holds.
+Member zero sits rightmost, beside the controls. Tab order runs left to right
+through each team's composer headings and fields, then its controls, then the
+next team. Native order holds elsewhere and in modals.
 
-Each member heading resolves from that lane's newest eligible authored message.
-When a history page has none, header demand continues to a newly exposed older
-frontier but never reissues the same frontier without fresh viewport demand.
-Until one appears, the heading reads `No agent message yet`.
+Chat loads quiet lanes past the startup budget on demand after restart.
+Lane history and read failures are independent. Each heading uses its lane's
+newest eligible authored message or reads `No agent message yet`. Missing
+prose prompts the next page; repeating a frontier requires fresh viewport
+demand.
 
 Message and quote signoffs baseline-align the monospace age with the speaker's
 name; the age's glyph-height line box keeps the signoff one message line high.

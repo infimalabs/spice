@@ -133,7 +133,7 @@ impl StartupWork {
     }
 }
 
-/// Seed each current lane's bounded app backlog before discovery is published.
+/// Seed a bounded set of lane backlogs before discovery is published.
 ///
 /// Live capture and restart replay both cross [`publish_agent_event`]. A record
 /// captured during startup is replayed or queued live, then deduplicated.
@@ -210,13 +210,11 @@ fn restore_agent_messages_with(
         .set_lane_availability(current, available.iter().copied())
         .map_err(|error| store_fault("serve::message-history-unavailable", &error.to_string()))?;
     let history = Arc::new(DurableHistory::new(bus, paths, residency, reader));
-    let history_open = history
-        .lanes
-        .keys()
-        .filter(|lane| available.contains(lane))
-        .copied()
+    let eager = available
+        .into_iter()
+        .filter(|lane| history.lanes.contains_key(lane))
         .collect::<Vec<_>>();
-    for (lane, page) in initial_history_pages(&history, &history_open) {
+    for (lane, page) in initial_history_pages(&history, &eager) {
         match page {
             Ok(Some(page)) => {
                 for message in page.messages {
@@ -236,10 +234,10 @@ fn restore_agent_messages_with(
         }
     }
     publisher
-        .set_history_provider(history)
+        .set_history_open(history.lanes.keys().copied())
         .map_err(|error| store_fault("serve::message-history-unavailable", &error.to_string()))?;
     publisher
-        .set_history_open(history_open)
+        .set_history_provider(history)
         .map_err(|error| store_fault("serve::message-history-unavailable", &error.to_string()))?;
     generation
         .commit()
@@ -426,6 +424,15 @@ impl DurableHistory {
     ) -> Result<serve::stream::MessageHistoryPage, String> {
         let sources = self.history_sources(lane, source, before, limit, tape)?;
         let (messages, more) = sources.page(before, limit);
+        if let Some(scan) = &sources.tape
+            && source.source.is_none()
+        {
+            self.progress.remember_head(lane, &scan.end)?;
+        }
+        if more && messages.is_empty() && before.is_none() {
+            // Without a card anchor, the client cannot name the next interval.
+            return Err("no visible card in the bounded newest transcript interval".to_owned());
+        }
         if more && let (Some(scan), Some(anchor)) = (&sources.tape, messages.first().or(before)) {
             self.progress
                 .remember_tape(lane, anchor, tape_continuation(scan, anchor))?;
@@ -441,16 +448,22 @@ impl DurableHistory {
         limit: usize,
         tape: Option<&listen::Checkpoint>,
     ) -> Result<HistorySources, String> {
-        let tape = if source.tape.is_dir() {
-            let newest = match tape {
-                Some(end) => self.tape_messages(lane, source, before, end, limit)?,
-                None => self.initial_tape_messages(lane, source, before, limit)?,
-            };
-            Some(self.fill_tape_messages(lane, source, before, limit, newest)?)
-        } else if source.source.is_some() {
-            return Err("the transcript source disappeared after app bootstrap".to_owned());
-        } else {
-            None
+        let tape = match fs::metadata(&source.tape) {
+            Ok(metadata) if metadata.is_dir() => {
+                let newest = match tape {
+                    Some(end) => self.tape_messages(lane, source, before, end, limit)?,
+                    None => self.initial_tape_messages(lane, source, before, limit)?,
+                };
+                Some(self.fill_tape_messages(lane, source, before, limit, newest)?)
+            }
+            Ok(_) => return Err("the transcript source is not a tape directory".to_owned()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if tape.is_some() {
+                    return Err("the transcript source disappeared after app bootstrap".to_owned());
+                }
+                None
+            }
+            Err(error) => return Err(error.to_string()),
         };
         Ok(HistorySources { tape })
     }

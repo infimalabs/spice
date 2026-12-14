@@ -108,6 +108,93 @@ fn target_offset(runtime: &AppRuntime, lane: &str) -> Option<u64> {
 }
 
 #[test]
+fn a_cold_history_reply_does_not_lose_its_sibling_when_one_lane_goes_live() {
+    let session = session(OPERATOR, EPOCH);
+    let accepted = acceptance(&session, OWNER_ACTOR, EPOCH);
+    let mut runtime = AppRuntime::new(&accepted);
+    let cold = |lane| serde_json::json!({"lane": lane, "state": "truncated"});
+    let snapshot = message_snapshot_frame(1, 256, Vec::new(), vec![cold(LANE), cold(SECOND_LANE)]);
+    apply(&mut runtime, &session, &snapshot);
+    let cursor = |lane| serde_json::json!({"generation": 1, "lane": lane});
+    let interval = |requested, generation| {
+        serde_json::to_vec(&serde_json::json!({
+            "stream": "message-history", "v": 1, "id": REQUEST, "epoch": EPOCH,
+            "requested": requested, "generation": generation,
+        }))
+        .expect("message history serializes")
+    };
+    let mut failed = transcript_generation(
+        1,
+        Vec::new(),
+        vec![serde_json::json!({
+            "lane": LANE, "state": "unavailable",
+        })],
+    );
+    failed["faults"] = serde_json::json!([{"lane": LANE, "reason": "could not read tape"}]);
+    apply(
+        &mut runtime,
+        &session,
+        &interval(vec![cursor(LANE)], failed),
+    );
+
+    let live = agent_message(LANE, 100, T10, "new live prose", None);
+    let live_edge = serde_json::json!({
+        "lane": LANE, "state": "truncated", "before": live["locus"],
+    });
+    let publication = message_generation_frame(2, vec![live], vec![live_edge, cold(SECOND_LANE)]);
+    apply(&mut runtime, &session, &publication);
+    assert_eq!(target_offset(&runtime, LANE), Some(100));
+
+    let sibling = agent_message(SECOND_LANE, 60, T09, "quiet sibling newest", None);
+    let sibling_edge = serde_json::json!({
+        "lane": SECOND_LANE, "state": "truncated", "before": sibling["locus"],
+    });
+    let delayed = interval(
+        vec![cursor(LANE), cursor(SECOND_LANE)],
+        transcript_generation(
+            1,
+            vec![
+                agent_message(LANE, 50, T08, "superseded cold interval", None),
+                sibling,
+            ],
+            vec![
+                serde_json::json!({"lane": LANE, "state": "complete"}),
+                sibling_edge,
+            ],
+        ),
+    );
+    assert!(apply(&mut runtime, &session, &delayed));
+    assert_eq!(target_offset(&runtime, LANE), Some(100));
+    assert_eq!(target_offset(&runtime, SECOND_LANE), Some(60));
+    let older = history_page(
+        SECOND_LANE,
+        60,
+        vec![agent_message(
+            SECOND_LANE,
+            40,
+            T08,
+            "quiet sibling older",
+            None,
+        )],
+        false,
+    );
+    assert!(apply(&mut runtime, &session, &older));
+    assert_eq!(
+        runtime
+            .messages()
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "quiet sibling older",
+            "quiet sibling newest",
+            "new live prose"
+        ],
+    );
+    assert!(runtime.message_history_target(uuid(SECOND_LANE)).is_none());
+}
+
+#[test]
 fn hidden_turn_history_advances_to_older_prose_without_rendering_a_card() {
     let session = session(OPERATOR, EPOCH);
     let accepted = acceptance(&session, OWNER_ACTOR, EPOCH);

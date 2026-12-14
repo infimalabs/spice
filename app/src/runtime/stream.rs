@@ -460,8 +460,9 @@ impl AppRuntime {
         next_history.retain(|lane, _| !self.message_history_exhausted.contains(lane));
         for (lane, next) in &mut next_history {
             if let Some(previous) = self.message_history.get(lane)
-                && (self.message_history_completions.contains_key(lane)
-                    || previous.before == next.before)
+                && (previous.before == next.before
+                    || (previous.before.is_some()
+                        && self.message_history_completions.contains_key(lane)))
             {
                 *next = *previous;
             }
@@ -481,53 +482,46 @@ impl AppRuntime {
         requested: &[wire::MessageHistoryCursor],
         generation: &wire::TranscriptGeneration,
     ) -> StreamApplication {
-        let requested_lanes = requested
+        if !valid_history_interval(requested, generation) {
+            return StreamApplication::new(Vec::new(), false);
+        }
+        // A live publication can move one member's cold edge while the page
+        // is in flight. The other members' intervals are still valid.
+        let current_lanes = requested
             .iter()
-            .map(|cursor| cursor.lane)
-            .collect::<BTreeSet<_>>();
-        let response_lanes = generation
-            .frontiers
-            .iter()
-            .map(|frontier| frontier.lane)
-            .collect::<BTreeSet<_>>();
-        let fault_lanes = generation
-            .faults
-            .iter()
-            .map(|fault| fault.lane)
-            .collect::<BTreeSet<_>>();
-        let unavailable_lanes = generation
-            .frontiers
-            .iter()
-            .filter(|frontier| frontier.state == wire::TranscriptLaneState::Unavailable)
-            .map(|frontier| frontier.lane)
-            .collect::<BTreeSet<_>>();
-        // Only a lane whose read failure the interval names may answer
-        // unavailable, and it carries no cards.
-        let invalid_interval = requested_lanes.len() != requested.len()
-            || generation.frontiers.len() != requested.len()
-            || response_lanes != requested_lanes
-            || fault_lanes.len() != generation.faults.len()
-            || fault_lanes != unavailable_lanes
-            || generation.messages.iter().any(|message| {
-                !requested_lanes.contains(&message.lane) || fault_lanes.contains(&message.lane)
-            });
-        if invalid_interval
-            || requested.iter().any(|cursor| {
+            .filter(|cursor| {
                 self.message_history
                     .get(&cursor.lane)
-                    .is_none_or(|current| current.before != cursor.before)
+                    .is_some_and(|current| current.before == cursor.before)
             })
-            || !self.message_cards.admits_history(&generation.messages)
-        {
+            .map(|cursor| cursor.lane)
+            .collect::<BTreeSet<_>>();
+        if current_lanes.is_empty() {
+            return StreamApplication::new(Vec::new(), false);
+        }
+        let messages = || {
+            generation
+                .messages
+                .iter()
+                .filter(|row| current_lanes.contains(&row.lane))
+        };
+        let frontiers = || {
+            generation
+                .frontiers
+                .iter()
+                .filter(|row| current_lanes.contains(&row.lane))
+        };
+        if !self.message_cards.admits_history(messages()) {
             return StreamApplication::new(Vec::new(), false);
         }
         let mut changed = false;
-        for frontier in &generation.frontiers {
+        for frontier in frontiers() {
             let requested = requested
                 .iter()
                 .find(|requested| requested.lane == frontier.lane)
                 .expect("validated history response has one request per frontier");
-            let explicit_resume = frontier.state == wire::TranscriptLaneState::Truncated
+            let explicit_resume = requested.before.is_some()
+                && frontier.state == wire::TranscriptLaneState::Truncated
                 && frontier.before != requested.before
                 && !generation
                     .messages
@@ -539,9 +533,9 @@ impl AppRuntime {
                     .rebase_history(frontier.lane, frontier.before);
             }
         }
-        changed |= self.message_cards.merge(generation.messages.iter());
+        changed |= self.message_cards.merge(messages());
         changed |= self.release_delivered_direction_media();
-        for frontier in &generation.frontiers {
+        for frontier in frontiers() {
             let previous = self.message_history.get(&frontier.lane).copied();
             if let Some(fault) = generation
                 .faults
@@ -634,6 +628,42 @@ impl AppRuntime {
         }
         true
     }
+}
+
+/// Only a lane whose read failure the interval names may answer unavailable.
+fn valid_history_interval(
+    requested: &[wire::MessageHistoryCursor],
+    generation: &wire::TranscriptGeneration,
+) -> bool {
+    let requested_lanes = requested
+        .iter()
+        .map(|row| row.lane)
+        .collect::<BTreeSet<_>>();
+    let response_lanes = generation
+        .frontiers
+        .iter()
+        .map(|row| row.lane)
+        .collect::<BTreeSet<_>>();
+    let fault_lanes = generation
+        .faults
+        .iter()
+        .map(|row| row.lane)
+        .collect::<BTreeSet<_>>();
+    let unavailable_lanes = generation
+        .frontiers
+        .iter()
+        .filter(|frontier| frontier.state == wire::TranscriptLaneState::Unavailable)
+        .map(|frontier| frontier.lane)
+        .collect::<BTreeSet<_>>();
+    requested_lanes.len() == requested.len()
+        && generation.frontiers.len() == requested.len()
+        && response_lanes == requested_lanes
+        && fault_lanes.len() == generation.faults.len()
+        && fault_lanes == unavailable_lanes
+        && generation
+            .messages
+            .iter()
+            .all(|row| requested_lanes.contains(&row.lane) && !fault_lanes.contains(&row.lane))
 }
 
 fn message_history_frontiers(
