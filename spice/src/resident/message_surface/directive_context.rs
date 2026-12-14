@@ -175,7 +175,7 @@ impl PresentationDirectives {
                     actor: row.created().actor.clone(),
                     attribution,
                     published: row.created().at,
-                    fanout: head.fanout,
+                    fanout: head.fanout.filter(|_| head.recipients.len() > 1),
                 },
             );
         }

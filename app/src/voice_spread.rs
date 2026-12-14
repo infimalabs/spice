@@ -512,6 +512,50 @@ mod tests {
     }
 
     #[test]
+    fn nine_teammates_use_distinct_voices_in_quality_order() {
+        let offered = [
+            chromium("Alice", "en-US", true),
+            chromium("Ava (Premium)", "en-US", false),
+            chromium("Daniel (Enhanced)", "en-GB", false),
+            chromium("Evan", "en-US", false),
+            chromium("Grace (Premium)", "en-US", false),
+            chromium("Isabelle", "en-US", false),
+            chromium("Joana (Premium)", "pt-BR", false),
+            chromium("Karen", "en-AU", false),
+            chromium("Moira", "en-IE", false),
+            chromium("Tessa", "en-ZA", false),
+            chromium("Zoe (Enhanced)", "en-US", false),
+        ];
+        let members: Vec<_> = (100..109).map(id).collect();
+        let teams = [(id(1), vec![id(99)]), (id(2), members.clone())];
+        let largest = teams
+            .iter()
+            .map(|(_, members)| members.len())
+            .max()
+            .unwrap();
+        let spread = pool(&offered, Some("en-US"), true, largest);
+        assert_eq!(spread.tier, Tier::Local);
+        let heard = slots(&teams, &members, spread.pool.len())
+            .into_iter()
+            .map(|slot| offered[spread.pool[slot]].name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            heard,
+            [
+                "Ava (Premium)",
+                "Grace (Premium)",
+                "Daniel (Enhanced)",
+                "Zoe (Enhanced)",
+                "Alice",
+                "Evan",
+                "Isabelle",
+                "Karen",
+                "Moira",
+            ],
+        );
+    }
+
+    #[test]
     fn reordering_members_or_teams_keeps_every_voice() {
         let first: Vec<_> = (0..4).map(|n| id(400 + n)).collect();
         let second: Vec<_> = (0..3).map(|n| id(500 + n)).collect();

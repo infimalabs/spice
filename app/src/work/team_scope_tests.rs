@@ -79,6 +79,58 @@ fn team_scope_docks_only_active_member_work_without_changing_ownership() {
 }
 
 #[test]
+fn team_scope_keeps_each_of_nine_working_lanes() {
+    let team = uuid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    let seats: Vec<_> = (1..=9)
+        .map(|n| (stamp(n), uuid(&format!("00000000-0000-4000-8000-{n:012}"))))
+        .collect();
+    let rows = (1..=9)
+        .zip(&seats)
+        .map(|(n, &(_, lane))| {
+            let mut row = task(n, "/alpha/active");
+            let mut holder = claim(&row, ClaimDisposition::Active);
+            holder.body.actor = wire::Actor::Lane(lane);
+            holder.body.lane = lane;
+            row.claims = vec![retained(holder)];
+            row
+        })
+        .collect();
+    let board = board(rows);
+    let projection = WorkProjection::from_board_with_team_memberships(
+        &board,
+        Some(BTreeSet::from([team])),
+        seats.iter().map(|&(_, lane)| (lane, team)).collect(),
+    );
+    let scope = WorkScope::Team { team };
+    let tabs = projection
+        .scope_strip(&scope)
+        .into_iter()
+        .map(|task| {
+            (
+                task.row().statement.body.born.clone(),
+                task.working_lanes().collect::<Vec<_>>(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        tabs,
+        seats
+            .iter()
+            .map(|(stamp, lane)| (stamp.clone(), vec![*lane]))
+            .collect()
+    );
+    assert_eq!(
+        projection
+            .overview_for_scope(scope)
+            .tasks()
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        seats.into_iter().map(|(stamp, _)| stamp).collect()
+    );
+}
+
+#[test]
 fn a_claimed_draft_docks_locally_without_leaving_draft_inventory() {
     let team = uuid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     let member = uuid("cccccccc-cccc-4ccc-8ccc-cccccccccccc");

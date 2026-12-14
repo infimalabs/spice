@@ -62,8 +62,8 @@ pub struct MessageReview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MessageDelivery {
-    /// Operator submit action shared by every target-specific directive the
-    /// send fanned out to; a consumer presents one card per send.
+    /// Shared broadcast identity. Independent drafts sent together do not
+    /// share a card, even if their submit action or text was the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fanout: Option<crate::CanonicalUuid>,
     /// This card is the journal-committed send before any receiving transcript
