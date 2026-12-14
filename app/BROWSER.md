@@ -54,6 +54,13 @@ the task room. Authentication normalization replaces rather than pushes.
 Run the [keyboard help checks](MENU.md#keyboard-help): they own the Escape,
 `?`, double-Escape handoff, focus-return and layout cases for the help sheet.
 
+## Team toolbar
+
+With one through nine lanes at phone and desktop widths in LTR and RTL,
+check the stagger, ring, halos at fleet edges, aligned strips and shared
+48px cells. Confirm 32px buttons and 72px SEND. Read the ticker and open
+arrangement from the lights by pointer and keyboard.
+
 ## Pass decisions
 
 A Design whose completed pass offers outputs opens in its **Yours** row.

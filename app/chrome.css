@@ -14,7 +14,8 @@
   /* SPICE and the composer's TURBO button share one round-control diameter. */
   --app-round-control-size: 32px;
   --app-header-control: var(--app-round-control-size);
-  --app-team-control-inline-size: 80px;
+  --app-team-rail-cell: 48px;
+  --app-team-control-inline-size: calc(2 * var(--app-team-rail-cell));
   --app-side-view-layer: 80;
   --app-shell-edge-inline: 10px;
   --app-shell-edge-start: calc(var(--app-shell-edge-inline) + env(safe-area-inset-left, 0px));
@@ -104,7 +105,7 @@ body:has(.shell),
 .app-work-totals {
   /* Each total keeps the team and group total footprint: half the team
      control column. */
-  --app-total-tab-inline-size: calc(var(--app-team-control-inline-size) / 2);
+  --app-total-tab-inline-size: var(--app-team-rail-cell);
   display: flex;
   grid-area: 1 / 2;
   align-self: start;
