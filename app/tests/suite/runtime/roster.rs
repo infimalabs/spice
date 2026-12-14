@@ -2,6 +2,7 @@
 
 use app::roster::{Change, Destination, Lift, Side, Target, teams};
 use wire::CanonicalUuid;
+use wire::grouping::MEMBER_LIMIT;
 
 fn lane(suffix: u8) -> CanonicalUuid {
     format!("018f82d4-6f59-7d06-92e3-bce9131164{suffix:02x}")
@@ -34,35 +35,61 @@ fn the_ungrouped_list_holds_only_members_no_formed_group_holds() {
 
 #[test]
 fn a_full_team_refuses_new_members_but_still_reorders() {
+    let cap = u8::try_from(MEMBER_LIMIT).expect("fixture lane IDs fit");
     let full = lane(0xa0);
     let open = lane(0xa1);
-    let roster = teams(&[
-        (full, (1..=6).map(lane).collect()),
-        (open, vec![lane(7)]),
-        (lane(8), vec![lane(8)]),
-    ]);
-    let loose = Lift::Member(lane(8));
-    assert!(!roster.accepts(&full));
-    assert!(roster.accepts(&open));
+    let loose = lane(cap + 1);
+    let topology = [
+        (open, (1..cap).map(lane).collect()),
+        (full, (cap + 2..=2 * cap + 1).map(lane).collect()),
+        (loose, vec![loose]),
+    ];
+    let roster = teams(&topology);
+    let lift = Lift::Member(loose);
     assert_eq!(
-        roster.landing(&loose, &Target::Group(full, Side::Before)),
+        roster.landing(&lift, &Target::Group(open, Side::After)),
+        moving(loose, Destination::Group(open)),
+    );
+    assert_eq!(
+        roster.landing(&lift, &Target::Group(full, Side::Before)),
         None
     );
     assert_eq!(
-        roster.landing(&loose, &Target::Member(lane(3), Side::After)),
+        roster.landing(&lift, &Target::Member(lane(cap + 2), Side::After)),
         None
     );
     assert_eq!(
-        roster.landing(&loose, &Target::Group(open, Side::After)),
-        moving(lane(8), Destination::Group(open)),
+        roster.landing(&Lift::Group(full), &Target::Group(open, Side::Before)),
+        Some(Change::Arrange(vec![
+            topology[1].clone(),
+            topology[0].clone(),
+            topology[2].clone()
+        ])),
     );
-    assert!(matches!(
+    assert_eq!(
+        roster.landing(&Lift::Group(open), &Target::Group(full, Side::After)),
+        Some(Change::Arrange(vec![
+            topology[1].clone(),
+            topology[0].clone(),
+            topology[2].clone()
+        ])),
+    );
+    let mut reordered = topology.to_vec();
+    reordered[1].1.rotate_right(1);
+    assert_eq!(
         roster.landing(
-            &Lift::Member(lane(6)),
-            &Target::Member(lane(1), Side::Before)
+            &Lift::Member(lane(2 * cap + 1)),
+            &Target::Member(lane(cap + 2), Side::Before)
         ),
-        Some(Change::Arrange(_))
-    ));
+        Some(Change::Arrange(reordered)),
+    );
+    assert_eq!(
+        roster.landing(
+            &Lift::Member(lane(cap + 2)),
+            &Target::Member(lane(cap + 2), Side::After)
+        ),
+        None,
+    );
 }
 
 #[test]

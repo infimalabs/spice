@@ -71,6 +71,9 @@ pub(crate) enum TeamControlAction {
         team: CanonicalUuid,
     },
     CloseArrangement,
+    CloseArrangementFor {
+        team: CanonicalUuid,
+    },
     SetSpeech {
         team: CanonicalUuid,
         speech: SpeechMode,
@@ -114,6 +117,11 @@ impl Reducible for TeamControls {
             TeamControlAction::HideTeam { team } => next.set_hidden(team, true),
             TeamControlAction::ShowTeam { team } => next.set_hidden(team, false),
             TeamControlAction::CloseArrangement => next.close_arrangements(),
+            TeamControlAction::CloseArrangementFor { team } => {
+                if let Some(state) = next.teams.get_mut(&team) {
+                    state.arrangement = None;
+                }
+            }
             TeamControlAction::SetSpeech { team, speech } => next.set_speech(team, speech),
             TeamControlAction::RequestSwitches { team, drive, drain } => {
                 next.request_switches(team, drive, drain);
@@ -273,7 +281,6 @@ impl TeamControls {
     /// Reconcile a lane table. Ordinary reads cannot overtake an in-flight
     /// selection; the command's own authoritative reply can.
     fn sync_lanes(&mut self, answer: &wire::intent::LaneAnswer, settle: Option<TeamRequest>) {
-        self.close_arrangements();
         if self
             .visibility
             .sync(answer.lanes.iter().map(|lane| (lane.lane, lane.team)))

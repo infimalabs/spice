@@ -132,6 +132,8 @@ joins but allow reordering and departure. This is not a total-agent or
 team-count cap. Every change witnesses the revision the roster displayed;
 fresh creation also names the agent's observed source team, and the resident
 allocates its new identity.
+A refused change leaves the arrangement menu open. If the revision moved,
+the choices reflect the resident's current teams; drafts stay with their lanes.
 
 An own-ID singleton defaults to the existing browser-local hidden state.
 Returning to it hides it again. Own teams remain listed under Unassigned

@@ -13,6 +13,10 @@
 use wire::CanonicalUuid;
 use wire::grouping::MEMBER_LIMIT;
 
+pub(crate) const fn has_member_space(members: usize) -> bool {
+    members < MEMBER_LIMIT
+}
+
 /// One group as the kind's arrangement restates it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Slot<G, M> {
@@ -129,12 +133,12 @@ impl<G: Clone + Eq, M: Clone + Eq> Roster<G, M> {
     }
 
     /// Whether a member from elsewhere may join `group`: it stands and is not
-    /// full. A full group's drop target is disabled.
+    /// full. Reordering the group is independent of this check.
     #[must_use]
     pub fn accepts(&self, group: &G) -> bool {
         self.slots
             .iter()
-            .any(|slot| slot.group == *group && slot.members.len() < MEMBER_LIMIT)
+            .any(|slot| slot.group == *group && has_member_space(slot.members.len()))
     }
 
     /// The change releasing `lift` over `target` asks for, if any.

@@ -139,7 +139,10 @@ pub(in crate::browser) fn use_team_arrangement_focus(
     let open = controls.open_arrangement();
     use_effect_with(open, |open| {
         if let Some((team, _)) = open
-            && let Some(choice) = team_element(*team, ".team-arrangement-action:not([disabled])")
+            && let Some(choice) = team_element(
+                *team,
+                ".team-arrangement-action:not([disabled], [aria-disabled=true])",
+            )
         {
             let _ = choice.focus();
         }
@@ -201,7 +204,8 @@ fn render_team_toolbar(
         } else {
             format!("{} admitted agents", standings.len())
         };
-        let toggle_arrangement = team_arrangement_click(id, can_arrange, render.team_controls);
+        let toggle_arrangement =
+            team_arrangement_click(id, can_arrange, render.team_controls, render.team_drag);
         let keyboard_arrangement = team_arrangement_key(id, can_arrange, render.team_controls);
         let render_pip = |standing: &Standing| {
             let member = team.member(standing.lane)?;
@@ -480,11 +484,13 @@ fn team_arrangement_click(
     team: CanonicalUuid,
     can_arrange: bool,
     controls: &UseReducerHandle<TeamControls>,
+    drag: &TeamDragState,
 ) -> Callback<MouseEvent> {
     let controls = controls.clone();
+    let drag = drag.clone();
     Callback::from(move |event: MouseEvent| {
         event.stop_propagation();
-        if can_arrange {
+        if can_arrange && !drag.take_drag_click() {
             controls.dispatch(TeamControlAction::ToggleArrangement {
                 team,
                 opener: ArrangementOpener::Lights,

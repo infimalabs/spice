@@ -36,7 +36,7 @@ thread_local! {
     /// The one roster lift a finger or pen holds.
     static TOUCH_DRAG: RefCell<PointerDragSession<String>> = RefCell::default();
     /// The one roster lift a mouse drag holds, from its start to its end.
-    static MOUSE_LIFT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static MOUSE_LIFT: RefCell<Option<(String, u64)>> = const { RefCell::new(None) };
     /// A lifted drag's release can still click a tile link; that click is swallowed.
     static SWALLOW_CLICK: Cell<bool> = const { Cell::new(false) };
     /// The last press went down on a form control a row carries, so a mouse
@@ -52,7 +52,7 @@ pub(super) struct Wording {
     pub(super) new_group_title: &'static str,
     pub(super) ungrouped_hint: &'static str,
     /// Why a full group's card accepts no member.
-    pub(super) full: &'static str,
+    pub(super) full: fn() -> String,
     /// The base the ungrouped list wears; `None` keeps the page's.
     pub(super) drop_base: Option<usize>,
 }
@@ -244,7 +244,8 @@ where
     G: Clone + Eq + Display + FromStr + 'static,
     M: Clone + Eq + Display + FromStr + 'static,
 {
-    let accepts = view.enabled && view.roster.accepts(group);
+    let full = (view.enabled && !view.roster.accepts(group))
+        .then(|| AttrValue::from((view.wording.full)()));
     let lift = gesture.lift_value(&Lift::Group(group.clone()));
     let base = (view.base)(group);
     let base_flavor = base.map(|_| "roster");
@@ -257,10 +258,11 @@ where
             data-base-flavor={base_flavor}
             data-base-accent={base_accent}
             data-roster-drop={gesture.drop_value(&format!("group:{group}"))}
-            data-drop-enabled={accepts.to_string()}
+            data-drop-enabled={view.enabled.to_string()}
             data-roster-lift={lift.clone()}
             draggable={view.enabled.to_string()}
-            title={(view.enabled && !accepts).then_some(view.wording.full)}
+            title={full.clone()}
+            aria-description={full}
             ondragstart={begin_drag(gesture, lift.clone())}
             onpointerdown={touch_start(gesture, lift.clone())}
             onpointermove={touch_movement(gesture, lift.clone())}
@@ -315,7 +317,7 @@ where
     G: Clone + Eq + Display + FromStr + 'static,
     M: Clone + Eq + Display + FromStr + 'static,
 {
-    let (enabled, mime) = (gesture.enabled, gesture.mime());
+    let (enabled, mime, revision) = (gesture.enabled, gesture.mime(), gesture.revision);
     Callback::from(move |event: DragEvent| {
         // The innermost row lifts; a card holding the tile does not.
         event.stop_propagation();
@@ -330,7 +332,7 @@ where
         {
             transfer.set_effect_allowed("move");
         }
-        MOUSE_LIFT.set(Some(lift.clone()));
+        MOUSE_LIFT.set(Some((lift.clone(), revision)));
     })
 }
 
@@ -347,7 +349,13 @@ where
     if !gesture.enabled {
         return None;
     }
-    let lift = MOUSE_LIFT.with_borrow(|lift| gesture.lift(lift.as_deref()?))?;
+    let lift = MOUSE_LIFT.with_borrow(|held| {
+        let (value, revision) = held.as_ref()?;
+        if *revision != gesture.revision {
+            return None;
+        }
+        gesture.lift(value)
+    })?;
     let element = event
         .target()?
         .dyn_into::<web_sys::Element>()
