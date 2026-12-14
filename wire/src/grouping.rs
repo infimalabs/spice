@@ -19,7 +19,7 @@
 mod tests;
 
 /// Most members a group may hold.
-pub const MEMBER_LIMIT: usize = 6;
+pub const MEMBER_LIMIT: usize = 9;
 
 /// One member and the group it stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

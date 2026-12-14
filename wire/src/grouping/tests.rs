@@ -218,25 +218,70 @@ fn an_absent_kind_removes_a_leaving_member() {
 }
 
 #[test]
-fn growth_stops_at_the_member_limit() {
-    let full = (1..=MEMBER_LIMIT as u8).map(|member| (member, 100));
-    let current = partition(&full.chain([(7, 7), (8, 8)]).collect::<Vec<_>>());
-    let refused = Err(GroupingError::MemberLimit {
-        members: MEMBER_LIMIT + 1,
-    });
+fn a_move_and_a_whole_group_merge_stop_at_the_member_limit() {
+    let cap = u8::try_from(MEMBER_LIMIT).expect("fixture member IDs fit");
+    let members = (1..=cap).collect::<Vec<_>>();
+    let incoming = [cap - 1, cap];
+    let spare = cap + 1;
+    let current = partition(
+        &(1..cap - 1)
+            .map(|member| (member, 100))
+            .chain(incoming.map(|member| (member, 101)))
+            .chain([(spare, spare)])
+            .collect::<Vec<_>>(),
+    );
+    let (moved, _) = current
+        .apply_move(&Hosted, incoming[0], Destination::Group(100))
+        .expect("the first member joins");
+    let (full, _) = moved
+        .apply_move(&Hosted, incoming[1], Destination::Group(100))
+        .expect("the final place is available");
+    assert_eq!(full.members(100).collect::<Vec<_>>(), members);
     assert_eq!(
-        current.apply_move(&Hosted, 7, Destination::Group(100)),
-        refused
+        full.apply_move(&Hosted, spare, Destination::Group(100)),
+        Err(GroupingError::MemberLimit {
+            members: MEMBER_LIMIT + 1,
+        }),
+    );
+
+    let merged = current
+        .arrange(&Hosted, &[group(100, &members), group(spare, &[spare])])
+        .expect("the whole source team fits");
+    assert_eq!(merged.partition, full);
+    assert_eq!(
+        current.arrange(&Hosted, &[group(100, &(1..=spare).collect::<Vec<_>>())]),
+        Err(GroupingError::MemberLimit {
+            members: MEMBER_LIMIT + 1,
+        }),
+    );
+}
+
+#[test]
+fn an_oversized_partition_can_be_read_and_reduced_but_not_reordered_above_the_limit() {
+    let cap = u8::try_from(MEMBER_LIMIT).expect("fixture member IDs fit");
+    let last = cap + 1;
+    let current = partition(&(1..=last).map(|member| (member, 100)).collect::<Vec<_>>());
+    assert_eq!(
+        current.members(100).collect::<Vec<_>>(),
+        (1..=last).collect::<Vec<_>>(),
     );
     assert_eq!(
         current.arrange(
             &Hosted,
-            &[group(100, &[1, 2, 3, 4, 5, 6, 7]), group(8, &[8])]
+            &[group(100, &(1..=last).rev().collect::<Vec<_>>())]
         ),
         Err(GroupingError::MemberLimit {
             members: MEMBER_LIMIT + 1,
-        })
+        }),
     );
+    let (reduced, _) = current
+        .apply_move(&Hosted, last, Destination::Ungrouped)
+        .expect("leaving an oversized team does not grow it");
+    assert_eq!(
+        reduced.members(100).collect::<Vec<_>>(),
+        (1..=cap).collect::<Vec<_>>()
+    );
+    assert_eq!(reduced.group_of(last), Some(last));
 }
 
 #[test]

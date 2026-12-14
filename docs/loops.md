@@ -423,9 +423,9 @@ flowchart LR
   fresh UUID, and carries runtime switches without a configuration-name
   binding. The singleton survives restatement. Formation IDs never derive
   from members or reuse ended identities.
-- Six agents is a hard per-team limit, not an appliance-wide agent or team
-  cap. Resident moves, arrangements and seating enforce it. Full teams may
-  shed members or change policy.
+- Nine agents is the admission limit per team, not an appliance-wide agent
+  or team cap. Moves, arrangements and seating enforce it. An oversized team
+  remains readable and can shed members; an arrangement must end within the cap.
 - `wire::grouping` enforces one group per member, no empty groups, member-zero
   labels and revision-guarded faithful arrangements. Teams admit seated lanes;
   ungrouped members use their own lane-ID teams.
