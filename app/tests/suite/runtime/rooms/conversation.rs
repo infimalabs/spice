@@ -560,7 +560,7 @@ fn delivered_direction_card(offset: u64) -> serde_json::Value {
             review: None,
             line: None,
             delivery: Some(wire::MessageDelivery {
-                fanout: Some(uuid(SECOND_LANE)),
+                fanout: None,
                 provisional: false,
             }),
         })

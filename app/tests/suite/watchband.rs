@@ -18,6 +18,8 @@ const LANE_D: &str = "77777777-7777-4777-8777-777777777777";
 const LANE_E: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const LANE_F: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const LANE_G: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const LANE_H: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const LANE_I: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const TEAM_ONE: &str = "88888888-8888-4888-8888-888888888888";
 const TEAM_TWO: &str = "99999999-9999-4999-8999-999999999999";
 const TEAM_THREE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -555,27 +557,36 @@ fn team_members_receive_the_complete_palette_from_the_main_right_edge() {
 
 #[test]
 fn wrapped_team_accents_do_not_replace_member_identity() {
-    let team = seated(
-        EPOCH,
-        &[
-            (LANE_A, "main-a"),
-            (LANE_B, "main-b"),
-            (LANE_C, "main-c"),
-            (LANE_D, "main-d"),
-            (LANE_E, "main-e"),
-            (LANE_F, "main-f"),
-            (LANE_G, "main-g"),
-        ],
-    );
+    let members = [
+        (LANE_A, "main-a"),
+        (LANE_B, "main-b"),
+        (LANE_C, "main-c"),
+        (LANE_D, "main-d"),
+        (LANE_E, "main-e"),
+        (LANE_F, "main-f"),
+        (LANE_G, "main-g"),
+        (LANE_H, "main-h"),
+        (LANE_I, "main-i"),
+    ];
+    let team = seated(EPOCH, &members);
+    let prose: Vec<_> = members
+        .iter()
+        .enumerate()
+        .map(|(index, (lane, name))| message(lane, index as i64, None, name))
+        .collect();
 
     let rows = standings(&[team], &[], &[]);
-
-    assert_eq!(rows[0].accent, rows[6].accent);
-    assert_ne!(rows[0].lane, rows[6].lane);
-    assert_ne!(
-        rows[0].name, rows[6].name,
-        "identity stays distinct when colors wrap"
+    assert_eq!(
+        rows.iter().map(|row| row.lane).collect::<Vec<_>>(),
+        members.map(|(lane, _)| uuid(lane)),
     );
+
+    for (index, (row, (_, name))) in rows.iter().zip(members).enumerate() {
+        assert_eq!(row.label, name);
+        assert_eq!(row.accent, index % ACCENTS);
+        let (source, text) = latest_lane_prose(row.lane, prose.iter()).expect("own ticker prose");
+        assert_eq!((source.lane, text.as_str()), (row.lane, name));
+    }
 }
 
 #[test]

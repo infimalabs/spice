@@ -889,7 +889,7 @@ struct PresentationDirective {
     attribution: wire::QuoteAttribution,
     /// Journal instant at which the directive's creating fact was committed.
     published: wire::Instant,
-    /// Operator submit action this directive's send shares with its siblings.
+    /// Broadcast identity, absent for independent drafts sent together.
     fanout: Option<CanonicalUuid>,
     retirement: Option<wire::body::TranscriptLocus>,
 }

@@ -52,7 +52,7 @@ pub use attention::{
     AttentionItem, AttentionSubject, DIRECTION_ATTENTION_MILLIS, LEASE_ATTENTION_MILLIS,
     TaskAttention, attention_at, team_attention,
 };
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use direction::direction_cards;
 #[cfg(any(target_arch = "wasm32", rust_analyzer))]
 pub(crate) use pointer_drag::PointerDragSession;

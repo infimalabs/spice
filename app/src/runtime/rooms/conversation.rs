@@ -67,11 +67,10 @@ pub struct Delivery {
     pub line_body: Option<CanonicalUuid>,
     /// Conversation-line identity carried by the input, when any.
     pub line: Option<PeerLineRef>,
-    /// Principal submit action shared by every target-specific direction.
-    ///
-    /// Present only for a principal direction; peer and resident traffic omit
-    /// it.
+    /// Principal submit action, shared even by distinct drafts sent together.
     pub principal_send: Option<CanonicalUuid>,
+    /// Whether the submit sent one shared draft to several declared targets.
+    pub broadcast: bool,
     /// Bounded image payloads the principal submitted with this direction.
     ///
     /// These remain only until the transcript-backed card lands.
@@ -307,6 +306,7 @@ impl ConversationProjection {
                 line_body: None,
                 line,
                 principal_send,
+                broadcast: body.recipients.len() > 1,
                 attachments,
                 room: body.room,
             },
@@ -548,6 +548,69 @@ mod tests {
             },
         )));
         assert!(projection.provisional_directions().next().is_none());
+    }
+
+    #[test]
+    fn nine_drafts_from_one_submit_keep_their_recipients_unless_they_are_a_broadcast() {
+        let members = (0xa1..=0xa9).map(uuid).collect::<Vec<_>>();
+        let recipients = (0xa1..=0xa9)
+            .map(|id| wire::body::SteeringRecipient {
+                lane: uuid(id),
+                directive: uuid(id - 0xa0),
+            })
+            .collect::<Vec<_>>();
+        for broadcast in [false, true] {
+            let mut projection = ConversationProjection::default();
+            let mut expected = BTreeMap::new();
+            for (index, recipient) in (1_u8..).zip(&recipients) {
+                let mut send = sent(&format!("dW4Wl4fR{index}"), Some(uuid(0xf1)), None);
+                send.directive = recipient.directive;
+                send.recipient = Actor::Lane(recipient.lane);
+                send.text = if !broadcast && index == 9 {
+                    "Last lane"
+                } else {
+                    "Carry on"
+                }
+                .into();
+                send.attachments.clear();
+                if broadcast {
+                    send.recipients.clone_from(&recipients);
+                }
+                expected.insert(recipient.lane, format!("> {}", send.text));
+                assert!(projection.apply_delivery(&stream(u64::from(index), instant(index), send)));
+            }
+            let provisional = projection
+                .provisional_directions()
+                .map(|direction| {
+                    crate::runtime::provisional_direction(direction, uuid(0xb1), Vec::new())
+                })
+                .collect::<Vec<_>>();
+            let cards = crate::watchband::direction_cards(&provisional, &members);
+            let receivers = |card: &wire::AgentMessage| {
+                card.directive_contexts[0]
+                    .attribution
+                    .recipients
+                    .iter()
+                    .map(|recipient| recipient.lane)
+                    .collect::<Vec<_>>()
+            };
+            if broadcast {
+                let [card] = cards.as_slice() else {
+                    panic!("one shared broadcast: {cards:?}");
+                };
+                assert_eq!(card.text, "> Carry on");
+                assert_eq!(receivers(card), members);
+            } else {
+                let actual = cards
+                    .into_iter()
+                    .map(|card| {
+                        assert_eq!(receivers(&card), [card.lane]);
+                        (card.lane, card.text)
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(actual, expected);
+            }
+        }
     }
 
     #[test]

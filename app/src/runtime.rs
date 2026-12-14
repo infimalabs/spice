@@ -545,7 +545,10 @@ fn provisional_direction(
             review: None,
             line: None,
             delivery: Some(wire::MessageDelivery {
-                fanout: delivery.value.principal_send,
+                fanout: delivery
+                    .value
+                    .principal_send
+                    .filter(|_| delivery.value.broadcast),
                 provisional: true,
             }),
         }],

@@ -239,8 +239,8 @@ several, count in the title; never separate targets. Recipients are reachable
 members with sendable text, quotes or images, including vacant members to wake.
 Running with no drafts means no rim; idle with no agents/drafts disables SEND,
 not speech or work switches. Multi-member teams read `FULL SEND` exactly when
-every member is reached; broadcast preview uses its actual recipients. Both
-labels use `1.5em` relative to the control font without enlarging the disc.
+every member is reached. Chat keeps their drafts separate; a broadcast card
+names its actual recipients. Both labels use `1.5em` without enlarging the disc.
 
 Vacant members receive ordinary durable steering, witnessed without an occupant
 at the current generation. After commit the resident launches/resumes the lane,

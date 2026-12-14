@@ -8,11 +8,11 @@ use wire::{AgentActivityKind, AgentMessage, CanonicalUuid, MessageDirective, Quo
 /// of its members and deliveries recorded it.
 ///
 /// A direction row carries one context per directive its transcript record
-/// delivered. Each context becomes its own card, joined with every other
-/// delivery of the same send to one of `members`: the send's fanout names it,
-/// else its directive does. The canonical card retains the send's earliest
-/// recorded delivery as its source locus, but displays at the directive's
-/// operator-authored instant. It names every member that recorded the send, in
+/// delivered. Each context becomes its own card. Broadcast deliveries to
+/// `members` share a card by fanout; independent drafts keep their directive
+/// identity. The canonical card keeps the earliest recorded delivery as its
+/// source locus, but displays at the directive's operator-authored instant.
+/// It names every member that recorded the send, in
 /// member order, so a resend or an older page never adds a second card.
 #[must_use]
 pub(crate) fn direction_cards<'m>(
