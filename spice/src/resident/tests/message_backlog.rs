@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "message_backlog/deferred_history.rs"]
+mod deferred_history;
+
 const PROSE: &[u8] = br#"{"timestamp":"2030-04-12T18:44:09.271Z","type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"durable restart backlog"}]}}
 "#;
 const PROSE_WITHOUT_TIME: &[u8] = br#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"durable restart backlog"}],"stopReason":"stop"}}
@@ -908,6 +911,22 @@ fn seat_backlog_residency(
     author: CanonicalUuid,
     worktree: &Path,
 ) {
+    seat_backlog_lanes(
+        bus,
+        epoch,
+        [(lane, lane), (empty_lane, empty_lane)],
+        author,
+        worktree,
+    );
+}
+
+fn seat_backlog_lanes(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    lanes: impl IntoIterator<Item = (CanonicalUuid, CanonicalUuid)>,
+    author: CanonicalUuid,
+    worktree: &Path,
+) {
     let at = wire::Instant::new(jiff::Timestamp::now()).expect("fixture instant");
     let origin = format!("resident:{epoch}")
         .parse::<wire::Origin>()
@@ -917,29 +936,30 @@ fn seat_backlog_residency(
         .fact(wire::body::UpSeated { epoch }, FactCause::Root)
         .expect("resident fact");
     let worktree = worktree.display().to_string();
+    let lanes = lanes
+        .into_iter()
+        .map(|(lane, team)| wire::LaneResidency {
+            lane,
+            team,
+            name: None,
+            worktree: worktree.clone(),
+            life: "steer".to_owned(),
+            vendor: "omp".parse().expect("fixture vendor"),
+            model: None,
+            effort: None,
+            fast_mode: false,
+            occupant: None,
+            lineage: vec![author],
+            capabilities: Vec::new(),
+            session: None,
+            disposition: "vacant".to_owned(),
+        })
+        .collect();
     write.residency_head(seated, move |_| wire::ResidencyHead {
         epoch,
         state: wire::ResidentState::Seated,
         topology_revision: 0,
-        lanes: [lane, empty_lane]
-            .into_iter()
-            .map(|lane| wire::LaneResidency {
-                lane,
-                team: lane,
-                name: None,
-                worktree: worktree.clone(),
-                life: "steer".to_owned(),
-                vendor: "omp".parse().expect("fixture vendor"),
-                model: None,
-                effort: None,
-                fast_mode: false,
-                occupant: None,
-                lineage: vec![author],
-                capabilities: Vec::new(),
-                session: None,
-                disposition: "vacant".to_owned(),
-            })
-            .collect(),
+        lanes,
         subscriptions: Vec::new(),
         renewals: Vec::new(),
     });

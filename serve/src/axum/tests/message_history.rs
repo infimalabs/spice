@@ -270,17 +270,34 @@ async fn assert_served_during_hold(
     assert_eq!(generation.messages.as_slice(), std::slice::from_ref(live));
 }
 
-/// The held cursor is refused after the live generation crosses its boundary.
-async fn assert_held_page_refused(reader: &mut ClientSocket, live: &wire::AgentMessage) {
-    let frames = [stream_frame(reader).await, stream_frame(reader).await];
+/// The lane that went live resumes at its new edge; its sibling still answers.
+async fn assert_held_pages_answered(reader: &mut ClientSocket, live: &wire::AgentMessage) {
+    let frames = [
+        stream_frame(reader).await,
+        stream_frame(reader).await,
+        stream_frame(reader).await,
+    ];
     assert!(
         frames.iter().any(|frame| matches!(
             frame,
-            wire::StreamFrame::Refusal { id, refusal, .. }
+            wire::StreamFrame::MessageHistory { id, generation, .. }
                 if *id == identity(0xd1)
-                    && refusal.reason() == "stream::message-generation-stale"
+                    && generation.messages.is_empty()
+                    && generation.faults.is_empty()
+                    && generation.frontiers[0].before == Some(live.locus)
         )),
-        "the held history cursor is refused at the crossed generation",
+        "the cold cursor resumes at its own lane's live edge",
+    );
+    assert!(
+        frames.iter().any(|frame| matches!(
+            frame,
+            wire::StreamFrame::MessageHistory { id, generation, .. }
+                if *id == identity(0xd5)
+                    && generation.messages.len() == 1
+                    && generation.messages[0].lane == identity(0xe7)
+                    && generation.messages[0].text == "held page"
+        )),
+        "the cold lane's history survives its sibling's live generation",
     );
     assert!(
         frames.iter().any(|frame| matches!(
@@ -315,8 +332,8 @@ async fn held_history_read_leaves_the_runtime_serving_other_sockets() {
         .set_history_provider(provider.clone())
         .expect("latched provider installs");
     publisher
-        .set_history_open([identity(0xe5)])
-        .expect("lane opens durable history");
+        .set_history_open([identity(0xe5), identity(0xe7)])
+        .expect("both lanes open durable history");
     let address = server.local_addr().expect("address");
     let (shutdown, stopped) = oneshot::channel();
     let server_task = tokio::spawn(server.up_until(async move {
@@ -324,25 +341,23 @@ async fn held_history_read_leaves_the_runtime_serving_other_sockets() {
     }));
 
     let (mut reader, more) = subscribe_messages(address, identity(0xd0)).await;
-    let cursor = more
-        .first()
-        .copied()
-        .expect("open lane advertises its bootstrap frontier");
-    assert_eq!(cursor.lane, identity(0xe5));
-    assert_eq!(cursor.before, None);
-    request_history(&mut reader, identity(0xd1), cursor).await;
-    fixture_completion(entered.recv())
-        .await
-        .expect("provider reports its entry");
+    let [first, second] = more.as_slice() else {
+        panic!("open lanes advertise bootstrap frontiers");
+    };
+    assert_eq!((first.lane, second.lane), (identity(0xe5), identity(0xe7)));
+    for (id, cursor) in [(0xd1, first), (0xd5, second)] {
+        assert_eq!(cursor.before, None);
+        request_history(&mut reader, identity(id), *cursor).await;
+        assert_eq!(fixture_completion(entered.recv()).await, Some(cursor.lane));
+    }
 
     // A second socket is served in full while the first read is still held.
     let (mut watcher, _) = subscribe_messages(address, identity(0xd2)).await;
     let live = agent_message(0xe7, 90, "published while the read is held");
     assert_served_during_hold(&mut watcher, identity(0xd2), &publisher, &live).await;
 
-    // Releasing the latch makes the crossed history generation refuse strictly.
     provider.release();
-    assert_held_page_refused(&mut reader, &live).await;
+    assert_held_pages_answered(&mut reader, &live).await;
 
     shutdown.send(()).expect("shutdown signals");
     for socket in [&mut reader, &mut watcher] {

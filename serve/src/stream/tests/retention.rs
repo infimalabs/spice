@@ -1128,6 +1128,24 @@ fn explicit_history_hint_bootstraps_a_lane_without_an_initial_card() {
     );
     assert_eq!(history.reads.load(Ordering::Relaxed), 1);
 
+    let live = message(0xe5, 20);
+    publisher.publish(live.clone()).expect("the lane goes live");
+    let moved = history_page(&source, more[0]);
+    assert!(
+        moved.messages.is_empty(),
+        "the old cold edge no longer reads the source"
+    );
+    let cursors = history_cursors(&moved);
+    let [cursor] = cursors.as_slice() else {
+        panic!("expected one live edge");
+    };
+    assert_eq!(cursor.before, Some(live.locus));
+    assert_eq!(history.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        page_offsets(&history_page(&source, *cursor)),
+        (0..20).collect::<Vec<_>>()
+    );
+
     drop(source);
     bus.shutdown().expect("bus shuts down");
 }

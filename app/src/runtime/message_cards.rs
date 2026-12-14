@@ -176,9 +176,12 @@ impl MessageCards {
     /// compaction whose other representation is retained. Every other new card
     /// must precede the oldest retained card in its lane so history cannot
     /// rewrite a measured middle epoch.
-    pub(super) fn admits_history(&self, incoming: &[AgentMessage]) -> bool {
+    pub(super) fn admits_history<'a>(
+        &self,
+        incoming: impl IntoIterator<Item = &'a AgentMessage>,
+    ) -> bool {
         let mut seen = HashSet::new();
-        incoming.iter().all(|message| {
+        incoming.into_iter().all(|message| {
             let Some(next) = fingerprint(message) else {
                 return true;
             };

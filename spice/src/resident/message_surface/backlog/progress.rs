@@ -17,9 +17,16 @@ type Chronology = (i64, CanonicalUuid, u64, u64, u64, u32);
 
 #[derive(Debug, Default)]
 pub(super) struct HistoryProgress {
-    /// Per lane, most recently used last.
-    tape: Mutex<HashMap<CanonicalUuid, Vec<TapeContinuation>>>,
+    tape: Mutex<HashMap<CanonicalUuid, LaneTapeProgress>>,
     flights: Mutex<Vec<Arc<Flight>>>,
+}
+
+#[derive(Debug, Default)]
+struct LaneTapeProgress {
+    /// The head first read for a lane skipped at startup.
+    head: Option<listen::Checkpoint>,
+    /// Most recently used last.
+    continuations: Vec<TapeContinuation>,
 }
 
 /// Every visible tape card older than `anchor` lies physically before `next`.
@@ -87,11 +94,11 @@ impl HistoryProgress {
         source: &DurableLane,
         before: Option<&wire::AgentMessage>,
     ) -> Result<Option<listen::Checkpoint>, String> {
-        let Some(source_end) = source.source.as_ref() else {
-            return Ok(None);
-        };
-        let Some(before) = before else {
-            return Ok(Some(source_end.clone()));
+        let mut tape = self.tape()?;
+        let progress = tape.entry(lane).or_default();
+        let source_end = source.source.as_ref().or(progress.head.as_ref());
+        let (Some(source_end), Some(before)) = (source_end, before) else {
+            return Ok(source_end.cloned());
         };
         // A tape anchor's own position is always a valid start.
         let own = Some(listen::Checkpoint {
@@ -101,8 +108,7 @@ impl HistoryProgress {
                 offset: before.locus.offset,
             },
         });
-        let mut tape = self.tape()?;
-        let known = tape.entry(lane).or_default();
+        let known = &mut progress.continuations;
         let issued = known
             .iter()
             .position(|known| known.anchor == before.locus)
@@ -132,6 +138,21 @@ impl HistoryProgress {
         Ok(Some(start))
     }
 
+    /// Bind lazy history to the source generation of its first scan.
+    pub(super) fn remember_head(
+        &self,
+        lane: CanonicalUuid,
+        end: &listen::Checkpoint,
+    ) -> Result<(), String> {
+        let mut tape = self.tape()?;
+        let head = &mut tape.entry(lane).or_default().head;
+        if head.as_ref().is_some_and(|head| head.source != end.source) {
+            return Err("the transcript source changed after app bootstrap".to_owned());
+        }
+        head.get_or_insert_with(|| end.clone());
+        Ok(())
+    }
+
     /// Remember tape progress proven for `anchor`, keeping the further one
     /// when two readers proved it for the same anchor.
     pub(super) fn remember_tape(
@@ -141,7 +162,7 @@ impl HistoryProgress {
         next: listen::Checkpoint,
     ) -> Result<(), String> {
         let mut tape = self.tape()?;
-        let known = tape.entry(lane).or_default();
+        let known = &mut tape.entry(lane).or_default().continuations;
         let next = match known.iter().position(|known| known.anchor == anchor.locus) {
             Some(index) => {
                 let prior = known.remove(index).next;
@@ -164,17 +185,18 @@ impl HistoryProgress {
         Ok(())
     }
 
-    /// Drop a lane's tape progress after its source failed a read.
+    /// Drop speculative continuations without forgetting source identity.
     pub(super) fn forget_tape(&self, lane: CanonicalUuid) {
-        if let Ok(mut tape) = self.tape.lock() {
-            tape.remove(&lane);
+        if let Ok(mut tape) = self.tape()
+            && let Some(progress) = tape.get_mut(&lane)
+        {
+            progress.continuations.clear();
         }
     }
 
     fn tape(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, HashMap<CanonicalUuid, Vec<TapeContinuation>>>, String>
-    {
+    ) -> Result<std::sync::MutexGuard<'_, HashMap<CanonicalUuid, LaneTapeProgress>>, String> {
         self.tape
             .lock()
             .map_err(|_| "durable history continuation is unavailable".to_owned())

@@ -297,7 +297,7 @@ pub struct MessageLocus {
 #[serde(deny_unknown_fields)]
 pub struct MessageHistoryCursor {
     /// Transcript generation that issued this cursor. A located cursor stays
-    /// pageable across later generations; a cold bootstrap does not.
+    /// pageable across later publications; a cold cursor follows its lane's live edge.
     pub generation: u64,
     /// Independently paged member lane.
     pub lane: CanonicalUuid,
@@ -316,11 +316,11 @@ pub struct MessageHistoryCursor {
 pub enum TranscriptLaneState {
     /// Every durable card through the shared horizon is present.
     Complete,
-    /// Older durable cards remain behind this lane's cursor.
+    /// Durable cards may remain: read before the anchor, or start from the newest
+    /// durable card if startup retained none for this lane.
     Truncated,
-    /// The source could not hydrate this lane: the bounded startup walk did
-    /// not reach it, or a history interval names its read failure in
-    /// [`TranscriptGeneration::faults`].
+    /// No source can hydrate this lane, or a history interval names
+    /// its read failure in [`TranscriptGeneration::faults`].
     Unavailable,
 }
 
@@ -332,7 +332,7 @@ pub struct TranscriptLaneFrontier {
     pub lane: CanonicalUuid,
     /// Hydration state through the generation's shared horizon.
     pub state: TranscriptLaneState,
-    /// Oldest admitted card when [`TranscriptLaneState::Truncated`].
+    /// Oldest admitted card when truncated, absent for a cold lane.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
