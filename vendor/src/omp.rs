@@ -327,10 +327,8 @@ fn render(
         .ok_or(ContractError::Missing {
             path: "vendor.omp.steering_extension",
         })?;
-    // Every argument below is one omp offers no reliable acknowledged RPC
-    // command for; whatever has one (the queue dispositions, model, effort,
-    // fast mode for the selected model, host tools, and `spice` scheme) rides
-    // the opening handshake instead.
+    // The opening handshake states the settings OMP can acknowledge over
+    // RPC. The retained-session model also has to reach OMP before RPC.
     let mut arguments = vec![
         // Bootstrap: the command stream itself. RPC mode already disables
         // titles: generating one would spend a model call on a session no
@@ -361,9 +359,9 @@ fn render(
         // turn forever.
         OsString::from("--approval-mode"),
         OsString::from("yolo"),
-        // The model, effort, and fast mode are no arguments: the driver states
-        // them over the command stream once omp lists what it serves, and the
-        // resident restates fast mode after every live model change.
+        // The driver confirms the exact model, effort, and fast mode over
+        // the command stream once OMP lists what it serves. The resident
+        // restates fast mode after every live model change.
         // `set_fast_mode` reaches only the current model's tier family, so no
         // launch tier is stated for the rest: omp's own settings or a resumed
         // session's record supply them.
@@ -379,6 +377,10 @@ fn render(
     // first open a fresh session and then replace it by file path, running
     // the session lifecycle twice.
     if let Some(session) = launch.resume.session_id() {
+        // OMP restores the saved model before opening RPC. The lane's
+        // selection must outrank it even if the old provider is unavailable.
+        arguments.push(OsString::from("--model"));
+        arguments.push(OsString::from(model));
         arguments.push(OsString::from("--resume"));
         arguments.push(OsString::from(session));
     }

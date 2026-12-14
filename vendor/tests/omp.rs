@@ -580,18 +580,21 @@ fn the_process_line_carries_only_settings_no_rpc_command_states() {
             "--append-system-prompt",
         ];
         if resumed {
+            expected.push("--model");
             expected.push("--resume");
         }
         assert_eq!(
             flags, expected,
             "only bootstrap, paths, and settings without an RPC command ride the process line"
         );
-        assert!(
-            !record
+        assert_eq!(
+            record
                 .arguments()
-                .iter()
-                .any(|argument| argument.to_string_lossy().contains(MODEL)),
-            "no process line names the model"
+                .windows(2)
+                .find(|pair| pair[0] == "--model")
+                .map(|pair| pair[1].as_os_str()),
+            resumed.then_some(OsStr::new(MODEL)),
+            "only resume needs the selected model before RPC"
         );
     }
 }
