@@ -330,16 +330,18 @@ fn render_compose(
                     )
                 })}
             </div>
-            {render_team_controls(
-                render,
-                team,
-                &plane,
-                controls::SendReadiness {
-                    ready,
-                    dormant,
-                    slots,
-                },
-            )}
+            <div class="app-glass-control-surface team-composer-control-rail">
+                {render_team_controls(
+                    render,
+                    team,
+                    &plane,
+                    controls::SendReadiness {
+                        ready,
+                        dormant,
+                        slots,
+                    },
+                )}
+            </div>
             <span id={broadcast_help} class="visually-hidden">
                 {"Control or Command plus Shift and Enter broadcasts this primary message and its direct images to every occupied agent in this team."}
             </span>

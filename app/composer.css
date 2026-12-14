@@ -426,10 +426,13 @@
   content: "";
   pointer-events: none;
 }
-/* The paint remains nearly solid through the neighboring drafts' full height,
-   then fades only below them. Grid children stay above this pointer-inert
-   continuation without changing their containing blocks. */
-.team-composer .team-composer-controls::before {
+/* The rail paints past its scroll boundary, keeping the continuation pointer-inert. */
+.team-composer-control-rail { position: relative; }
+.team-composer-control-rail > .team-composer-controls {
+  overflow: hidden;
+  overscroll-behavior-block: contain;
+}
+.team-composer-control-rail::before {
   position: absolute;
   z-index: 0;
   inset: 0 0 calc(-1 * var(--team-composer-overhang));

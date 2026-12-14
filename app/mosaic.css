@@ -607,7 +607,7 @@ path.image-annotation-hit { fill: none; }
   gap: 0;
   min-width: 0;
   overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  overscroll-behavior: contain;
   scroll-behavior: smooth;
   direction: rtl;
 }

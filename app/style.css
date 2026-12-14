@@ -561,7 +561,7 @@ a.app-horn-tab { text-decoration: none; cursor: pointer; }
     transparent
   );
 }
-.app-glass-control-surface:is(.team-status-row, .team-composer-controls) {
+.app-glass-control-surface:is(.team-status-row, .team-composer-controls, .team-composer-control-rail) {
   --app-control-glass-depth: calc(var(--app-glass-thickness) + var(--app-glass-thickness) + var(--app-glass-thickness));
 }
 .app-status-band {

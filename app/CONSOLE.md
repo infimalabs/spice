@@ -272,7 +272,8 @@ cross that browser bridge.
 ## Composer and stream
 
 The measured composer sets its Chat plane's spacer and scroll padding.
-Wheel and trackpad scrolling stay native without a visible scrollbar.
+Wheel and trackpad scrolling stay native. Over the composer, vertical
+scrolling stays there even at its edges; over cards it moves the Chat plane.
 [Chat scroll controls exposure](../docs/invariants/lifecycle.md#surface-chat-scroll-passively-controls-composer-exposure).
 Programmatic focus reveals a collapsed draft without scrolling. The fleet
 starts at the right edge, holding it on resize until the operator leaves it.
