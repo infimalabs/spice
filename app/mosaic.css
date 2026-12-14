@@ -390,11 +390,13 @@ path.image-annotation-hit { fill: none; }
    the control-adjacent right edge, later teams stack to its left, and RTL
    overflow keeps that edge visible. Surfaces stay LTR. */
 .team-fleet {
+  --team-status-band: 32px;
   display: flex; flex-flow: row nowrap; align-items: stretch; flex: 1 1 auto;
   width: 100%; min-height: 0; min-width: 0;
   overflow: auto hidden; overscroll-behavior-inline: contain;
   direction: rtl;
 }
+.team-fleet:has(.team-lights[data-pip-ring]) { --team-status-band: var(--app-team-rail-cell); }
 /* The fleet meets the viewport edges, so its focus ring paints inside it. */
 .team-fleet:focus-visible { outline: var(--app-focus-ring-width) solid var(--focus); outline-offset: -2px; }
 /* No watchband scrollbar covers activity traces; important outranks message strips' thin bars. */
@@ -408,12 +410,10 @@ path.image-annotation-hit { fill: none; }
   --team-pip-gap: calc(var(--app-presence-pip-size) / 2);
   --team-toolbar-inline-inset: 8px;
   --team-control-inline-size: var(--app-team-control-inline-size);
-  --team-control-submit-block-size: calc(2 * var(--app-status-line-band));
   /* The composer controls keep a fixed right-edge column below the full-width
      task rail and inline status band. */
-  --team-status-band: var(--app-status-line-band);
-  --team-task-band: calc(var(--team-control-submit-block-size) - var(--team-status-band));
-  --team-header-size: var(--team-control-submit-block-size);
+  --team-task-band: var(--app-horn-tab-block-size);
+  --team-header-size: calc(var(--team-task-band) + var(--team-status-band));
   --team-chamber-inset: 8px;
   /* One share per member through nine. Minimum widths win over proportions;
      the fleet scrolls when those widths no longer fit. */
@@ -453,8 +453,9 @@ path.image-annotation-hit { fill: none; }
   block-size: var(--team-header-size);
   padding: 0;
 }
-/* The ticker runs over TURBO; the pips sit over the team menu, no wider than a round control. The band's top rule, where the open tab row meets the console, is the soft edge tone; the inter-console seam instead wears the page colour that tab row shows. */
-.team-toolbar > .team-status-row { grid-area: status; display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--team-control-inline-size) / 2); box-sizing: border-box; min-width: 0; padding-inline: 0; border-block-start: var(--app-edge-soft); }
+/* The ticker runs over TURBO and the lights center above the team menu.
+   The status rule wears the soft edge; the console seam wears the page. */
+.team-toolbar > .team-status-row { grid-area: status; display: grid; grid-template-columns: minmax(0, 1fr) var(--app-team-rail-cell); box-sizing: border-box; min-width: 0; padding-inline: 0; border-block-start: var(--app-edge-soft); }
 .team-toolbar > .team-status-row:not(:has(> .team-lights)) { grid-template-columns: minmax(0, 1fr); padding-inline-end: var(--team-toolbar-inline-inset); }
 .team-status-row > .team-lights {
   --team-pip-columns: 3; position: relative; display: grid; grid-auto-flow: column dense; direction: rtl; place-content: center; gap: var(--team-pip-gap);
@@ -468,10 +469,39 @@ path.image-annotation-hit { fill: none; }
 .team-lights[data-team-size="1"] > .app-presence-pip { grid-row: 1 / -1; align-self: center; }
 .team-lights:is([data-team-size="3"], [data-team-size="4"]) { --team-pip-columns: 2; }
 .team-lights:is([data-team-size="3"], [data-team-size="5"]) > :nth-child(even of .app-presence-pip) { transform: translateX(calc(-1 * (var(--app-presence-pip-size) + var(--team-pip-gap)) / 2)); }
+/* A 16px radius clears adjacent 8px discs and their 2px halos, even with
+   eight on the ring. Center against the row's content box below its rule. */
+.team-status-row > .team-lights[data-pip-ring] {
+  --team-pip-radius: 16px;
+  display: block;
+  inline-size: var(--app-team-rail-cell);
+}
+.team-lights[data-team-size="7"] { --team-pip-step: calc(1turn / 6); }
+.team-lights[data-team-size="8"] { --team-pip-step: calc(1turn / 7); }
+.team-lights[data-team-size="9"] { --team-pip-step: calc(1turn / 8); }
+.team-lights[data-pip-ring] > .app-presence-pip {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+.team-lights[data-pip-ring] > :nth-child(2 of .app-presence-pip) { --team-pip-index: 0; }
+.team-lights[data-pip-ring] > :nth-child(3 of .app-presence-pip) { --team-pip-index: 1; }
+.team-lights[data-pip-ring] > :nth-child(4 of .app-presence-pip) { --team-pip-index: 2; }
+.team-lights[data-pip-ring] > :nth-child(5 of .app-presence-pip) { --team-pip-index: 3; }
+.team-lights[data-pip-ring] > :nth-child(6 of .app-presence-pip) { --team-pip-index: 4; }
+.team-lights[data-pip-ring] > :nth-child(7 of .app-presence-pip) { --team-pip-index: 5; }
+.team-lights[data-pip-ring] > :nth-child(8 of .app-presence-pip) { --team-pip-index: 6; }
+.team-lights[data-pip-ring] > :nth-child(9 of .app-presence-pip) { --team-pip-index: 7; }
+.team-lights[data-pip-ring] > .app-presence-pip:nth-child(n + 2 of .app-presence-pip) {
+  --team-pip-angle: calc(var(--team-pip-step) * var(--team-pip-index));
+  translate:
+    calc(var(--team-pip-radius) * cos(var(--team-pip-angle)))
+    calc(var(--team-pip-radius) * sin(var(--team-pip-angle)));
+}
 /* The trailing total spans the pip cell flush right, centring its badge over the pips and team menu;
    tasks flow leftward from it, fading in at the rail's left edge and sliding under the total. */
 .team-toolbar > .team-task-rail {
-  --app-total-tab-inline-size: calc(var(--team-control-inline-size) / 2);
+  --app-total-tab-inline-size: var(--app-team-rail-cell);
   --team-task-fade: var(--mosaic-gap);
   position: relative;
   display: grid;

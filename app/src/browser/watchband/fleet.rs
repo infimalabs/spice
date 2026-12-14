@@ -194,6 +194,8 @@ fn render_team_toolbar(
     let lights = if standings.is_empty() {
         Html::default()
     } else {
+        let pip_count = standings.len();
+        let pip_ring = (7..=9).contains(&pip_count);
         let arrangement_help_id = format!("team-arrangement-help-{id}");
         let lights_label = if can_arrange {
             format!(
@@ -249,7 +251,8 @@ fn render_team_toolbar(
             title={can_arrange.then_some("Drag, or press Enter or Space to arrange this team")}
             data-lane-drag-handle={can_arrange.then_some("")}
             data-team-drag-id={can_arrange.then(|| team.lane.to_string())}
-            data-team-size={standings.len().to_string()}
+            data-team-size={pip_count.to_string()}
+            data-pip-ring={pip_ring.then_some("")}
             onpointerdown={dragging.start}
             onpointermove={dragging.movement}
             onpointerup={dragging.finish}

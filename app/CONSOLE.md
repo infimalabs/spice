@@ -83,29 +83,20 @@ otherwise. The Drafts total wears that same neutral.
 
 ## Toolbar
 
-The toolbar has two rows: the task strip, then a status band led by the live
-ticker and closed by presence pips directly above the composer's team menu, no
-wider than that round control, so the ticker runs on over TURBO. The ticker's
-age aligns with the composer ages below at every width. The status band is the
-console's top edge, ruled in the soft edge tone. Where two consoles touch, their
-bands meet flush and square like the tab strips above, and only the left
-console draws the half-width hairline divider, in the open tab row's page
-colour, so the head reads as continuing down the seam. A corner at the browser
-edge stays square.
+The 32px task strip sits above the ruled status band. Ticker and composer
+ages align; pips and team totals center over the team menu. Totals use one
+48px cell and the control rail uses two. Adjacent bands meet flush and
+square, with a half-width divider on the left console alone in the open tab
+row's page colour. Corners at the browser edge stay square.
 
-Pips show how many agents there are and whether each is working, stalled, or
-off: one per member in canonical order. Colour and fill are independent
-channels. Colour is status: active, queued, bound, or unbound, never identity.
-A hollow pip is parked: the resident is holding back that lane's automatic work,
-for example a held claim waiting on its own running job, a missing trust grant
-or Design decision, a refused start, or a seating hold. The pip turns hollow
-when the park is journaled and fills again when it ends, keeping its colour
-either way; its label names the reason. For a job park, unrelated resident
-reconciliation leaves that standing intact; only the job ending, its admitted
-horizon expiring, or ordinary wake input ends the park. One to six stack in at
-most two rows bottom-up from the right, a shorter top row nesting half a pitch
-in. The ticker keeps age, status, prefix, accent, accessible label, and live
-region. A running
+Each lane has a pip in canonical order. Colour reports active, queued, bound,
+or unbound; hollow fill means parked, not a different status. Its label names
+the reason. Unrelated reconciliation preserves a job's park until the job
+ends, its admitted horizon expires, or ordinary wake input arrives. One to
+six stack bottom-up from the right, shorter top rows inset half a pitch.
+At seven to nine the lead centers and the rest form a clockwise ring from
+the right. A fleet with a ring uses 48px status bands. The ticker retains its
+status, accent and accessible live label. A running
 command's line names its tool, such as `job:`, then its latest nonblank output
 before intent and context, so a narrow ticker cuts context first; hover shows
 the bounded line. A new turn names what opened it from the prompt the lane
