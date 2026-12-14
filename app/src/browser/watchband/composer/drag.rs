@@ -373,18 +373,20 @@ fn identity_at_point(selector: &str, attribute: &str, x: f64, y: f64) -> Option<
 
 /// Read the drop a lifted composer states at one pointer position.
 ///
-/// A sibling composer in the same team swaps; anywhere on another team's
-/// surface transfers the agent there. Everything else states nothing.
+/// A sibling composer in the same team swaps; another team with room takes
+/// the lane. A full team never shows the transfer preview.
 fn composer_drop_at(
-    source_team: Option<CanonicalUuid>,
-    members: &[CanonicalUuid],
+    source_lane: CanonicalUuid,
+    topology: &[(CanonicalUuid, Vec<CanonicalUuid>)],
     client_x: i32,
     client_y: i32,
 ) -> Option<ComposerDrop> {
     let (x, y) = (f64::from(client_x), f64::from(client_y));
     let team = identity_at_point(".team-fleet > .team-surface[data-team]", "data-team", x, y)?;
-    if Some(team) != source_team {
-        return Some(ComposerDrop::Transfer(team));
+    let (_, members) = topology.iter().find(|(id, _)| *id == team)?;
+    if !members.contains(&source_lane) {
+        return crate::roster::has_member_space(members.len())
+            .then_some(ComposerDrop::Transfer(team));
     }
     identity_at_point(".team-agents > .team-agent", "data-agent-lane", x, y)
         .filter(|lane| members.contains(lane))
@@ -441,8 +443,7 @@ fn composer_drag_start(
 fn composer_drag_movement(
     lane: CanonicalUuid,
     topology_revision: u64,
-    team: Option<CanonicalUuid>,
-    members: Vec<CanonicalUuid>,
+    topology: Rc<Vec<(CanonicalUuid, Vec<CanonicalUuid>)>>,
     state: &PrimaryComposerDragState,
 ) -> Callback<PointerEvent> {
     let state = state.clone();
@@ -469,7 +470,7 @@ fn composer_drag_movement(
             return;
         }
         update_composer_drag_ghost(event.client_x(), event.client_y());
-        let drop = composer_drop_at(team, &members, event.client_x(), event.client_y());
+        let drop = composer_drop_at(lane, &topology, event.client_x(), event.client_y());
         preview_composer_drop(lane, drop, &state);
         event.prevent_default();
         event.stop_propagation();
@@ -479,7 +480,7 @@ fn composer_drag_movement(
 fn composer_drag_finish(
     lane: CanonicalUuid,
     topology_revision: u64,
-    topology: Vec<(CanonicalUuid, Vec<CanonicalUuid>)>,
+    topology: Rc<Vec<(CanonicalUuid, Vec<CanonicalUuid>)>>,
     sender: SenderHandle,
     state: &PrimaryComposerDragState,
 ) -> Callback<PointerEvent> {
@@ -542,25 +543,19 @@ pub(in crate::browser::watchband) fn primary_composer_dragging(
     lane: CanonicalUuid,
     enabled: bool,
     topology_revision: u64,
-    topology: &[(CanonicalUuid, Vec<CanonicalUuid>)],
+    topology: &Rc<Vec<(CanonicalUuid, Vec<CanonicalUuid>)>>,
     sender: &SenderHandle,
     state: &PrimaryComposerDragState,
 ) -> PrimaryComposerDragging {
-    let (team, members) = topology
-        .iter()
-        .find(|(_, members)| members.contains(&lane))
-        .map_or((None, Vec::new()), |(team, members)| {
-            (Some(*team), members.clone())
-        });
     let cancel = composer_drag_cancel(lane, state);
     PrimaryComposerDragging {
         enabled,
         start: composer_drag_start(lane, enabled, topology_revision, state),
-        movement: composer_drag_movement(lane, topology_revision, team, members, state),
+        movement: composer_drag_movement(lane, topology_revision, topology.clone(), state),
         finish: composer_drag_finish(
             lane,
             topology_revision,
-            topology.to_vec(),
+            topology.clone(),
             sender.clone(),
             state,
         ),

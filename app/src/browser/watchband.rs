@@ -28,6 +28,7 @@ mod state;
 mod team_drag;
 mod trace;
 
+pub(super) use arrangement::team_capacity_description;
 pub(super) use command_preview::use_command_modifier_preview;
 use composer::{AgentMessageCard, drop_on_lane, keyboard_submit, primary_composer_dragging};
 pub(in crate::browser) use composer::{
@@ -927,7 +928,7 @@ fn agent_team_control(
 struct TeamComposer<'a> {
     epoch: CanonicalUuid,
     topology_revision: u64,
-    topology: &'a [(CanonicalUuid, Vec<CanonicalUuid>)],
+    topology: &'a Rc<Vec<(CanonicalUuid, Vec<CanonicalUuid>)>>,
     authority: SubmissionAuthority,
     can_arrange: bool,
     sender: &'a SenderHandle,

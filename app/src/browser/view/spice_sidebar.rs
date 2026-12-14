@@ -9,7 +9,7 @@ const TEAM_WORDING: Wording = Wording {
     ungrouped_title: "Unassigned Agents",
     new_group_title: "Create new team",
     ungrouped_hint: "drop here to unassign",
-    full: "Teams are limited to six agents",
+    full: crate::browser::watchband::team_capacity_description,
     drop_base: None,
 };
 

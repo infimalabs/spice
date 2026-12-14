@@ -330,7 +330,7 @@ pub fn transfer_member(
         .iter()
         .position(|(_, lanes)| lanes.contains(&member))?;
     let target_at = teams.iter().position(|(team, _)| *team == target)?;
-    if source_at == target_at || teams[target_at].1.len() >= TEAM_MEMBER_LIMIT {
+    if source_at == target_at || !crate::roster::has_member_space(teams[target_at].1.len()) {
         return None;
     }
     let mut arranged = teams.to_vec();
@@ -396,27 +396,43 @@ pub fn arrangement(
     target: CanonicalUuid,
     drop: TeamDrop,
 ) -> Option<Vec<(CanonicalUuid, Vec<CanonicalUuid>)>> {
+    let (dragged_at, target_at) = arrangement_slots(teams, dragged, target, drop)?;
+    let mut arranged = teams.to_vec();
+    match drop {
+        TeamDrop::Swap => arranged.swap(dragged_at, target_at),
+        TeamDrop::Join => {
+            let (_, moved) = arranged.remove(dragged_at);
+            let target_at = target_at - usize::from(dragged_at < target_at);
+            arranged[target_at].1.extend(moved);
+        }
+    }
+    Some(arranged)
+}
+
+#[cfg(any(target_arch = "wasm32", rust_analyzer))]
+pub(crate) fn can_arrange(
+    teams: &[(CanonicalUuid, Vec<CanonicalUuid>)],
+    dragged: CanonicalUuid,
+    target: CanonicalUuid,
+    drop: TeamDrop,
+) -> bool {
+    arrangement_slots(teams, dragged, target, drop).is_some()
+}
+
+fn arrangement_slots(
+    teams: &[(CanonicalUuid, Vec<CanonicalUuid>)],
+    dragged: CanonicalUuid,
+    target: CanonicalUuid,
+    drop: TeamDrop,
+) -> Option<(usize, usize)> {
     if dragged == target {
         return None;
     }
     let dragged_at = teams.iter().position(|(team, _)| *team == dragged)?;
     let target_at = teams.iter().position(|(team, _)| *team == target)?;
-    let mut arranged = teams.to_vec();
-    match drop {
-        TeamDrop::Swap => arranged.swap(dragged_at, target_at),
-        TeamDrop::Join => {
-            if arranged[dragged_at].1.len() + arranged[target_at].1.len() > TEAM_MEMBER_LIMIT {
-                return None;
-            }
-            let (_, moved) = arranged.remove(dragged_at);
-            let target_at = arranged
-                .iter()
-                .position(|(team, _)| *team == target)
-                .expect("the target survives removing a different team");
-            arranged[target_at].1.extend(moved);
-        }
-    }
-    (arranged != teams).then_some(arranged)
+    (drop == TeamDrop::Swap
+        || teams[dragged_at].1.len() + teams[target_at].1.len() <= TEAM_MEMBER_LIMIT)
+        .then_some((dragged_at, target_at))
 }
 
 /// Join the lane table, the inbox and the board into one row per lane.
@@ -1223,23 +1239,28 @@ mod tests {
     }
 
     #[test]
-    fn composer_transfer_admits_the_sixth_member_but_not_the_seventh() {
+    fn composer_transfer_fills_a_team_but_can_still_move_a_lane_out() {
+        let cap = u8::try_from(super::TEAM_MEMBER_LIMIT).expect("fixture lane IDs fit");
+        let next = cap + 1;
         let topology = vec![
-            (id(10), (1..=5).map(id).collect()),
-            (id(20), vec![id(6)]),
-            (id(30), vec![id(7)]),
+            (id(20), (1..cap).map(id).collect()),
+            (id(30), vec![id(cap)]),
+            (id(40), vec![id(next)]),
         ];
-        let full = transfer_member(&topology, id(6), id(10)).expect("sixth member joins");
+        let full = transfer_member(&topology, id(cap), id(20)).expect("team has one space");
         assert_eq!(
             full,
-            vec![(id(10), (1..=6).map(id).collect()), (id(30), vec![id(7)]),],
+            vec![
+                (id(20), (1..=cap).map(id).collect()),
+                (id(40), vec![id(next)])
+            ],
         );
-        assert_eq!(transfer_member(&full, id(7), id(10)), None);
+        assert_eq!(transfer_member(&full, id(next), id(20)), None);
         assert_eq!(
-            transfer_member(&full, id(6), id(30)),
+            transfer_member(&full, id(cap), id(40)),
             Some(vec![
-                (id(10), (1..=5).map(id).collect()),
-                (id(30), vec![id(7), id(6)]),
+                (id(20), (1..cap).map(id).collect()),
+                (id(40), vec![id(next), id(cap)]),
             ]),
         );
     }

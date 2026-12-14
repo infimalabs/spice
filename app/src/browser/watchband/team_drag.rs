@@ -23,9 +23,14 @@ struct TeamPreview {
 pub(in crate::browser) struct TeamDragState(
     std::rc::Rc<std::cell::RefCell<watchband::PointerDragSession>>,
     std::rc::Rc<std::cell::Cell<Option<TeamPreview>>>,
+    std::rc::Rc<std::cell::Cell<bool>>,
 );
 
 impl TeamDragState {
+    pub(super) fn take_drag_click(&self) -> bool {
+        self.2.replace(false)
+    }
+
     fn clear(&self) {
         self.0.borrow_mut().clear();
         self.1.set(None);
@@ -249,7 +254,7 @@ fn team_preview_at(
         target,
         drop,
         edge,
-        admitted: watchband::arrangement(topology, source, target, drop).is_some(),
+        admitted: watchband::can_arrange(topology, source, target, drop),
     })
 }
 
@@ -311,16 +316,18 @@ fn team_drag_start(
 ) -> Callback<PointerEvent> {
     let state = state.clone();
     Callback::from(move |event: PointerEvent| {
-        if event.button() != 0
-            || !state.0.borrow_mut().begin(
-                enabled,
-                team,
-                event.pointer_id(),
-                event.client_x(),
-                event.client_y(),
-                topology_revision,
-            )
-        {
+        if event.button() != 0 {
+            return;
+        }
+        state.2.set(false);
+        if !state.0.borrow_mut().begin(
+            enabled,
+            team,
+            event.pointer_id(),
+            event.client_x(),
+            event.client_y(),
+            topology_revision,
+        ) {
             return;
         }
         let Some(element) = event
@@ -365,10 +372,14 @@ fn team_drag_movement(
             active.dragging = true;
             lift
         };
-        if lift && begin_team_drag_presentation(team, event.client_x(), event.client_y()).is_none()
-        {
-            state.clear();
-            return;
+        if lift {
+            // Pointer capture can deliver the release's click to the pips,
+            // even when the drop itself changed nothing.
+            state.2.set(true);
+            if begin_team_drag_presentation(team, event.client_x(), event.client_y()).is_none() {
+                state.clear();
+                return;
+            }
         }
         update_team_drag_ghost(event.client_x(), event.client_y());
         let preview = team_preview_at(team, &topology, event.client_x(), event.client_y());

@@ -1144,63 +1144,36 @@ fn a_join_gives_the_dragged_agents_to_the_target_and_keeps_its_primary_composer(
 }
 
 #[test]
-fn a_join_admits_six_members_and_rejects_a_seventh() {
-    assert_eq!(TEAM_MEMBER_LIMIT, 6);
-    let admitted = [
-        seated(
-            TEAM_ONE,
-            &[
-                (LANE_A, "main-a"),
-                (LANE_B, "main-b"),
-                (LANE_C, "main-c"),
-                (LANE_D, "main-d"),
-            ],
-        ),
-        seated(TEAM_TWO, &[(LANE_E, "main-e"), (LANE_F, "main-f")]),
-        seated(TEAM_THREE, &[(LANE_G, "main-g")]),
-    ];
-    assert_eq!(
-        arranged(&admitted, TEAM_TWO, TEAM_ONE, TeamDrop::Join),
-        vec![
-            (
-                uuid(TEAM_ONE),
-                vec![
-                    uuid(LANE_A),
-                    uuid(LANE_B),
-                    uuid(LANE_C),
-                    uuid(LANE_D),
-                    uuid(LANE_E),
-                    uuid(LANE_F),
-                ],
-            ),
-            (uuid(TEAM_THREE), vec![uuid(LANE_G)]),
-        ],
-        "the receiver keeps its identity and order, then appends source members",
-    );
-
-    let over_capacity = [
-        seated(
-            TEAM_ONE,
-            &[
-                (LANE_A, "main-a"),
-                (LANE_B, "main-b"),
-                (LANE_C, "main-c"),
-                (LANE_D, "main-d"),
-                (LANE_G, "main-g"),
-            ],
-        ),
-        seated(TEAM_TWO, &[(LANE_E, "main-e"), (LANE_F, "main-f")]),
-    ];
-    assert_eq!(
-        arrangement(
-            &topology(&over_capacity),
-            uuid(TEAM_TWO),
-            uuid(TEAM_ONE),
-            TeamDrop::Join,
-        ),
-        None,
-        "an interactive join that would create a seventh member sends nothing",
-    );
+fn whole_team_fusion_admits_through_the_shared_limit() {
+    let target = uuid(TEAM_ONE);
+    let source = uuid(TEAM_TWO);
+    let other = (uuid(TEAM_THREE), vec![uuid(LANE_G)]);
+    for size in TEAM_MEMBER_LIMIT - 1..=TEAM_MEMBER_LIMIT + 1 {
+        let mut members = (0..size)
+            .map(|i| uuid(&format!("018f82d4-6f59-7d06-92e3-{i:012x}")))
+            .collect::<Vec<_>>();
+        let moved = members.split_off(size - 2);
+        let topology = [
+            (target, members.clone()),
+            (source, moved.clone()),
+            other.clone(),
+        ];
+        let joined = arrangement(&topology, source, target, TeamDrop::Join);
+        if size <= TEAM_MEMBER_LIMIT {
+            members.extend(moved);
+            assert_eq!(joined, Some(vec![(target, members), other.clone()]));
+        } else {
+            assert_eq!(joined, None);
+            assert_eq!(
+                arrangement(&topology, source, target, TeamDrop::Swap),
+                Some(vec![
+                    topology[1].clone(),
+                    topology[0].clone(),
+                    other.clone()
+                ]),
+            );
+        }
+    }
 }
 
 #[test]

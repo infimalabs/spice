@@ -3,6 +3,13 @@
 use super::controls::TeamControl;
 use super::*;
 
+pub(in crate::browser) fn team_capacity_description() -> String {
+    format!(
+        "Teams are limited to {} agents",
+        wire::grouping::MEMBER_LIMIT
+    )
+}
+
 pub(super) struct Context<'a> {
     pub(super) controls: &'a UseReducerHandle<TeamControls>,
     pub(super) sender: &'a SenderHandle,
@@ -39,31 +46,21 @@ fn render_arrangement(team: CanonicalUuid, context: &Context<'_>) -> Html {
         })
         .collect::<Vec<_>>();
     let disbanded = watchband::disband(context.topology, team).map(|rows| topology(&rows));
+    let can_disband = disbanded.is_some();
     let disband = {
         let sender = context.sender.clone();
         let controls = context.controls.clone();
         let topology_revision = context.topology_revision;
-        let refusals = sender.refusals.clone();
-        let disbanded = disbanded.clone();
         Callback::from(move |_| {
-            let Some(teams) = disbanded.clone() else {
-                return;
-            };
-            let refusals = refusals.clone();
-            if admit_action(
-                &sender,
-                ClientAction::ArrangeTeams {
+            if let Some(teams) = disbanded.clone() {
+                submit(
+                    &sender,
+                    &controls,
+                    team,
                     topology_revision,
                     teams,
-                    respond: Some(Rc::new(move |result| {
-                        refusals.settled(match result {
-                            Ok(()) => "Team disbanded.".to_owned(),
-                            Err(error) => error,
-                        });
-                    })),
-                },
-            ) {
-                controls.dispatch(TeamControlAction::CloseArrangement);
+                    Some("Team disbanded."),
+                );
             }
         })
     };
@@ -77,40 +74,33 @@ fn render_arrangement(team: CanonicalUuid, context: &Context<'_>) -> Html {
                 let sender = context.sender.clone();
                 let controls = context.controls.clone();
                 let topology_revision = context.topology_revision;
-                let enabled = context.can_arrange && teams.is_some();
+                let detail = if teams.is_none() {
+                    team_capacity_description()
+                } else if !context.can_arrange {
+                    "Arrangement unavailable".to_owned()
+                } else if kind == "join" {
+                    "combine agents".to_owned()
+                } else {
+                    "exchange team positions".to_owned()
+                };
+                let available = context.can_arrange && teams.is_some();
                 html! {
                     <button
+                        key={format!("{kind}:{target}")}
                         type="button"
                         class="team-action team-arrangement-action"
                         role="menuitem"
-                        disabled={!enabled}
+                        aria-disabled={(!available).then_some("true")}
                         data-team-arrangement={kind}
                         data-team-arrangement-target={target.to_string()}
                         onclick={Callback::from(move |_| {
-                            let Some(teams) = teams.clone() else { return; };
-                            if !admit_action(
-                                &sender,
-                                ClientAction::ArrangeTeams {
-                                    topology_revision,
-                                    teams,
-                                    respond: None,
-                                },
-                            ) {
-                                return;
+                            if available && let Some(teams) = teams.clone() {
+                                submit(&sender, &controls, team, topology_revision, teams, None);
                             }
-                            controls.dispatch(TeamControlAction::CloseArrangement);
                         })}
                     >
                         <span class="team-action-label">{format!("{verb} team {}", watchband::team_label_in(context.lanes, target))}</span>
-                        <span class="team-action-detail">{
-                            if kind == "join" && !enabled {
-                                "limited to six agents"
-                            } else if kind == "join" {
-                                "combine agents"
-                            } else {
-                                "exchange team positions"
-                            }
-                        }</span>
+                        <span class="team-action-detail">{detail}</span>
                     </button>
                 }
             })}
@@ -119,7 +109,7 @@ fn render_arrangement(team: CanonicalUuid, context: &Context<'_>) -> Html {
                 type="button"
                 class="team-action team-arrangement-action"
                 role="menuitem"
-                disabled={!context.can_arrange || disbanded.is_none()}
+                disabled={!context.can_arrange || !can_disband}
                 data-team-arrangement="disband"
                 onclick={disband}
             >
@@ -130,6 +120,34 @@ fn render_arrangement(team: CanonicalUuid, context: &Context<'_>) -> Html {
             </button>
         </div>
     }
+}
+
+fn submit(
+    sender: &SenderHandle,
+    controls: &UseReducerHandle<TeamControls>,
+    team: CanonicalUuid,
+    topology_revision: u64,
+    teams: Vec<TeamArrangement>,
+    success: Option<&'static str>,
+) {
+    let controls = controls.clone();
+    let refusals = sender.refusals.clone();
+    admit_action(
+        sender,
+        ClientAction::ArrangeTeams {
+            topology_revision,
+            teams,
+            respond: Some(Rc::new(move |result| match result {
+                Ok(()) => {
+                    controls.dispatch(TeamControlAction::CloseArrangementFor { team });
+                    if let Some(message) = success {
+                        refusals.settled(message.to_owned());
+                    }
+                }
+                Err(issue) => refusals.settled(issue),
+            })),
+        },
+    );
 }
 
 fn hide_action(team: CanonicalUuid, controls: &UseReducerHandle<TeamControls>) -> Html {
