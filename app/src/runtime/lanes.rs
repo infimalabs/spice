@@ -459,26 +459,26 @@ mod tests {
             renewals: BTreeMap::new(),
         };
         assert_eq!(
-            crate::compose::steer_chat_target(None, accepted, Some(&view)),
+            crate::compose::accepted_chat_target(None, accepted, Some(&view)),
             Some(accepted)
         );
         assert_eq!(
-            crate::compose::steer_chat_target(Some(accepted), accepted, Some(&view)),
+            crate::compose::accepted_chat_target(Some(accepted), accepted, Some(&view)),
             None
         );
         assert_eq!(
-            crate::compose::steer_chat_target(Some(first), accepted, Some(&view)),
+            crate::compose::accepted_chat_target(Some(first), accepted, Some(&view)),
             None
         );
         assert_eq!(
-            crate::compose::steer_chat_target(None, accepted, None),
+            crate::compose::accepted_chat_target(None, accepted, None),
             None
         );
         view.lanes[0]
             .members
             .retain(|member| member.lane != accepted);
         assert_eq!(
-            crate::compose::steer_chat_target(None, accepted, Some(&view)),
+            crate::compose::accepted_chat_target(None, accepted, Some(&view)),
             None
         );
     }

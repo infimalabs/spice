@@ -265,20 +265,20 @@ dialog is still open. Every send, creation, save and refusal reports on the
 shared toast and fades: compare the composer's and the Draft editor's height
 before and after each, and find no status line in either.
 
-Outside text fields, press `s` to open Steer; check Help lists the same key.
-Press Command-Enter in Steer mode: one send goes to the chosen or best-matched
+Outside text fields, press `c` to open Chat; check Help lists the same key.
+Press Command-Enter in Chat mode: one send goes to the chosen or best-matched
 agent; in Task mode the first line alone creates nothing, and a blank line and
 pitch paragraph create once. Press All with two or more agents, vacant
-included, or hold Command-Shift in Steer with two or more occupied:
+included, or hold Command-Shift in Chat with two or more occupied:
 All presses and SEND compresses into the team's tinted FULL SEND; unchecking
 one agent keeps the rest and, like releasing, restores SEND.
-Press Command-Shift-Enter in Steer: the dialog goes pending, each occupied agent
+Press Command-Shift-Enter in Chat: the dialog goes pending, each occupied agent
 gets one authored-body card, and acceptance clears the composer. Other modes
 leave composition and board unchanged.
 
 Switch all four kinds with text, quotes and images present: the dialog,
 editor, reserved action row, circular action and inbox rectangles must not
-move or resize through any mode change, resizing or media addition. Only Steer
+move or resize through any mode change, resizing or media addition. Only Chat
 shows the To row's choices; work modes hide them without collapsing
 it and change the textarea's title/pitch/context template, never adding a
 Pitch, Topic or second context field. Quotes stay above the editor. Images use
@@ -291,7 +291,7 @@ Compare the destination, DRAFT and HELP tabs with the hanging totals: only
 each run's outside lower corners round, each tab owns its lower border, and no
 strip-wide divider or accent rail crosses them. Check each kind's
 [accent](OVERVIEW.md#drafts-and-oops-intake) in both themes; Draft is inert
-in Steer.
+in Chat.
 
 Compare CREATE, SEND and FULL SEND with a team SEND: each is the same 72px
 circle with the same edge, transmitted-glass face, catch, typography and press
@@ -302,8 +302,8 @@ writing, immediate reduced-motion settlement, focus outside the closed strip,
 and no Escape reopening during close. Empty/whitespace content
 leaves Send/Create muted; applicable content lights the team SEND backlight
 without a readiness rim. Hover/focus brighten it; pressing dims it. Held
-Command adds the 2px command ring: Steer shares FULL's semantic blue while Task,
-Plan and Design retain their kind accent; Steer's Command-Shift ring uses ink.
+Command adds the 2px command ring: Chat shares FULL's semantic blue while Task,
+Plan and Design retain their kind accent; Chat's Command-Shift ring uses ink.
 
 Send text, then an image alone: each arrives once and clears on acceptance.
 Reload unsent text, quotes and an image; all survive. Create work with title,
