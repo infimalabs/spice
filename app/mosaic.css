@@ -415,9 +415,8 @@ path.image-annotation-hit { fill: none; }
   --team-task-band: calc(var(--team-control-submit-block-size) - var(--team-status-band));
   --team-header-size: var(--team-control-submit-block-size);
   --team-chamber-inset: 8px;
-  /* Match the predecessor's weighted swimlanes: each team receives one
-     share per member, up to the six-member visual contract, while the fleet
-     can carry any number of sibling team surfaces. */
+  /* One share per member through nine. Minimum widths win over proportions;
+     the fleet scrolls when those widths no longer fit. */
   position: relative;
   direction: ltr;
   display: flex;
@@ -438,6 +437,9 @@ path.image-annotation-hit { fill: none; }
 .team-surface[data-team-weight="4"] { --team-weight: 4; }
 .team-surface[data-team-weight="5"] { --team-weight: 5; }
 .team-surface[data-team-weight="6"] { --team-weight: 6; }
+.team-surface[data-team-weight="7"] { --team-weight: 7; }
+.team-surface[data-team-weight="8"] { --team-weight: 8; }
+.team-surface[data-team-weight="9"] { --team-weight: 9; }
 
 /* Work owns the first row. The ticker leads the status row; the pip matrix
    ends it, directly above the composer's fixed control column. */

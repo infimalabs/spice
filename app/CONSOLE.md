@@ -20,6 +20,11 @@ Consoles of every width, height, and membership keep a usable header,
 composer, and stream without a nested vertical scroller. The
 [toolbar seam](#toolbar) continues from the task band to the consoles' bottom.
 
+Chat gives each team one share of the available width per lane, up to nine
+shares. On narrow screens, scroll horizontally between teams or within the
+composer's lanes. The first team and its first composer start at the right
+edge, beside the controls.
+
 Console times never read in UTC unless UTC is the viewer's zone. Live text is
 relative, advancing on its own deadline, with full local time on hover;
 static renderings such as a task overview's Mermaid labels use compact local
