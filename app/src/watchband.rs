@@ -86,10 +86,9 @@ pub const DESIGN_BASE: usize = ACCENTS - 1;
 
 /// Largest member-count weight the team console assigns to layout.
 ///
-/// Membership itself is unbounded by presentation. Above this ceiling a team
-/// keeps the widest admitted console instead of falling through CSS to a
-/// narrower default.
-pub const MAX_TEAM_VISUAL_WEIGHT: usize = 6;
+/// Larger observed teams retain the nine-share width; layout does not change
+/// their membership.
+pub const MAX_TEAM_VISUAL_WEIGHT: usize = 9;
 
 /// Visual flex/grid weight for one team's member count.
 #[must_use]
@@ -1056,9 +1055,9 @@ pub fn truncate(text: &str, budget: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TEAM_VISUAL_WEIGHT, MILLIS_PER_DAY, agent_message_attribution, agent_message_label,
-        directive_context_prose, disband, first_nonquoted_prose, short, swap_members,
-        task_elapsed_label, task_elapsed_label_deadline_millis, task_remaining_label,
+        MILLIS_PER_DAY, agent_message_attribution, agent_message_label, directive_context_prose,
+        disband, first_nonquoted_prose, short, swap_members, task_elapsed_label,
+        task_elapsed_label_deadline_millis, task_remaining_label,
         task_remaining_label_deadline_millis, team_label_in, team_visual_weight,
         ticker_accessible_label, ticker_chunks, tool_media_description, transfer_member,
     };
@@ -1316,12 +1315,13 @@ mod tests {
     }
 
     #[test]
-    fn team_visual_weight_has_a_nonzero_six_share_ceiling() {
+    fn team_visual_weight_counts_each_lane_up_to_nine_shares() {
         assert_eq!(team_visual_weight(0), 1);
-        assert_eq!(team_visual_weight(1), 1);
-        assert_eq!(team_visual_weight(MAX_TEAM_VISUAL_WEIGHT), 6);
-        assert_eq!(team_visual_weight(7), 6);
-        assert_eq!(team_visual_weight(usize::MAX), 6);
+        for members in 1..=9 {
+            assert_eq!(team_visual_weight(members), members);
+        }
+        assert_eq!(team_visual_weight(10), 9);
+        assert_eq!(team_visual_weight(usize::MAX), 9);
     }
 
     #[test]
