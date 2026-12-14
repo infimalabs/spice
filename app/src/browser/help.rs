@@ -83,8 +83,8 @@ const SECTIONS: &[Section] = &[
                 action: "Open this help, outside text fields",
             },
             Row {
-                keys: &[&["s"], &["t"], &["p"], &["d"]],
-                action: "Open the global composer in Steer, Task, Plan, or Design mode",
+                keys: &[&["c"], &["t"], &["p"], &["d"]],
+                action: "Open the global composer in Chat, Task, Plan, or Design mode outside text fields",
             },
             Row {
                 keys: &[&["Esc"]],
