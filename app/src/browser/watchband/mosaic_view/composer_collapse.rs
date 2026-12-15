@@ -144,8 +144,9 @@ impl ComposerCollapse {
         let mut state = self.0.borrow_mut();
         let at_shortened_edge = baseline > top && target >= top;
         let corrected = if !at_shortened_edge && (target - top).abs() >= 0.5 {
-            js_sys::Reflect::set(scroller, &state.scroll_top_key, &JsValue::from_f64(target))
-                .expect("the plane accepts its scroll position");
+            // The browser can add a relative layout correction to an in-flight
+            // pan. An absolute scrollTop assignment can discard its latest delta.
+            scroller.scroll_by_with_x_and_y(0.0, target - top);
             state.plane_scroll_top(scroller)
         } else {
             top

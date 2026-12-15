@@ -133,15 +133,10 @@ fn orphaned_lanes(
 /// A card still measuring is hidden at the plane's top edge, so only a placed
 /// frontier can show demand for older pages.
 fn frontier_is_near(observed: &web_sys::Element, viewport: &web_sys::DomRect, key: &str) -> bool {
-    let selector = format!("[data-mosaic-card-key=\"{key}\"][data-layout-phase=\"committed\"]");
-    observed
-        .query_selector(&selector)
-        .ok()
-        .flatten()
-        .is_some_and(|card| {
-            let bounds = card.get_bounding_client_rect();
-            bounds.top() <= viewport.bottom() + 400.0 && bounds.bottom() >= viewport.top() - 400.0
-        })
+    committed_scroll_card(observed, key).is_some_and(|card| {
+        let bounds = card.get_bounding_client_rect();
+        bounds.top() <= viewport.bottom() + 400.0 && bounds.bottom() >= viewport.top() - 400.0
+    })
 }
 
 /// One registration's view of the plane and its member frontiers.
