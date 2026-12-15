@@ -849,6 +849,20 @@ pub(crate) fn composer_collapse_offset(
     (current + scrolled).clamp(0.0, maximum.min(scroll_top).max(0.0))
 }
 
+/// Recover the last read position when layout shortened the scroll range.
+///
+/// A position below the new edge is still the browser's live position. The
+/// edge itself can be fractional even though the reported extent is integral.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn layout_scroll_baseline(followed: f64, current: f64, extent: i32) -> f64 {
+    let extent = f64::from(extent);
+    if followed > extent && (current - extent).abs() < 1.0 {
+        followed
+    } else {
+        current
+    }
+}
+
 /// Whether the pane is far enough from its leading edge to preserve its viewport.
 #[must_use]
 pub fn pane_is_scrolled(scroll_top: f64, threshold: Option<f64>) -> bool {
@@ -874,7 +888,7 @@ pub fn history_edge_is_near(
 
 #[cfg(test)]
 mod tests {
-    use super::composer_collapse_offset;
+    use super::{composer_collapse_offset, layout_scroll_baseline};
 
     #[test]
     fn composer_moves_exactly_as_far_as_the_cards_until_an_exposure_edge() {
@@ -887,5 +901,26 @@ mod tests {
         assert_eq!(composer_collapse_offset(120.0, 140.0, -900.0, 2_000.0), 0.0);
         // A composer hidden further than the plane is scrolled reveals at the top.
         assert_eq!(composer_collapse_offset(140.0, 140.0, -60.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_shorter_plane_does_not_count_its_scroll_clamp_as_reader_motion() {
+        let followed = 428.0;
+        let current = 210.0;
+        let anchor_shift = -250.0;
+        let baseline = layout_scroll_baseline(followed, current, 210);
+        // A surviving card can still occupy its old viewport position even
+        // though the browser has already clamped the old scroll position.
+        let restored = baseline + anchor_shift;
+        assert_eq!(restored, 178.0);
+        let compensated = followed + (restored - baseline);
+        assert_eq!(
+            composer_collapse_offset(140.0, 218.0, restored - compensated, restored),
+            140.0,
+        );
+        // Unreported input, in either direction, is not layout compensation.
+        assert_eq!(layout_scroll_baseline(followed, 198.0, 210), 198.0);
+        assert_eq!(layout_scroll_baseline(185.0, 193.0, 450), 193.0);
+        assert_eq!(layout_scroll_baseline(followed, 209.67, 210), followed);
     }
 }

@@ -761,27 +761,25 @@ fn use_plane_scroll(
         let Some(scroller) = host.cast::<web_sys::Element>() else {
             return;
         };
-        let scroll_top = composer.scroll_top(&scroller);
-        if plane.is_none()
-            || (open_card_menu_anchor(&scroller, scroll_top).is_none()
-                && !crate::mosaic::pane_is_scrolled(scroll_top, None))
-        {
-            *anchor.borrow_mut() = None;
+        if plane.is_none() {
             return;
         }
-        if let Some(previous) = anchor.borrow().clone()
+        let scroll_top = composer.scroll_top(&scroller);
+        let baseline = composer.layout_scroll_baseline(&scroller, scroll_top);
+        let anchor_delta = if open_card_menu_anchor(&scroller, scroll_top).is_none()
+            && !crate::mosaic::pane_is_scrolled(baseline, None)
+        {
+            0.0
+        } else if let Some(previous) = anchor.borrow().as_ref()
             && let Some(current_top) = scroll_anchor_top(&scroller, &previous.key, scroll_top)
         {
-            // Content coordinates count only layout motion: a scroll the
-            // operator made since the anchor was recorded, whose event has not
-            // yet arrived, is theirs to keep, not a shift to undo.
-            let delta = current_top - previous.top;
-            if delta.abs() >= 0.5 {
-                // The correction keeps cards visually still, so the composer
-                // fused to them must not move either.
-                composer.correct_scroll(&scroller, (scroll_top + delta).round() as i32);
-            }
-        }
+            // Use content coordinates so an unreported scroll stays the
+            // reader's, except for a clamp caused by this layout itself.
+            current_top - previous.top
+        } else {
+            0.0
+        };
+        composer.correct_scroll(&scroller, scroll_top, baseline, anchor_delta);
         *anchor.borrow_mut() = current_scroll_anchor(&scroller, composer.scroll_top(&scroller));
     });
 }
