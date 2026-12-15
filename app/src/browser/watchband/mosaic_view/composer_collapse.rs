@@ -125,16 +125,36 @@ impl ComposerCollapse {
         self.0.borrow().plane_scroll_top(scroller)
     }
 
-    /// Write a programmatic scroll position without moving the composer.
-    pub(super) fn correct_scroll(&self, scroller: &Element, top: i32) {
-        let before = self.0.borrow().plane_scroll_top(scroller);
-        scroller.set_scroll_top(top);
+    pub(super) fn layout_scroll_baseline(&self, scroller: &Element, top: f64) -> f64 {
+        let followed = self.0.borrow().scroll_top;
+        if followed <= top {
+            return top;
+        }
+        crate::mosaic::layout_scroll_baseline(
+            followed,
+            top,
+            scroller.scroll_height() - scroller.client_height(),
+        )
+    }
+
+    /// Account for both native layout clamping and the anchor correction
+    /// before the next scroll event can carry the composer with either.
+    pub(super) fn correct_scroll(&self, scroller: &Element, top: f64, baseline: f64, delta: f64) {
+        let target = baseline + delta;
         let mut state = self.0.borrow_mut();
-        let applied = state.plane_scroll_top(scroller) - before;
-        state.scroll_top += applied;
-        // The rest moves in the same task as the scroll, so no frame shows the
-        // composer carried along with the correction.
-        state.place_rest();
+        let at_shortened_edge = baseline > top && target >= top;
+        let corrected = if !at_shortened_edge && (target - top).abs() >= 0.5 {
+            js_sys::Reflect::set(scroller, &state.scroll_top_key, &JsValue::from_f64(target))
+                .expect("the plane accepts its scroll position");
+            state.plane_scroll_top(scroller)
+        } else {
+            top
+        };
+        let applied = corrected - baseline;
+        if applied != 0.0 {
+            state.scroll_top += applied;
+            state.place_rest();
+        }
     }
 }
 
