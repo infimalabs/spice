@@ -492,8 +492,9 @@ stateDiagram-v2
 ## L-MESSAGE — the mosaic
 
 **Intent.** Continuous messages must not move a reader who is inspecting older
-content. Mosaic latches horizontal placement and compensates off-top readers
-when vertical growth settles.
+content. Away from the live edge, Mosaic keeps the same visible card as its
+vertical reference across arrivals and content revisions until the reader
+scrolls it out of view. The live edge follows new cards.
 
 **Invariants**
 
