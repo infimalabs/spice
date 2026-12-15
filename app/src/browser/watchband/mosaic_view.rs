@@ -775,16 +775,15 @@ fn use_plane_scroll(
         }
         let scroll_top = composer.scroll_top(&scroller);
         let baseline = composer.layout_scroll_baseline(&scroller, scroll_top);
-        let anchor_delta = if open_card_menu_anchor(&scroller, scroll_top).is_none()
-            && !crate::mosaic::pane_is_scrolled(baseline, None)
-        {
-            0.0
-        } else if let Some(previous) = anchor.borrow().as_ref()
-            && let Some(current_top) = scroll_anchor_top(&scroller, &previous.key, scroll_top)
-        {
-            // Use content coordinates so an unreported scroll stays the
-            // reader's, except for a clamp caused by this layout itself.
-            current_top - previous.top
+        let menu_open = open_card_menu_anchor(&scroller, scroll_top).is_some();
+        let anchor_delta = if menu_open || crate::mosaic::pane_is_scrolled(baseline, None) {
+            anchor
+                .borrow()
+                .as_ref()
+                .and_then(|previous| {
+                    scroll_anchor_delta(&scroller, previous, scroll_top, baseline, menu_open)
+                })
+                .unwrap_or(0.0)
         } else {
             0.0
         };
@@ -885,12 +884,23 @@ fn visible_card_offset(card: &web_sys::Element, viewport: &web_sys::DomRect) -> 
         .then(|| rect.top() - viewport.top())
 }
 
-fn scroll_anchor_top(scroller: &web_sys::Element, key: &str, scroll_top: f64) -> Option<f64> {
-    let card = committed_scroll_card(scroller, key)?;
-    Some(
-        card.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top()
-            + scroll_top,
-    )
+fn scroll_anchor_delta(
+    scroller: &web_sys::Element,
+    anchor: &ScrollAnchor,
+    scroll_top: f64,
+    baseline: f64,
+    menu_open: bool,
+) -> Option<f64> {
+    let card = committed_scroll_card(scroller, &anchor.key)?;
+    let rect = card.get_bounding_client_rect();
+    let viewport = scroller.get_bounding_client_rect();
+    // A shortening card can leave the viewport even at its preserved position.
+    // Do not scroll the still-visible cards just to hold an invisible edge.
+    let preserved_top = anchor.top - baseline;
+    if !menu_open && (preserved_top + rect.height() <= 0.0 || preserved_top >= viewport.height()) {
+        return None;
+    }
+    Some(rect.top() - viewport.top() + scroll_top - anchor.top)
 }
 
 #[hook]

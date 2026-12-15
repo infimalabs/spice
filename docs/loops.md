@@ -493,8 +493,8 @@ stateDiagram-v2
 
 **Intent.** Continuous messages must not move a reader who is inspecting older
 content. Away from the live edge, Mosaic keeps the same visible card as its
-vertical reference across arrivals and content revisions until the reader
-scrolls it out of view. The live edge follows new cards.
+vertical reference across arrivals and content revisions while that card
+remains visible. The live edge follows new cards.
 
 **Invariants**
 
