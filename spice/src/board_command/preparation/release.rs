@@ -78,7 +78,7 @@ pub(in crate::board_command) fn completed_plan(
     next: &WorkflowHead,
     write: &mut JournalWrite,
 ) -> Result<(), Outcome<CommandAnswer>> {
-    if !planning::declares_plan(parent.statement().intent, &parent.workflow().flow)
+    if !board::control::declares_plan(parent.statement().intent, &parent.workflow().flow)
         || !next.concluded_positively()
     {
         return Ok(());
@@ -87,15 +87,7 @@ pub(in crate::board_command) fn completed_plan(
     let entries = snapshot
         .entries
         .iter()
-        .filter(|entry| {
-            entry.is_draft()
-                && entry.workflow().status.is_pending()
-                && entry
-                    .statement()
-                    .preparation
-                    .as_ref()
-                    .is_some_and(|preparation| preparation.parent == *parent.born())
-        })
+        .filter(|entry| board::control::pending_preparation_parent(entry) == Some(parent.born()))
         .collect::<Vec<_>>();
     prepare(bus, command, repository, snapshot, &entries)?.append(write)
 }

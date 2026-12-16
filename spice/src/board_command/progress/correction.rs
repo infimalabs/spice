@@ -17,7 +17,7 @@ pub(super) fn admit_amended_plan_correction(
     Some((|| {
         if !planning::planning_deliverable(entry)
             || entry.workflow().phase.as_str() != "plan"
-            || !planning::declares_plan(entry.statement().intent, &entry.workflow().flow)
+            || !board::control::declares_plan(entry.statement().intent, &entry.workflow().flow)
         {
             return Err(refusal(
                 "task::correction-disposition-refused",

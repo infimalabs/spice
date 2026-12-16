@@ -6,6 +6,7 @@ use wire::rooms::DesignCycle;
 use wire::{Actor, ClaimDisposition, Instant, TaskIntent, TaskStamp};
 
 use crate::config::NextConfig;
+use crate::control::{declares_plan, pending_preparation_parent};
 use crate::task::{Entry, PhaseHandoff};
 use crate::urgency::{Urgency, declared_priority};
 
@@ -362,7 +363,8 @@ impl<'a> Selection<'a> {
         self.urgency
     }
 
-    /// Unsettled public entries transitively downstream of the selection.
+    /// Distinct unsettled work transitively downstream of the selection,
+    /// including the Drafts a Plan would release on successful completion.
     #[must_use]
     pub const fn downstream_weight(self) -> usize {
         self.downstream_weight
@@ -804,22 +806,34 @@ impl RankingGraph {
             entry_nodes[entry_index] = nodes - 1;
         }
 
+        let find_entry = |stamp: &TaskStamp| {
+            by_stamp
+                .binary_search_by(|candidate| entries[*candidate].born().cmp(stamp))
+                .ok()
+                .map(|position| by_stamp[position])
+        };
         let mut priority_edges = Vec::new();
         let mut dependents = vec![Vec::new(); nodes];
         for (entry_index, entry) in entries.iter().enumerate() {
-            if !unsettled_acquirable(entry) {
-                continue;
-            }
             let dependent = entry_nodes[entry_index];
-            for prerequisite in &entry.statement().dependencies {
-                let Ok(position) = by_stamp
-                    .binary_search_by(|candidate| entries[*candidate].born().cmp(prerequisite))
-                else {
-                    continue;
-                };
-                let prerequisite = entry_nodes[by_stamp[position]];
-                priority_edges.push((dependent, prerequisite));
-                dependents[prerequisite].push(dependent);
+            if unsettled_acquirable(entry) {
+                for prerequisite in &entry.statement().dependencies {
+                    if let Some(index) = find_entry(prerequisite) {
+                        let prerequisite = entry_nodes[index];
+                        priority_edges.push((dependent, prerequisite));
+                        dependents[prerequisite].push(dependent);
+                    }
+                }
+            } else if let Some(parent) = pending_preparation_parent(entry).and_then(find_entry)
+                && entries[parent].workflow().status.is_pending()
+                && declares_plan(
+                    entries[parent].statement().intent,
+                    &entries[parent].workflow().flow,
+                )
+            {
+                // Release affects unlock weight, not ordinary prerequisite
+                // standing or priority inheritance.
+                dependents[entry_nodes[parent]].push(dependent);
             }
         }
         Self {
@@ -884,7 +898,7 @@ fn effective_priorities(entries: &[Entry], graph: &RankingGraph) -> Vec<i64> {
     }
 }
 
-/// Count distinct unsettled public dependents reachable from every live task.
+/// Count distinct unsettled dependency and Plan-release descendants.
 ///
 /// Reused dense visited and pending storage makes each root walk \(O(V+E)\).
 /// A visited bit both counts converging paths once and makes malformed cycles

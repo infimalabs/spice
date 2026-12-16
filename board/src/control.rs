@@ -6,6 +6,28 @@ use wire::TaskStamp;
 
 use crate::Entry;
 
+/// Whether this workflow has Plan completion semantics, including flows
+/// written before Plan intent was explicit.
+#[must_use]
+pub fn declares_plan(intent: Option<wire::TaskIntent>, flow: &[wire::Phase]) -> bool {
+    use wire::{Phase, TaskIntent};
+
+    intent == Some(TaskIntent::Plan)
+        || (intent.is_none()
+            && flow.contains(&Phase::Plan)
+            && flow
+                .iter()
+                .all(|phase| matches!(phase, Phase::Draft | Phase::Plan | Phase::Review)))
+}
+
+/// The immediate gate for a pending controlled Draft; retained lineage on
+/// activated or terminal work is not an open gate.
+#[must_use]
+pub fn pending_preparation_parent(entry: &Entry) -> Option<&TaskStamp> {
+    let preparation = entry.statement().preparation.as_ref()?;
+    (entry.is_draft() && pending(entry)).then_some(&preparation.parent)
+}
+
 /// Pending Draft descendants each construction parent controls.
 ///
 /// Settlement policy decides which controller outcomes consume this closure.
@@ -43,15 +65,9 @@ pub fn controlled_pending<'a>(entries: &'a [Entry], controller: &TaskStamp) -> V
 
 fn pending_by_gate(entries: &[Entry]) -> BTreeMap<&TaskStamp, Vec<&TaskStamp>> {
     let mut gated = BTreeMap::<&TaskStamp, Vec<&TaskStamp>>::new();
-    for entry in entries
-        .iter()
-        .filter(|entry| entry.is_draft() && pending(entry))
-    {
-        if let Some(preparation) = &entry.statement().preparation {
-            gated
-                .entry(&preparation.parent)
-                .or_default()
-                .push(entry.born());
+    for entry in entries {
+        if let Some(parent) = pending_preparation_parent(entry) {
+            gated.entry(parent).or_default().push(entry.born());
         }
     }
     gated

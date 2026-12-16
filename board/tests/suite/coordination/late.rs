@@ -641,6 +641,97 @@ fn downstream_weight_ignores_draft_and_settled_branches() {
 }
 
 #[test]
+fn plan_reviews_rank_by_their_release_work_without_offering_controlled_drafts() {
+    for intent in [None, Some(wire::TaskIntent::Plan)] {
+        let competitor = admitted(statement("BOARD-a1"), workflow("review"), None, None)
+            .expect("competing review");
+        let mut competitor_output = statement("BOARD-a2");
+        competitor_output
+            .dependencies
+            .push(competitor.born().clone());
+        let competitor_output =
+            admitted(competitor_output, workflow("todo"), None, None).expect("ordinary downstream");
+        let mut plan_head = statement("BOARD-z1");
+        plan_head.intent = intent;
+        plan_head.topic_origin = seq(10);
+        let mut plan_workflow = workflow("review");
+        if intent.is_none() {
+            plan_workflow.flow = vec![Phase::Draft, Phase::Plan, Phase::Review];
+        }
+        let plan = admitted(plan_head, plan_workflow, None, None).expect("Plan in review");
+        let output = named_output("BOARD-z2", "BOARD-z1", "BOARD-z1");
+        let second_output = named_output("BOARD-z4", "BOARD-z1", "BOARD-z1");
+
+        let mut downstream_head = statement("BOARD-z3");
+        downstream_head
+            .dependencies
+            .extend([output.born().clone(), second_output.born().clone()]);
+        let downstream =
+            admitted(downstream_head, workflow("todo"), None, None).expect("converging downstream");
+
+        let mut design_head = statement("BOARD-d1");
+        design_head.intent = Some(wire::TaskIntent::Design);
+        design_head.dependencies.push(plan.born().clone());
+        let mut design_workflow = workflow("design");
+        design_workflow.flow = vec![Phase::Draft, Phase::Design];
+        let design = admitted(design_head, design_workflow, None, None).expect("dependent Design");
+        let design_output = named_output("BOARD-d2", "BOARD-d1", "BOARD-d1");
+
+        let mut unrelated_head = statement("BOARD-h1");
+        unrelated_head.dependencies.push(plan.born().clone());
+        let unrelated =
+            admitted(unrelated_head, workflow("draft"), None, None).expect("author-held draft");
+        let terminal = named_output("BOARD-t1", "BOARD-z1", "BOARD-z1");
+        let mut terminal_workflow = workflow("draft");
+        terminal_workflow.status =
+            wire::WorkflowStatus::closed(instant("2026-08-01T06:06:00.000Z"));
+        let terminal = admitted(terminal.statement().clone(), terminal_workflow, None, None)
+            .expect("closed draft");
+
+        let entries = [
+            competitor,
+            competitor_output,
+            plan,
+            output,
+            second_output,
+            downstream,
+            design,
+            design_output,
+            unrelated,
+            terminal,
+        ];
+        let subscription = all_topics();
+        let environment = environment();
+        let index = board::SelectionIndex::new(&entries);
+        let selected = board::select_with_index_at(
+            &entries,
+            board::next::Claimant {
+                actor: &Actor::Spice,
+                subscription: &subscription,
+                environment: &environment,
+                match_score: None,
+            },
+            board::NextConfig::default(),
+            &index,
+            instant("2026-08-01T06:05:00.000Z"),
+        )
+        .expect("automatic selection");
+        let offers = board::offer_order(&entries, &Actor::Spice, &subscription, &environment);
+        assert_eq!(selected.entry().born(), &stamp("BOARD-z1"));
+        assert_eq!(selected.downstream_weight(), 4);
+        assert_eq!(offers[0].entry().born(), selected.entry().born());
+        assert_eq!(offers[0].downstream_weight(), selected.downstream_weight());
+        assert_eq!(
+            offers
+                .iter()
+                .map(|offer| offer.entry().born())
+                .collect::<Vec<_>>(),
+            [&stamp("BOARD-z1"), &stamp("BOARD-a1")],
+        );
+    }
+}
+
+#[test]
 fn downstream_weight_terminates_on_a_dependency_cycle() {
     let root = entry("BOARD-z1");
     let mut first_head = statement("BOARD-z2");

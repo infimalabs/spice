@@ -482,7 +482,7 @@ fn admit_disposition(
     }
     if owner != plan
         || entry.workflow().phase.as_str() != "plan"
-        || !planning::declares_plan(entry.statement().intent, &entry.workflow().flow)
+        || !board::control::declares_plan(entry.statement().intent, &entry.workflow().flow)
     {
         return Err(refusal(
             "task::disposition-refused",
