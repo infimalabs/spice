@@ -382,7 +382,10 @@ fn render(
         arguments.push(OsString::from("--model"));
         arguments.push(OsString::from(model));
         arguments.push(OsString::from("--resume"));
-        arguments.push(OsString::from(session));
+        arguments.push(launch.resume.session_file().map_or_else(
+            || OsString::from(session),
+            |path| path.as_os_str().to_owned(),
+        ));
     }
     let environment = launch
         .resume

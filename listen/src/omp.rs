@@ -323,6 +323,7 @@ pub(crate) fn decode(record: &Object, locus: Locus) -> Events {
         "response" => response(record, locus),
         "session" => Ok(vec![Event::Session(SessionDeclaration {
             identity: string(record, "id")?.to_owned(),
+            file: None,
             fresh: true,
             locus,
         })]),
@@ -690,6 +691,10 @@ fn response(record: &Object, locus: Locus) -> Events {
     let state = object(record, "data")?;
     Ok(vec![Event::Session(SessionDeclaration {
         identity: string(state, "sessionId")?.to_owned(),
+        file: state
+            .get("sessionFile")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         fresh: optional_unsigned(state, "messageCount")? == Some(0),
         locus,
     })])

@@ -737,6 +737,7 @@ fn proof(expected: Option<&str>) -> Proof {
             epoch: uuid(2),
             stream: vendor::RecordStream::Stdout,
             expected: expected.map(str::to_owned),
+            expected_file: None,
             state: Arc::clone(&state),
         },
         session: SessionProof {
@@ -764,6 +765,7 @@ fn declared(identity: &str) -> CaptureRecord {
         locus: locus(),
         declaration: Some(vendor::SessionDeclaration {
             session: vendor::SessionId::new(identity.to_owned()).expect("fixture identity"),
+            file: None,
             locus: locus(),
         }),
         decoded: listen::Decoded::Events {

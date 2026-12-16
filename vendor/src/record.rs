@@ -58,6 +58,8 @@ impl Error for SessionIdError {}
 pub struct SessionDeclaration {
     /// Identity accepted for an explicit successor resume.
     pub session: SessionId,
+    /// Transcript file reported by the provider's initialization reply, when present.
+    pub file: Option<PathBuf>,
     /// Durable record bytes that declared the identity.
     pub locus: Locus,
 }
@@ -82,6 +84,7 @@ impl SessionDeclaration {
             .map(|declaration| {
                 Ok(Self {
                     session: SessionId::new(declaration.identity.clone())?,
+                    file: declaration.file.as_deref().map(PathBuf::from),
                     locus: declaration.locus,
                 })
             })
@@ -96,6 +99,13 @@ pub enum Resume {
     Fresh,
     /// Resume the named session rather than whichever session ran last.
     Session(SessionId),
+    /// Resume a session from a proved transcript file, not by provider search.
+    SessionFile {
+        /// Identity the provider must declare after loading the file.
+        id: SessionId,
+        /// Exact transcript path to open.
+        file: PathBuf,
+    },
 }
 
 impl Resume {
@@ -104,7 +114,16 @@ impl Resume {
     pub fn session_id(&self) -> Option<&str> {
         match self {
             Self::Fresh => None,
-            Self::Session(session) => Some(session.as_str()),
+            Self::Session(id) | Self::SessionFile { id, .. } => Some(id.as_str()),
+        }
+    }
+
+    /// Exact transcript file when resume is pinned to a file.
+    #[must_use]
+    pub fn session_file(&self) -> Option<&Path> {
+        match self {
+            Self::SessionFile { file, .. } => Some(file),
+            Self::Fresh | Self::Session(_) => None,
         }
     }
 }

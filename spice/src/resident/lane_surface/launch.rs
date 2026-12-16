@@ -285,6 +285,7 @@ pub(in crate::resident) fn occupant_launch(
         epoch,
         stream,
         expected,
+        expected_file: record.resume().session_file().map(Path::to_path_buf),
         state: Arc::clone(&state),
     });
     let capture = lane::capture::Capture::new(lane, occupant, record, tape, declaration_reporter);
@@ -824,17 +825,26 @@ fn pin_continuation(
     let home = session_home(probes)?;
     let temp = session_temp(probes)?;
     let worktree = canonical(repository.worktree_root());
-    let directory = omp_sessions(&home).join(vendor::omp::session_paths::session_directory(
-        Some(&canonical(&home)),
-        Some(&canonical(&temp)),
-        &worktree,
+    let directory = canonical(&omp_sessions(&home).join(
+        vendor::omp::session_paths::session_directory(
+            Some(&canonical(&home)),
+            Some(&canonical(&temp)),
+            &worktree,
+        ),
     ));
     let continuation =
         omp_continuation::select(&directory, &worktree, original, || probes.cancelled()).map_err(
             |error| store_fault("lane::session-continuation-unproved", &error.to_string()),
         )?;
     continuation
-        .map(|id| session_pin(id.to_string()))
+        .map(|transcript| {
+            vendor::SessionId::new(transcript.id.to_string())
+                .map(|id| vendor::Resume::SessionFile {
+                    id,
+                    file: transcript.path,
+                })
+                .map_err(|error| store_fault("lane::session-invalid", &error.to_string()))
+        })
         .transpose()
 }
 
