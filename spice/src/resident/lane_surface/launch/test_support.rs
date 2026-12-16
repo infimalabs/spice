@@ -182,6 +182,10 @@ impl LaunchProbes for InertProbes {
                 .map(std::ffi::OsStr::to_os_string),
         }
     }
+
+    fn cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// The stdout an omp occupant launched under `spec` emits: readiness, then

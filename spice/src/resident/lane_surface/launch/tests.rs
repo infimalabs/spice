@@ -248,6 +248,10 @@ impl LaunchProbes for UnreadAuthority {
     fn variable(&self, name: &str) -> Option<OsString> {
         self.0.variable(name)
     }
+
+    fn cancelled(&self) -> bool {
+        self.0.cancelled()
+    }
 }
 
 #[test]

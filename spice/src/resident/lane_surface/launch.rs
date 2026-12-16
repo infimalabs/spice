@@ -77,6 +77,9 @@ pub(in crate::resident) trait LaunchProbes {
     /// The resident's own value of the environment variable `name`.
     fn variable(&self, name: &str) -> Option<OsString>;
 
+    /// Whether the supervisor's start attempt was rejected.
+    fn cancelled(&self) -> bool;
+
     /// Git selected by the same platform policy as installer and gate launches.
     #[cfg(windows)]
     fn git(&self, directory: &Path) -> Option<PathBuf> {
@@ -150,6 +153,10 @@ impl LaunchProbes for HostProbes<'_> {
 
     fn variable(&self, name: &str) -> Option<OsString> {
         self.ambient.get(name).map(std::ffi::OsStr::to_os_string)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancellation.is_cancelled()
     }
 }
 
@@ -723,7 +730,10 @@ fn pin_omp(
         pin_script(directory, repository, model)?;
     }
     let resume = match resume.session_id() {
-        Some(_) => resume,
+        Some(id) => match id.parse() {
+            Ok(original) => pin_continuation(repository, probes, original)?.unwrap_or(resume),
+            Err(_) => resume,
+        },
         None => pin_session(repository, probes)?,
     };
     let threshold = omp.auto_compact_threshold_tokens_for(model);
@@ -806,6 +816,34 @@ fn pin_seat_file(
     Ok(path.to_path_buf())
 }
 
+fn pin_continuation(
+    repository: &Repository,
+    probes: &dyn LaunchProbes,
+    original: CanonicalUuid,
+) -> CommandResult<Option<vendor::Resume>> {
+    let home = session_home(probes)?;
+    let temp = session_temp(probes)?;
+    let worktree = canonical(repository.worktree_root());
+    let directory = omp_sessions(&home).join(vendor::omp::session_paths::session_directory(
+        Some(&canonical(&home)),
+        Some(&canonical(&temp)),
+        &worktree,
+    ));
+    let continuation =
+        omp_continuation::select(&directory, &worktree, original, || probes.cancelled()).map_err(
+            |error| store_fault("lane::session-continuation-unproved", &error.to_string()),
+        )?;
+    continuation
+        .map(|id| session_pin(id.to_string()))
+        .transpose()
+}
+
+fn omp_sessions(home: &Path) -> PathBuf {
+    let layout = vendor::OMP.transcript_layout();
+    home.join(layout.default_home)
+        .join(layout.sessions_directory)
+}
+
 /// Pin a fresh oh-my-pi session before launch so its identity is known.
 ///
 /// omp names a session only once it starts and exports nothing to its tools,
@@ -817,10 +855,7 @@ fn pin_session(
 ) -> CommandResult<vendor::Resume> {
     let home = session_home(probes)?;
     let temp = session_temp(probes)?;
-    let layout = vendor::OMP.transcript_layout();
-    let sessions = home
-        .join(layout.default_home)
-        .join(layout.sessions_directory);
+    let sessions = omp_sessions(&home);
     let identity = CanonicalUuid::new(uuid::Uuid::now_v7()).to_string();
     let (path, contents) = vendor::omp::session_file(
         &sessions,
@@ -841,6 +876,10 @@ fn pin_session(
                 ),
             )
         })?;
+    session_pin(identity)
+}
+
+fn session_pin(identity: String) -> CommandResult<vendor::Resume> {
     vendor::SessionId::new(identity)
         .map(vendor::Resume::Session)
         .map_err(|error| store_fault("lane::session-invalid", &error.to_string()))
@@ -897,6 +936,8 @@ pub(super) fn configuration_refusal(error: &spice::config::LoadError) -> Outcome
 
 mod host_environment;
 use host_environment::{native_shell, session_home, session_temp};
+
+mod omp_continuation;
 
 #[cfg(all(test, windows))]
 mod windows_environment_tests;
