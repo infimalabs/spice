@@ -29,11 +29,16 @@ use crate::repository::Repository;
 struct Worktree<'a> {
     root: &'a Path,
     ambient: &'a Ambient,
+    cancellation: Option<&'a sill::CancellationToken>,
 }
 
 impl<'a> Worktree<'a> {
     fn new(root: &'a Path, ambient: &'a Ambient) -> Self {
-        Self { root, ambient }
+        Self {
+            root,
+            ambient,
+            cancellation: None,
+        }
     }
 }
 
@@ -703,8 +708,15 @@ fn prepare_claim_observed(
 /// The resident publishes the returned note in the launch transition and in
 /// the durable session identity. GIT-04 leaves no failure to propagate, but its
 /// safe no-op is still observable rather than becoming an invisible decision.
-pub fn advance_at_launch(repository: &Repository, ambient: &Ambient) -> LaunchAdvance {
-    launch::advance(Worktree::new(repository.worktree_root(), ambient))
+pub fn advance_at_launch(
+    repository: &Repository,
+    ambient: &Ambient,
+    cancellation: &sill::CancellationToken,
+) -> LaunchAdvance {
+    launch::advance(
+        Worktree::new(repository.worktree_root(), ambient),
+        cancellation,
+    )
 }
 
 /// Publish an allocator-authenticated phase, including an owned merge resolution.

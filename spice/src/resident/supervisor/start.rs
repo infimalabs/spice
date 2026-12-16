@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use wire::CanonicalUuid;
@@ -33,6 +34,42 @@ pub(super) fn transfer<T>(
         })?;
     }
     established
+}
+
+/// The permit reader runs throughout preparation, not just after proof.
+pub(super) struct Admission {
+    cancellation: sill::CancellationToken,
+    observer: JoinHandle<io::Result<()>>,
+}
+
+impl Admission {
+    pub(super) fn watch(permit: impl Read + Send + 'static) -> io::Result<Self> {
+        let cancellation = sill::CancellationToken::new();
+        let rejected = cancellation.clone();
+        let observer = thread::Builder::new()
+            .name("spice-start-admission".to_owned())
+            .spawn(move || {
+                let result = await_admission(permit);
+                if result.is_err() {
+                    rejected.cancel();
+                }
+                result
+            })?;
+        Ok(Self {
+            cancellation,
+            observer,
+        })
+    }
+
+    pub(super) fn cancellation(&self) -> &sill::CancellationToken {
+        &self.cancellation
+    }
+
+    pub(super) fn accepted(self) -> io::Result<()> {
+        self.observer
+            .join()
+            .map_err(|_| io::Error::other("start admission observer panicked"))?
+    }
 }
 
 /// The launch pipe carries one admission byte. Losing its writer before
@@ -293,8 +330,19 @@ mod tests {
                 let session = &original_session;
                 let reaped = scope.spawn(move || {
                     let _session = session.lock().expect("attempt holds the session");
+                    let admission = Admission::watch(reader).expect("observe start permit");
+                    let (wake, wakeup) = std::sync::mpsc::channel();
+                    let _watch =
+                        admission
+                            .cancellation()
+                            .register_waker(std::sync::Arc::new(move || {
+                                let _ = wake.send(());
+                            }));
                     locked.send(()).expect("resident observes prior ownership");
-                    let result = await_admission(reader);
+                    wakeup
+                        .recv_timeout(Duration::from_secs(2))
+                        .expect("rejection interrupts pre-proof preparation");
+                    let result = admission.accepted();
                     assert_eq!(
                         result.expect_err("failed start cannot proceed").kind(),
                         io::ErrorKind::ConnectionAborted,
@@ -332,7 +380,10 @@ mod tests {
         })
         .unwrap_or_else(|_| panic!("retry returns its proven occupant"));
         assert_eq!(accepted.occupant, successor);
-        await_admission(reader).expect("retry receives admission");
+        Admission::watch(reader)
+            .expect("observe retry permit")
+            .accepted()
+            .expect("retry receives admission");
         fs::remove_dir_all(directory).expect("fixture cleanup");
     }
 }

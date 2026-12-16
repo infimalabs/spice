@@ -75,8 +75,8 @@ impl fmt::Display for LaunchSkip {
 }
 
 /// Advance the lane if every rule allows it, reporting what happened.
-pub(super) fn advance(root: Worktree<'_>) -> LaunchAdvance {
-    match attempt(root) {
+pub(super) fn advance(root: Worktree<'_>, cancellation: &sill::CancellationToken) -> LaunchAdvance {
+    match attempt(root, cancellation) {
         Ok(advance) => advance,
         Err(skip) => LaunchAdvance::Skipped(skip),
     }
@@ -88,24 +88,35 @@ pub(super) fn advance(root: Worktree<'_>) -> LaunchAdvance {
 /// resolve, then clean, then fetch, then inspect, then advance. Every step that
 /// can fail names the note it fails into at the call site, so no reader has to
 /// hold the mapping in their head.
-fn attempt(root: Worktree<'_>) -> Result<LaunchAdvance, LaunchSkip> {
+fn attempt(
+    root: Worktree<'_>,
+    cancellation: &sill::CancellationToken,
+) -> Result<LaunchAdvance, LaunchSkip> {
+    // Reconcile an existing checkout transaction before allowing cancellation
+    // of preflight. Once materialization starts, let it settle too.
     recover_pending(root).map_err(uninspectable)?;
-    let target = resolve_target(root)
+    let preflight = Worktree {
+        cancellation: Some(cancellation),
+        ..root
+    };
+    let target = resolve_target(preflight)
         .map_err(uninspectable)?
         .ok_or(LaunchSkip::NoRemote)?;
-    if !dirty_paths(root).map_err(uninspectable)?.is_empty() {
+    if !dirty_paths(preflight).map_err(uninspectable)?.is_empty() {
         return Err(LaunchSkip::Dirty);
     }
-    fetch(root, &target).map_err(|_| LaunchSkip::FetchFailed)?;
-    let baseline = read_commit(root, &target.baseline)?;
-    let before = read_commit(root, "HEAD")?;
-    if ahead_count(root, &target.baseline).map_err(uninspectable)? != 0 {
-        return Err(ahead_or_diverged(root, &baseline));
+    fetch(preflight, &target).map_err(|_| LaunchSkip::FetchFailed)?;
+    let baseline = read_commit(preflight, &target.baseline)?;
+    let before = read_commit(preflight, "HEAD")?;
+    if ahead_count(preflight, &target.baseline).map_err(uninspectable)? != 0 {
+        return Err(ahead_or_diverged(preflight, &baseline));
     }
     if before == baseline {
         return Ok(LaunchAdvance::Current);
     }
-    if !is_ancestor(root, &before, &baseline).map_err(uninspectable)? {
+    if !is_ancestor(preflight, &before, &baseline).map_err(uninspectable)?
+        || cancellation.is_cancelled()
+    {
         return Err(LaunchSkip::Diverged);
     }
     materialize_and_update(root, &baseline, &before, "advance lane at agent launch")

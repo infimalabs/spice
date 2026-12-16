@@ -90,11 +90,12 @@ pub(in crate::resident) trait LaunchProbes {
 /// `ambient` holds.
 pub(in crate::resident) struct HostProbes<'a> {
     pub(in crate::resident) ambient: &'a Ambient,
+    pub(in crate::resident) cancellation: &'a CancellationToken,
 }
 
 impl LaunchProbes for HostProbes<'_> {
     fn advance(&self, repository: &Repository) -> String {
-        spice::task_git::advance_at_launch(repository, self.ambient).to_string()
+        spice::task_git::advance_at_launch(repository, self.ambient, self.cancellation).to_string()
     }
 
     fn shadow(&self, repository: &Repository, base: Environment) -> CommandResult<Environment> {
@@ -110,7 +111,12 @@ impl LaunchProbes for HostProbes<'_> {
         working: &Path,
         environment: &Environment,
     ) -> wire::body::RtkHealth {
-        spice::rtk::probe_health_in_environment(executable, working, environment)
+        spice::rtk::probe_health_in_environment(
+            executable,
+            working,
+            environment,
+            Some(self.cancellation),
+        )
     }
 
     fn cargo(
@@ -121,14 +127,20 @@ impl LaunchProbes for HostProbes<'_> {
         let unavailable = |error: spice::cargo_isolation::IsolationError| {
             store_fault("lane::cargo-isolation-unavailable", &error.to_string())
         };
-        let host = crate::cargo_command::host(repository, self.ambient).map_err(unavailable)?;
+        let host = spice::cargo_isolation::Host::from_environment_cancellable(
+            repository.worktree_root(),
+            self.ambient.variables().iter().cloned(),
+            Some(self.cancellation),
+        )
+        .map_err(unavailable)?;
         // The lane-specific home is the resident reader pin: one occupied seat
         // admits one process group, and a replacement occupant cannot prepare
         // the same lane home until that seat is vacant. Manual Cargo children
         // can overlap a home advance, so their preparer additionally holds a
         // kernel pin for the exact child lifetime.
         let home =
-            spice::cargo_isolation::prepare_lane(repository, lane, &host).map_err(unavailable)?;
+            spice::cargo_isolation::prepare_lane(repository, lane, &host, Some(self.cancellation))
+                .map_err(unavailable)?;
         Ok(isolated_cargo_environment(&host, home.home()))
     }
 

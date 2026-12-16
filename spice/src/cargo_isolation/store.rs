@@ -3,13 +3,13 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sill::authority;
-use sill::{LockFile, LockName};
+use sill::{CancellationToken, LockFile, LockName};
 use wire::CanonicalUuid;
 
 use super::{Host, IsolationError, PreparedHome, SourceGenerationAuthority};
@@ -31,6 +31,7 @@ struct Layout {
     homes: PathBuf,
     pins: PathBuf,
     locks: PathBuf,
+    cancellation: Option<CancellationToken>,
 }
 
 impl Layout {
@@ -45,6 +46,7 @@ impl Layout {
             homes: root.join("homes"),
             pins: root.join("pins"),
             locks: root.join("locks"),
+            cancellation: None,
             root,
         }
     }
@@ -427,9 +429,10 @@ pub(super) fn prepare(
     worktree: &Path,
     lane: Option<CanonicalUuid>,
     host: &Host,
+    cancellation: Option<&CancellationToken>,
 ) -> Result<PreparedHome, IsolationError> {
-    prepare_with(worktree, lane, host, &|worktree, vendor| {
-        seed::run_vendor(worktree, vendor, host)
+    prepare_with(worktree, lane, host, cancellation, &|worktree, vendor| {
+        seed::run_vendor(worktree, vendor, host, cancellation)
     })
 }
 
@@ -441,9 +444,11 @@ pub(super) fn prepare_with(
     worktree: &Path,
     lane: Option<CanonicalUuid>,
     host: &Host,
+    cancellation: Option<&CancellationToken>,
     vendor: Vendor<'_>,
 ) -> Result<PreparedHome, IsolationError> {
-    let layout = Layout::initialize(host)?;
+    let mut layout = Layout::initialize(host)?;
+    layout.cancellation = cancellation.cloned();
     let _store_lock = acquire_lock(&layout, "store-mutation")?;
     let worktree = fs::canonicalize(worktree).map_err(|error| {
         IsolationError::io("cargo-isolation::worktree-unavailable", worktree, error)
@@ -757,6 +762,13 @@ fn acquire_lock(layout: &Layout, name: &str) -> Result<sill::Possession, Isolati
     let path = layout.locks.join(format!("{}.lock", name.as_str()));
     let lock = LockFile::new(name, path);
     let (granted, grants) = mpsc::sync_channel(1);
+    let _wake = layout.cancellation.as_ref().and_then(|token| {
+        let granted = granted.clone();
+        token.register_waker(Arc::new(move || {
+            let _ = granted.try_send(Err(io::ErrorKind::Interrupted.into()));
+        }))
+    });
+    check_preparation(&layout.cancellation)?;
     let waiter = lock.clone();
     thread::Builder::new()
         .name("spice-store-lock".to_owned())
@@ -766,7 +778,9 @@ fn acquire_lock(layout: &Layout, name: &str) -> Result<sill::Possession, Isolati
         .map_err(|error| {
             IsolationError::io("cargo-isolation::lock-unavailable", lock.path(), error)
         })?;
-    match grants.recv_timeout(LOCK_WAIT) {
+    let result = grants.recv_timeout(LOCK_WAIT);
+    check_preparation(&layout.cancellation)?;
+    match result {
         Ok(Ok(possession)) => Ok(possession),
         Ok(Err(error)) => Err(IsolationError::io(
             "cargo-isolation::lock-unavailable",
@@ -784,6 +798,20 @@ fn acquire_lock(layout: &Layout, name: &str) -> Result<sill::Possession, Isolati
                 lock.name().as_str()
             ),
         )),
+    }
+}
+
+fn check_preparation(cancellation: &Option<CancellationToken>) -> Result<(), IsolationError> {
+    if cancellation
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        Err(IsolationError::new(
+            "cargo-isolation::preparation-cancelled",
+            "the lane no longer needs Cargo preparation",
+        ))
+    } else {
+        Ok(())
     }
 }
 

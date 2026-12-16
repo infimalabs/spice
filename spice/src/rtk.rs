@@ -83,7 +83,7 @@ pub fn probe_health(executable: &OsStr, working: &Path, ambient: &Ambient) -> He
             );
         }
     };
-    probe_health_in_environment(executable, working, &environment)
+    probe_health_in_environment(executable, working, &environment, None)
 }
 
 /// Observe RTK launchability under the exact environment a supervised lane will use.
@@ -92,9 +92,13 @@ pub fn probe_health_in_environment(
     executable: &OsStr,
     working: &Path,
     environment: &Environment,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Health {
     let started = Instant::now();
-    probe_health_with(executable, |program, arguments, input| {
+    let cancellation = cancellation
+        .cloned()
+        .map_or(Cancellation::Never, Cancellation::Token);
+    probe_health_with(executable, |program, arguments, _| {
         let remaining = HEALTH_TIMEOUT.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             return Err(InvocationFailure::Observation(
@@ -106,9 +110,9 @@ pub fn probe_health_in_environment(
             arguments,
             working,
             environment.clone(),
-            input,
             remaining,
             "RTK health probe",
+            cancellation.clone(),
         )
     })
 }
@@ -420,9 +424,9 @@ fn run_selector_in(
         &selector_arguments,
         working,
         environment,
-        None,
         SELECTOR_TIMEOUT,
         "optional RTK rewrite selector",
+        Cancellation::Never,
     )
     .map_err(InvocationFailure::detail)
 }
@@ -432,9 +436,9 @@ fn run_bounded(
     arguments: &[OsString],
     working: &Path,
     environment: Environment,
-    input: Option<&[u8]>,
     runtime: Duration,
     label: &str,
+    cancellation: Cancellation,
 ) -> Result<SelectorResult, InvocationFailure> {
     let capture = StreamPolicy::Capture {
         limit: MAX_SELECTOR_OUTPUT,
@@ -449,28 +453,15 @@ fn run_bounded(
         deadlines: Deadlines::new(runtime, OUTPUT_DRAIN, REAP_DEADLINE).map_err(|error| {
             InvocationFailure::Launch(format!("invalid selector deadlines: {error}"))
         })?,
-        wait: WaitPolicy::new(label, Cancellation::Never, RestartDisposition::Never).map_err(
-            |error| InvocationFailure::Launch(format!("invalid selector wait policy: {error}")),
-        )?,
-        output: Output::new(
-            if input.is_some() {
-                StdinPolicy::Pipe
-            } else {
-                StdinPolicy::Null
-            },
-            capture,
-            capture,
-        ),
+        wait: WaitPolicy::new(label, cancellation, RestartDisposition::Never).map_err(|error| {
+            InvocationFailure::Launch(format!("invalid selector wait policy: {error}"))
+        })?,
+        output: Output::new(StdinPolicy::Null, capture, capture),
         redaction: Redaction::None,
         grace: TERMINATE_GRACE,
     };
-    let mut child = sill::spawn(spec)
+    let child = sill::spawn(spec)
         .map_err(|error| InvocationFailure::Launch(format!("selector launch failed: {error}")))?;
-    if let Some(input) = input {
-        child.write_stdin(input).map_err(|error| {
-            InvocationFailure::Observation(format!("selector stdin failed: {error}"))
-        })?;
-    }
     let outcome = child.wait().map_err(|error| {
         InvocationFailure::Observation(format!("selector process boundary failed: {error}"))
     })?;

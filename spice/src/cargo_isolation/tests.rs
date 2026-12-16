@@ -96,7 +96,7 @@ impl Fixture {
     /// Prepare this worktree's home, vendoring the fixture package as
     /// `cargo vendor --versioned-dirs` would lay it out.
     fn prepare(&self, lane: Option<CanonicalUuid>) -> Result<PreparedHome, IsolationError> {
-        store::prepare_with(&self.repository, lane, &self.host(), &|_, vendor| {
+        store::prepare_with(&self.repository, lane, &self.host(), None, &|_, vendor| {
             copy_tree(&self.package, &vendor.join("fixture-dependency-1.0.0"));
             Ok(toml::from_str(&format!(
                 concat!(
@@ -147,6 +147,46 @@ fn identical_lanes_reuse_one_immutable_generation_and_bounded_homes() {
     assert_eq!(inspection.packages(), 1);
     assert_eq!(inspection.homes(), 2);
     assert!(inspection.issues().is_empty());
+}
+
+#[test]
+fn rejected_lane_preparation_leaves_the_store_holder_and_retry_intact() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let host = fixture.host();
+    let manual = fixture.prepare(None).expect("seed the store");
+    let name = sill::LockName::new("store-mutation").unwrap();
+    let lock = sill::LockFile::new(name, manual.store().join("locks/store-mutation.lock"));
+    let unrelated = lock.acquire().expect("another preparer owns the store");
+    let lane = "018f82d4-6f59-7d06-92e3-bce9131163c7".parse().unwrap();
+    let rejected = sill::CancellationToken::new();
+    std::thread::scope(|scope| {
+        let (answer, answers) = mpsc::channel();
+        let worktree = &fixture.repository;
+        let (host, token) = (&host, &rejected);
+        scope.spawn(move || {
+            let result = store::prepare_with(worktree, Some(lane), host, Some(token), &|_, _| {
+                panic!("a rejected attempt must not seed the store")
+            });
+            answer.send(result.map(|_| ())).unwrap();
+        });
+        rejected.cancel();
+        let result = answers.recv_timeout(Duration::from_secs(2));
+        let available = lock.availability();
+        // Release even when the cancelled attempt did not settle.
+        drop(unrelated);
+        let error = result
+            .expect("rejection settles while the store is held")
+            .unwrap_err();
+        assert_eq!(error.reason(), "cargo-isolation::preparation-cancelled");
+        assert!(matches!(available.unwrap(), sill::Availability::Held));
+    });
+    let retry = fixture
+        .prepare(Some(lane))
+        .expect("retry uses the same store");
+    assert_eq!(manual.generation(), retry.generation());
 }
 
 #[test]

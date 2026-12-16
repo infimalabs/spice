@@ -26,6 +26,7 @@ use wire::CanonicalUuid;
 
 use crate::repository::Repository;
 
+mod rustup_process;
 mod store;
 mod targets;
 mod windows_msvc;
@@ -105,6 +106,15 @@ impl Host {
         repository: &Path,
         entries: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Result<Self, IsolationError> {
+        Self::from_environment_cancellable(repository, entries, None)
+    }
+
+    /// Admit the same toolchain with an optional lane-start cancellation.
+    pub fn from_environment_cancellable(
+        repository: &Path,
+        entries: impl IntoIterator<Item = (OsString, OsString)>,
+        cancellation: Option<&sill::CancellationToken>,
+    ) -> Result<Self, IsolationError> {
         let entries = entries
             .into_iter()
             .collect::<std::collections::BTreeMap<_, _>>();
@@ -128,7 +138,7 @@ impl Host {
                 ),
             ));
         }
-        let toolchain = resolve_native_toolchain(repository, &bootstrap, &entries)?;
+        let toolchain = resolve_native_toolchain(repository, &bootstrap, &entries, cancellation)?;
         let environment = Environment::new(entries).map_err(|error| {
             IsolationError::new(
                 "cargo-isolation::seed-environment-invalid",
@@ -490,7 +500,7 @@ pub fn prepare_manual(
     repository: &Repository,
     host: &Host,
 ) -> Result<PreparedHome, IsolationError> {
-    prepare(repository, None, host)
+    store::prepare(repository.worktree_root(), None, host, None)
 }
 
 /// Prepare a private Cargo home for one durable lane.
@@ -498,16 +508,9 @@ pub fn prepare_lane(
     repository: &Repository,
     lane: CanonicalUuid,
     host: &Host,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Result<PreparedHome, IsolationError> {
-    prepare(repository, Some(lane), host)
-}
-
-fn prepare(
-    repository: &Repository,
-    lane: Option<CanonicalUuid>,
-    host: &Host,
-) -> Result<PreparedHome, IsolationError> {
-    store::prepare(repository.worktree_root(), lane, host)
+    store::prepare(repository.worktree_root(), Some(lane), host, cancellation)
 }
 
 /// Inspect the owned source store without changing it.
@@ -602,6 +605,7 @@ fn resolve_native_toolchain(
     repository: &Path,
     bootstrap_home: &std::ffi::OsStr,
     entries: &std::collections::BTreeMap<OsString, OsString>,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Result<NativeToolchain, IsolationError> {
     let declared = [
         entries.get(std::ffi::OsStr::new(NATIVE_CARGO_VARIABLE)),
@@ -627,9 +631,23 @@ fn resolve_native_toolchain(
             PathBuf::from(declared[2].expect("complete native trio has rustdoc")),
         )?
     } else if let Some(tracked) = &tracked {
-        resolve_tracked_toolchain(&tracked.channel, bootstrap_home, entries, rustup_which)?
+        resolve_tracked_toolchain(
+            &tracked.channel,
+            bootstrap_home,
+            entries,
+            |rustup, home, channel, tool| {
+                rustup_which(rustup, home, channel, tool, repository, cancellation)
+            },
+        )?
     } else {
-        resolve_ambient_toolchain(repository, bootstrap_home, entries, rustup_which_ambient)?
+        resolve_ambient_toolchain(
+            repository,
+            bootstrap_home,
+            entries,
+            |rustup, home, repository, toolchain, tool| {
+                rustup_which_ambient(rustup, home, repository, toolchain, tool, cancellation)
+            },
+        )?
     };
     if let Some(tracked) = tracked {
         targets::admit(
@@ -639,6 +657,8 @@ fn resolve_native_toolchain(
             &BootstrapRustup {
                 bootstrap_home,
                 entries,
+                repository,
+                cancellation,
             },
         )?;
     }
@@ -771,22 +791,32 @@ fn bootstrap_rustup(
 struct BootstrapRustup<'a> {
     bootstrap_home: &'a Path,
     entries: &'a std::collections::BTreeMap<OsString, OsString>,
+    repository: &'a Path,
+    cancellation: Option<&'a sill::CancellationToken>,
 }
 
 impl targets::Rustup for BootstrapRustup<'_> {
     fn which_rustc(&self, channel: &str) -> Result<PathBuf, IsolationError> {
         let (rustup, rustup_home) = bootstrap_rustup(self.bootstrap_home, self.entries)?;
-        rustup_which(&rustup, &rustup_home, channel, "rustc")
+        rustup_which(
+            &rustup,
+            &rustup_home,
+            channel,
+            "rustc",
+            self.repository,
+            self.cancellation,
+        )
     }
 
     fn add_targets(&self, channel: &str, targets: &[&str]) -> Result<(), IsolationError> {
         let (rustup, rustup_home) = bootstrap_rustup(self.bootstrap_home, self.entries)?;
-        let output = Command::new(&rustup)
+        let mut command = Command::new(&rustup);
+        command
             .args(["target", "add", "--toolchain", channel])
             .args(targets)
             .env_clear()
-            .env("RUSTUP_HOME", &rustup_home)
-            .output()
+            .env("RUSTUP_HOME", &rustup_home);
+        let output = rustup_process::output(&mut command, self.repository, self.cancellation)
             .map_err(|error| {
                 IsolationError::io(
                     "cargo-isolation::tracked-target-unavailable",
@@ -814,13 +844,16 @@ fn rustup_which(
     rustup_home: &Path,
     channel: &str,
     tool: &str,
+    repository: &Path,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Result<PathBuf, IsolationError> {
-    let output = Command::new(rustup)
+    let mut command = Command::new(rustup);
+    command
         .args(["which", "--toolchain", channel, tool])
         .env_clear()
-        .env("RUSTUP_HOME", rustup_home)
-        .output()
-        .map_err(|error| {
+        .env("RUSTUP_HOME", rustup_home);
+    let output =
+        rustup_process::output(&mut command, repository, cancellation).map_err(|error| {
             IsolationError::io(
                 "cargo-isolation::tracked-toolchain-resolution-failed",
                 rustup,
@@ -842,6 +875,7 @@ fn rustup_which_ambient(
     repository: &Path,
     override_toolchain: Option<&OsStr>,
     tool: &str,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Result<PathBuf, IsolationError> {
     let mut command = Command::new(rustup);
     command
@@ -852,13 +886,14 @@ fn rustup_which_ambient(
     if let Some(toolchain) = override_toolchain {
         command.env("RUSTUP_TOOLCHAIN", toolchain);
     }
-    let output = command.output().map_err(|error| {
-        IsolationError::io(
-            "cargo-isolation::ambient-toolchain-resolution-failed",
-            rustup,
-            error,
-        )
-    })?;
+    let output =
+        rustup_process::output(&mut command, repository, cancellation).map_err(|error| {
+            IsolationError::io(
+                "cargo-isolation::ambient-toolchain-resolution-failed",
+                rustup,
+                error,
+            )
+        })?;
     let selection = override_toolchain.map_or_else(
         || "the repository's ambient rustup selection".to_owned(),
         |toolchain| format!("RUSTUP_TOOLCHAIN={toolchain:?}"),
