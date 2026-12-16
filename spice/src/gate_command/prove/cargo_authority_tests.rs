@@ -39,7 +39,7 @@ fn staged_lockfile_uses_the_live_worktrees_private_home() {
     )
     .unwrap();
     let lane = "018f82d4-6f59-7d06-92e3-bce913116411".parse().unwrap();
-    let home = prepare_lane(&repository, lane, &host).unwrap();
+    let home = prepare_lane(&repository, lane, &host, None).unwrap();
     let mut environment = host.compiler_environment().unwrap().entries().to_vec();
     for (name, value) in &mut environment {
         if name == OsStr::new(CARGO_HOME_VARIABLE) {

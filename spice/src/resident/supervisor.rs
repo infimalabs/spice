@@ -603,6 +603,7 @@ fn run(request_path: &Path, ambient: &Ambient) -> io::Result<()> {
 }
 
 fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Result<()> {
+    let admission = start::Admission::watch(io::stdin())?;
     let repository = Repository::discover(&request.worktree).map_err(io::Error::other)?;
     let paths = RuntimePaths::from_repository(&repository).map_err(outcome_error)?;
     let vendor = request
@@ -632,7 +633,10 @@ fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Resu
             effort: request.effort.as_deref(),
         },
         capture_reporter,
-        &HostProbes { ambient },
+        &HostProbes {
+            ambient,
+            cancellation: admission.cancellation(),
+        },
     )
     .map_err(outcome_error)?;
     let git = launch.git;
@@ -650,6 +654,9 @@ fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Resu
         service_authority.clone(),
     ));
     let observation = OccupantLaunch::observation(launch.capture).map_err(outcome_error)?;
+    if admission.cancellation().is_cancelled() {
+        return admission.accepted();
+    }
     let mut running = spawn_occupant(&vendor, launch.spec, observation)?;
     let group = running.id();
     let runtime = running.spec().deadlines.runtime();
@@ -699,7 +706,7 @@ fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Resu
     publish_json(&request.state, &state)?;
     // A published proof alone does not transfer ownership. On EOF this
     // supervisor still owns the vendor group and must reap it before exiting.
-    if let Err(rejected) = start::await_admission(io::stdin().lock()) {
+    if let Err(rejected) = admission.accepted() {
         cancellation.cancel();
         running.wait().map_err(io::Error::other)?;
         return Err(rejected);

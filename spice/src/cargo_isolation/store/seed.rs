@@ -20,6 +20,7 @@ pub(super) fn run_vendor(
     worktree: &Path,
     vendor: &Path,
     host: &Host,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Result<toml::Value, IsolationError> {
     let mut entries = host
         .seed_environment()
@@ -45,7 +46,7 @@ pub(super) fn run_vendor(
         worktree.join("Cargo.toml").into_os_string(),
         vendor.as_os_str().to_owned(),
     ];
-    let spec = spec(host.cargo(), arguments, worktree, environment)?;
+    let spec = spec(host.cargo(), arguments, worktree, environment, cancellation)?;
     let running = sill::spawn(spec)
         .map_err(|error| IsolationError::new("cargo-isolation::seed-failed", error.to_string()))?;
     let outcome = running
@@ -59,12 +60,15 @@ fn spec(
     arguments: impl IntoIterator<Item = OsString>,
     worktree: &Path,
     environment: Environment,
+    cancellation: Option<&sill::CancellationToken>,
 ) -> Result<Spec, IsolationError> {
     let deadlines = Deadlines::new(RUNTIME, DRAIN, REAP)
         .map_err(|error| IsolationError::new("cargo-isolation::seed-invalid", error.to_string()))?;
     let wait = WaitPolicy::new(
         "immutable Cargo directory-source seed",
-        Cancellation::Never,
+        cancellation
+            .cloned()
+            .map_or(Cancellation::Never, Cancellation::Token),
         RestartDisposition::Never,
     )
     .map_err(|error| IsolationError::new("cargo-isolation::seed-invalid", error.to_string()))?;

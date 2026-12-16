@@ -47,6 +47,12 @@ fn run_bounded(
     input: Option<&[u8]>,
     environment: &[(&str, &str)],
 ) -> Result<GitOutput, Error> {
+    if root
+        .cancellation
+        .is_some_and(sill::CancellationToken::is_cancelled)
+    {
+        return Err(Error::fault("git::launch-cancelled", "lane start stopped"));
+    }
     let spec = git_spec(root, args, input.is_some(), environment)?;
     let mut running =
         sill::spawn(spec).map_err(|error| Error::fault("git::launch-failed", error.to_string()))?;
@@ -103,7 +109,9 @@ fn git_spec(
         .map_err(invalid_spec)?,
         wait: sill::WaitPolicy::new(
             format!("git {}", args.join(" ")),
-            sill::Cancellation::Never,
+            root.cancellation
+                .cloned()
+                .map_or(sill::Cancellation::Never, sill::Cancellation::Token),
             sill::RestartDisposition::Never,
         )
         .map_err(invalid_spec)?,
