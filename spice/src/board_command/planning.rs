@@ -1,4 +1,5 @@
 use super::*;
+use board::control::declares_plan;
 
 /// The one open phase a Design walks until the operator concludes it.
 const DESIGN_PHASE: &str = "design";
@@ -36,18 +37,6 @@ pub(super) fn admit_design_flow(
 /// Whether `phase` constructs work: a parent in it is a planning context.
 fn constructs_work(phase: &str) -> bool {
     matches!(phase, "plan" | DESIGN_PHASE)
-}
-
-pub(super) fn declares_plan(intent: Option<wire::TaskIntent>, flow: &[wire::Phase]) -> bool {
-    intent == Some(wire::TaskIntent::Plan)
-        || (intent.is_none()
-            && flow.contains(&wire::Phase::Plan)
-            && flow.iter().all(|phase| {
-                matches!(
-                    phase,
-                    wire::Phase::Draft | wire::Phase::Plan | wire::Phase::Review
-                )
-            }))
 }
 
 /// Whether `entry` delivers planning rather than implementation: loose

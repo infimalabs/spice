@@ -407,7 +407,7 @@ fn prepare_followup_policy(
         .then(|| planning::correction_preparation(context.reviewed_task))
         .flatten();
     let planning_correction =
-        intent.is_some() || planning::declares_plan(intent, &reviewed_workflow.flow);
+        intent.is_some() || board::control::declares_plan(intent, &reviewed_workflow.flow);
     let mut flow = if add.flow.is_none() && preparation.is_some() && planning_correction {
         context.reviewed_task.workflow.body.flow.clone()
     } else {
