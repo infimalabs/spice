@@ -353,7 +353,7 @@ pub(super) fn begin_launch(
             .arg(ENTRY)
             .arg(&request_path)
             .current_dir(&encoded.worktree)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(stdout)
             .stderr(log);
         detach(&mut command);
@@ -361,12 +361,18 @@ pub(super) fn begin_launch(
             environment_fault("lane::supervisor-launch-failed", &error.to_string())
         })?;
         events.observe_exit(supervisor.id());
+        let permit = supervisor.stdin.take().expect("piped supervisor stdin");
+        let launch = start::transfer(
+            await_running(&paths, &state, lane, occupant, events),
+            permit,
+            || supervisor.wait().map(|_| ()),
+        )?;
         let _reaper = thread::Builder::new()
             .name("spice-supervisor-reaper".to_owned())
             .spawn(move || {
                 let _ = supervisor.wait();
             });
-        await_running(&paths, &state, lane, occupant, events)
+        Ok(launch)
     }))
 }
 
@@ -517,11 +523,8 @@ fn await_running(
     let state = start::await_published(path, lane, occupant, START_HORIZON, |remaining| {
         events.wait_for(remaining)
     })?;
-    // A short-lived agent can publish its session and end between two parent
-    // observations. The terminal state still carries the complete launch
-    // authority; returning its handle lets the resident commit the start and
-    // then observe the exact ending instead of turning a harmless race into
-    // resident failure.
+    // Retaining an observer depends on the published phase, not whether its
+    // change notification arrived before the deadline.
     let events = matches!(state.phase, Phase::Running | Phase::Idle).then_some(events);
     let door = command::kick_path(paths, lane);
     state_launch_inner(path.to_path_buf(), door, state, events)
@@ -694,6 +697,13 @@ fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Resu
     state.grace_millis = Some(duration_millis(grace)?);
     state.reap_millis = Some(duration_millis(reap)?);
     publish_json(&request.state, &state)?;
+    // A published proof alone does not transfer ownership. On EOF this
+    // supervisor still owns the vendor group and must reap it before exiting.
+    if let Err(rejected) = start::await_admission(io::stdin().lock()) {
+        cancellation.cancel();
+        running.wait().map_err(io::Error::other)?;
+        return Err(rejected);
+    }
     finish_agent(
         &paths,
         request,
