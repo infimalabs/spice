@@ -1,5 +1,5 @@
 //! OMP gives a write-conflict continuation a new session ID. Only a unique
-//! chain carrying the complete retained transcript can change the launch pin.
+//! chain preserving the retained bytes and active branch can change the launch pin.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -9,6 +9,8 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 use wire::CanonicalUuid;
+
+mod ancestry;
 
 const HEADER_BYTES: u64 = 16 * 1024;
 
@@ -174,35 +176,12 @@ fn prove_link(
         || descendant.continuation_of != Some(parent.id)
         || ancestor.cwd != worktree
         || descendant.cwd != worktree
-        || !extends(&mut prefix, &mut full, cancelled)?
+        || !ancestry::extends(&mut prefix, &mut full, cancelled)?
         || before != (stamp(&parent.path)?, stamp(&child.path)?)
     {
         return Err(refusal());
     }
     Ok(())
-}
-
-fn extends(
-    prefix: &mut impl BufRead,
-    full: &mut impl BufRead,
-    cancelled: &impl Fn() -> bool,
-) -> io::Result<bool> {
-    let mut last = b'\n';
-    loop {
-        check_cancelled(cancelled)?;
-        let left = prefix.fill_buf()?;
-        if left.is_empty() {
-            return Ok(last == b'\n');
-        }
-        let right = full.fill_buf()?;
-        let count = left.len().min(right.len());
-        if count == 0 || left[..count] != right[..count] {
-            return Ok(false);
-        }
-        last = left[count - 1];
-        prefix.consume(count);
-        full.consume(count);
-    }
 }
 
 fn check_cancelled(cancelled: &impl Fn() -> bool) -> io::Result<()> {
