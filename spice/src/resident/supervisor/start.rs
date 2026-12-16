@@ -1,6 +1,6 @@
 //! The resident's wait for a detached supervisor to publish its start.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,43 @@ use super::events::StateSignal;
 use super::{
     CommandResult, Phase, State, environment_fault, matches_state, read_state, store_fault,
 };
+
+const ADMITTED: u8 = 1;
+
+/// Transfer a proven supervisor to the resident. A failed establishment
+/// closes the permit and joins that supervisor before the lane can retry.
+pub(super) fn transfer<T>(
+    established: CommandResult<T>,
+    mut permit: impl Write,
+    reap: impl FnOnce() -> io::Result<()>,
+) -> CommandResult<T> {
+    let established = established.and_then(|launch| {
+        permit.write_all(&[ADMITTED]).map_err(|error| {
+            environment_fault("lane::supervisor-start-handoff-failed", &error.to_string())
+        })?;
+        Ok(launch)
+    });
+    drop(permit);
+    if established.is_err() {
+        reap().map_err(|error| {
+            environment_fault("lane::supervisor-start-reap-failed", &error.to_string())
+        })?;
+    }
+    established
+}
+
+/// The launch pipe carries one admission byte. Losing its writer before
+/// admission is a rejection, even when the supervisor already proved a session.
+pub(super) fn await_admission(mut permit: impl Read) -> io::Result<()> {
+    let mut byte = [0];
+    if permit.read_exact(&mut byte).is_ok() && byte == [ADMITTED] {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::ConnectionAborted,
+        "resident did not admit this lane start",
+    ))
+}
 
 /// Wait until the supervisor at `path` publishes a running or exited start.
 ///
@@ -232,6 +269,70 @@ mod tests {
             "{}",
             fault.detail
         );
+        fs::remove_dir_all(directory).expect("fixture cleanup");
+    }
+
+    #[test]
+    fn a_rejected_start_releases_its_session_before_retry() {
+        use std::sync::Mutex;
+
+        let original_session = Mutex::new(());
+        let directory = supervisor_directory("rejected");
+        let path = directory.join("state.json");
+        let (lane, occupant) = (uuid(7), uuid(8));
+        for (signal, expected) in [
+            (None, "lane::supervisor-start-timeout"),
+            (
+                Some(StateSignal::ObserverFailed("observer lost".to_owned())),
+                "lane::supervisor-observer-failed",
+            ),
+        ] {
+            let (locked, holding) = std::sync::mpsc::sync_channel(0);
+            let (reader, writer) = io::pipe().expect("start pipe");
+            let failed = std::thread::scope(|scope| {
+                let session = &original_session;
+                let reaped = scope.spawn(move || {
+                    let _session = session.lock().expect("attempt holds the session");
+                    locked.send(()).expect("resident observes prior ownership");
+                    let result = await_admission(reader);
+                    assert_eq!(
+                        result.expect_err("failed start cannot proceed").kind(),
+                        io::ErrorKind::ConnectionAborted,
+                    );
+                });
+                holding.recv().expect("prior attempt owns the session");
+                let mut signal = signal;
+                let established =
+                    await_published(&path, lane, occupant, Duration::from_secs(60), |_| {
+                        Ok(signal.take())
+                    });
+                let failed = transfer(established, writer, || {
+                    reaped.join().expect("supervisor observes rejection");
+                    Ok(())
+                });
+                assert!(
+                    original_session.try_lock().is_ok(),
+                    "retry can open the original session"
+                );
+                failed
+            });
+            assert_eq!(fault(failed).reason, expected);
+        }
+        let (reader, writer) = io::pipe().expect("retry start pipe");
+        let successor = uuid(9);
+        let established = await_published(
+            &path,
+            lane,
+            successor,
+            Duration::from_secs(60),
+            unannounced(&path, Some(state(lane, successor, Phase::Running))),
+        );
+        let accepted = transfer(established, writer, || {
+            panic!("an admitted retry must not be reaped")
+        })
+        .unwrap_or_else(|_| panic!("retry returns its proven occupant"));
+        assert_eq!(accepted.occupant, successor);
+        await_admission(reader).expect("retry receives admission");
         fs::remove_dir_all(directory).expect("fixture cleanup");
     }
 }

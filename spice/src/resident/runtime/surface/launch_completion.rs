@@ -52,7 +52,7 @@ pub(super) async fn accept(
 /// it. Each pending proof instead finishes through the ordinary success commit
 /// or failure compensation, and its waker gets its ordinary answer. Dispatch
 /// holds the loop meanwhile, so no further launch begins; each proof is
-/// bounded by the supervisor start horizon.
+/// bounded by the supervisor start horizon; rejected starts reap before settling.
 pub(super) async fn settle_before_dark(
     command_surface: &command_surface::Surface<'_>,
     seats: &mut Seats,
