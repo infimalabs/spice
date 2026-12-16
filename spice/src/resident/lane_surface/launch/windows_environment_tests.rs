@@ -43,6 +43,10 @@ impl LaunchProbes for Variables {
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value.clone())
     }
+
+    fn cancelled(&self) -> bool {
+        false
+    }
 }
 
 #[test]
