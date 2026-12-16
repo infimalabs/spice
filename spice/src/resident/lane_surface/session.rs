@@ -1,5 +1,7 @@
 //! Session-declaration proof, durable resume, and its refusals.
 
+use std::path::PathBuf;
+
 use listen::{Decoded, ResidueKind};
 
 use super::*;
@@ -26,6 +28,10 @@ pub(in crate::resident) enum SessionProofError {
     Mismatched {
         expected: String,
         observed: String,
+    },
+    FileMismatched {
+        expected: PathBuf,
+        observed: Option<PathBuf>,
     },
     Duplicate {
         identity: String,
@@ -70,6 +76,12 @@ impl SessionProofError {
                 Some(expected.clone()),
                 Some(observed.clone()),
                 "resume the exact durable session identity",
+            ),
+            Self::FileMismatched { expected, observed } => (
+                "lane::session-file-mismatched",
+                Some(expected.display().to_string()),
+                observed.as_ref().map(|path| path.display().to_string()),
+                "resume the proved transcript file",
             ),
             Self::Duplicate { identity } => (
                 "lane::session-duplicate",
@@ -173,6 +185,7 @@ pub(in crate::resident) struct DeclarationReporter {
     pub(in crate::resident) epoch: CanonicalUuid,
     pub(in crate::resident) stream: vendor::RecordStream,
     pub(in crate::resident) expected: Option<String>,
+    pub(in crate::resident) expected_file: Option<PathBuf>,
     pub(in crate::resident) state: Arc<Mutex<DeclarationState>>,
 }
 
@@ -273,6 +286,17 @@ impl CaptureReporter for DeclarationReporter {
                 SessionProofError::Mismatched {
                     expected: expected.clone(),
                     observed: identity,
+                },
+            ));
+        }
+        if let Some(expected) = &self.expected_file
+            && declaration.file.as_ref() != Some(expected)
+        {
+            return Err(self.reject(
+                &mut state,
+                SessionProofError::FileMismatched {
+                    expected: expected.clone(),
+                    observed: declaration.file.clone(),
                 },
             ));
         }

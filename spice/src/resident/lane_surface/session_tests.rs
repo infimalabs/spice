@@ -143,6 +143,7 @@ fn declaration_reporter_forwards_the_kernel_exit_to_its_resident_sink() {
         epoch: uuid(3),
         stream: vendor::RecordStream::Stdout,
         expected: None,
+        expected_file: None,
         state: Arc::new(Mutex::new(DeclarationState {
             reply,
             seen: None,
@@ -197,7 +198,7 @@ fn resume_returns_the_identity_the_durable_tape_still_declares() {
     declare(&fixture, &mut row, &declaration(IDENTITY));
     match resume_session(&paths(&fixture), &row).expect("a confirmed head resumes") {
         vendor::Resume::Session(identity) => assert_eq!(identity.as_str(), IDENTITY),
-        vendor::Resume::Fresh => panic!("a confirmed session head resumed as a fresh occupant"),
+        other => panic!("a declared session head did not return its identity: {other:?}"),
     }
     finish(fixture);
 }
@@ -209,9 +210,7 @@ fn launch_resume_starts_fresh_for_a_never_started_vacant_lane() {
     never_started(&mut row);
     match launch_resume(&paths(&fixture), &row).expect("never-started lane starts fresh") {
         vendor::Resume::Fresh => {}
-        vendor::Resume::Session(identity) => {
-            panic!("never-started lane unexpectedly resumed {identity:?}")
-        }
+        other => panic!("never-started lane unexpectedly resumed {other:?}"),
     }
     finish(fixture);
 }

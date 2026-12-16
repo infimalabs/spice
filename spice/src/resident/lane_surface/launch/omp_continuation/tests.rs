@@ -1,4 +1,6 @@
-use super::super::test_support::LaunchFixture;
+use super::super::super::{Outcome, SessionProofError, await_session};
+use super::super::test_support::{InertProbes, LaunchFixture};
+use super::super::{LaunchProbes, canonical, occupant_launch, omp_sessions, session_temp};
 use super::*;
 
 const ORIGINAL: &str = "018f7777-7777-7444-8888-999999999999";
@@ -8,6 +10,16 @@ const FORK: &str = "018f7777-7777-7444-8888-99999999999c";
 const FIRST: &str = "{\"type\":\"message\",\"id\":\"first\",\"parentId\":null}\n";
 const SECOND: &str = "{\"type\":\"message\",\"id\":\"second\",\"parentId\":\"first\"}\n";
 const THIRD: &str = "{\"type\":\"message\",\"id\":\"third\",\"parentId\":\"second\"}\n";
+
+fn directory(fixture: &LaunchFixture) -> PathBuf {
+    let probes = InertProbes::within(&fixture.paths);
+    let home = PathBuf::from(probes.variable("HOME").unwrap());
+    omp_sessions(&home).join(vendor::omp::session_paths::session_directory(
+        Some(&canonical(&home)),
+        Some(&canonical(&session_temp(&probes).unwrap())),
+        &fixture.root,
+    ))
+}
 
 fn write_session(
     fixture: &LaunchFixture,
@@ -19,20 +31,21 @@ fn write_session(
     let header = serde_json::json!({
         "type": "session", "version": 3, "id": id, "cwd": fixture.root, "continuationOf": of,
     });
-    let path = fixture
-        .root
-        .join(format!("2026-12-16T19-38-{second:02}-827Z_{id}.jsonl"));
+    let directory = directory(fixture);
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("2026-12-16T19-38-{second:02}-827Z_{id}.jsonl"));
     fs::write(&path, format!("{{\"type\":\"title\"}}\n{header}\n{body}")).unwrap();
     path
 }
 
 fn selected(fixture: &LaunchFixture) -> io::Result<Option<CanonicalUuid>> {
     select(
-        &fixture.root,
+        &directory(fixture),
         &fixture.root,
         ORIGINAL.parse().unwrap(),
         || false,
     )
+    .map(|transcript| transcript.map(|t| t.id))
 }
 
 #[test]
@@ -77,6 +90,81 @@ fn refuses_forks_in_the_continuation_chain_then_retries_from_the_same_transcript
     assert_eq!(fs::read(&original).unwrap(), contents);
     fs::remove_file(other).unwrap();
     assert_eq!(selected(&fixture).unwrap(), Some(COPY.parse().unwrap()));
+}
+
+#[test]
+fn duplicate_id_blocks_wake_until_the_unique_proved_file_can_declare() {
+    let fixture = LaunchFixture::new();
+    let original = write_session(&fixture, ORIGINAL, 1, None, FIRST);
+    let proved = write_session(
+        &fixture,
+        COPY,
+        2,
+        Some(ORIGINAL),
+        &format!("{FIRST}{SECOND}"),
+    );
+    let competing = directory(&fixture).join("recovered-copy.jsonl");
+    fs::rename(write_session(&fixture, COPY, 3, None, THIRD), &competing).unwrap();
+    let later =
+        fs::metadata(&proved).unwrap().modified().unwrap() + std::time::Duration::from_secs(1);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&competing)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(later))
+        .unwrap();
+    let before = [&original, &proved, &competing].map(|path| fs::read(path).unwrap());
+    let launch = || {
+        occupant_launch(
+            &fixture.paths,
+            fixture.request(vendor::Resume::Session(
+                vendor::SessionId::new(ORIGINAL).unwrap(),
+            )),
+            fixture.reporter(),
+            &InertProbes::within(&fixture.paths),
+        )
+    };
+    let Err(Outcome::Fault(fault)) = launch() else {
+        panic!("two transcripts with the same ID did not block startup");
+    };
+    assert_eq!(fault.reason, "lane::session-continuation-unproved");
+    assert_eq!(
+        [&original, &proved, &competing].map(|path| fs::read(path).unwrap()),
+        before
+    );
+    fs::remove_file(&competing).unwrap();
+
+    let reply = |file: Option<&Path>| {
+        serde_json::to_vec(&serde_json::json!({
+            "id": "spice-state", "type": "response", "command": "get_state", "success": true,
+            "data": { "sessionId": COPY, "sessionFile": file },
+        }))
+        .unwrap()
+    };
+    let proved = canonical(&proved);
+    for file in [Some(competing.as_path()), None] {
+        let launch = launch().unwrap();
+        assert!(launch.capture.replay(&reply(file)).is_err());
+        assert!(
+            matches!(await_session(launch.session), Err(SessionProofError::FileMismatched {
+            expected, observed
+        }) if expected == proved && observed.as_deref() == file)
+        );
+    }
+
+    let launch = launch().unwrap();
+    assert!(
+        launch
+            .spec
+            .argv
+            .arguments()
+            .windows(2)
+            .any(|pair| { pair[0] == "--resume" && pair[1] == proved.as_os_str() })
+    );
+    launch.capture.replay(&reply(Some(&proved))).unwrap();
+    assert_eq!(await_session(launch.session).unwrap().identity, COPY);
+    assert_eq!(fs::read(&original).unwrap(), before[0]);
+    assert_eq!(fs::read(&proved).unwrap(), before[1]);
 }
 
 #[test]

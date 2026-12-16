@@ -16,9 +16,17 @@ const HEADER_BYTES: u64 = 16 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-enum Opening {
+enum Opening<T> {
     Title,
-    Session(Header),
+    Session(T),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Claim {
+    id: String,
+    #[serde(default)]
+    continuation_of: serde_json::Value,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -30,55 +38,108 @@ struct Header {
     continuation_of: Option<CanonicalUuid>,
 }
 
-struct Transcript {
-    path: PathBuf,
+#[derive(Debug)]
+pub(super) struct Transcript {
+    pub(super) path: PathBuf,
     stamp: String,
-    id: CanonicalUuid,
+    pub(super) id: CanonicalUuid,
 }
 
-impl Transcript {
-    fn from_entry(entry: fs::DirEntry) -> io::Result<Option<Self>> {
-        let name = entry.file_name();
-        let Some((stamp, id)) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".jsonl"))
-            .and_then(|name| name.rsplit_once('_'))
-            .and_then(|(stamp, id)| Some((stamp, id.parse().ok()?)))
-        else {
-            return Ok(None);
-        };
-        Ok(entry.file_type()?.is_file().then(|| Self {
-            path: entry.path(),
-            stamp: stamp.to_owned(),
-            id,
-        }))
-    }
-
-    fn open(&self) -> io::Result<(Option<Header>, BufReader<File>)> {
-        let mut file = BufReader::new(File::open(&self.path)?);
-        let mut line = Vec::new();
-        let first = opening(&mut file, &mut line)?;
-        let header = match first {
-            Some(Opening::Title) => opening(&mut file, &mut line)?,
-            other => other,
-        };
-        Ok((
-            match header {
-                Some(Opening::Session(header)) => Some(header),
-                _ => None,
-            },
-            file,
-        ))
-    }
+fn generated_name(path: &Path) -> Option<(&str, CanonicalUuid)> {
+    let (stamp, id) = path.file_stem()?.to_str()?.rsplit_once('_')?;
+    Some((stamp, id.parse().ok()?))
 }
 
-fn opening(file: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<Opening>> {
+fn open<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<(Option<T>, BufReader<File>)> {
+    let mut file = BufReader::new(File::open(path)?);
+    let mut line = Vec::new();
+    let first = opening(&mut file, &mut line)?;
+    let header = match first {
+        Some(Opening::Title) => opening(&mut file, &mut line)?,
+        other => other,
+    };
+    Ok((
+        match header {
+            Some(Opening::Session(header)) => Some(header),
+            _ => None,
+        },
+        file,
+    ))
+}
+
+fn opening<T: serde::de::DeserializeOwned>(
+    file: &mut impl BufRead,
+    line: &mut Vec<u8>,
+) -> io::Result<Option<Opening<T>>> {
     line.clear();
     file.take(HEADER_BYTES).read_until(b'\n', line)?;
-    Ok(line
-        .ends_with(b"\n")
-        .then(|| serde_json::from_slice(line).ok())
-        .flatten())
+    Ok(
+        (line.ends_with(b"\n") || (line.len() as u64) < HEADER_BYTES)
+            .then(|| serde_json::from_slice(line).ok())
+            .flatten(),
+    )
+}
+
+#[derive(Default)]
+struct Inventory {
+    duplicate: HashMap<CanonicalUuid, bool>,
+    original: Option<Transcript>,
+    links: HashMap<CanonicalUuid, Vec<Transcript>>,
+}
+
+impl Inventory {
+    fn observe(&mut self, entry: fs::DirEntry, original: CanonicalUuid) -> io::Result<()> {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "jsonl") {
+            return Ok(());
+        }
+        let kind = entry.file_type()?;
+        // An alternative name may still claim the same ID in its header.
+        // A link can count against uniqueness but cannot supply proof.
+        if !(kind.is_file() || kind.is_symlink() && path.is_file()) {
+            return Ok(());
+        }
+        let (header, _) = open::<Claim>(&path)?;
+        let claimed = header.as_ref().and_then(|h| {
+            h.id.parse()
+                .or_else(|_| h.id.to_ascii_lowercase().parse())
+                .ok()
+        });
+        let named = generated_name(&path);
+        let name_id = named.map(|(_, id)| id);
+        for id in [name_id, claimed.filter(|id| Some(*id) != name_id)]
+            .into_iter()
+            .flatten()
+        {
+            self.duplicate
+                .entry(id)
+                .and_modify(|duplicate| *duplicate = true)
+                .or_insert(false);
+        }
+        if let Some((stamp, id)) = named.filter(|_| kind.is_file()) {
+            let file = || Transcript {
+                stamp: stamp.to_owned(),
+                path: path.clone(),
+                id,
+            };
+            if id == original {
+                self.original = Some(file());
+            } else if let Some(parent) = header
+                .as_ref()
+                .and_then(|h| h.continuation_of.as_str()?.parse().ok())
+            {
+                self.links.entry(parent).or_default().push(file());
+            }
+        }
+        Ok(())
+    }
+
+    fn require_unique(&self, id: CanonicalUuid) -> io::Result<()> {
+        if self.duplicate.get(&id) == Some(&true) {
+            return Err(ambiguous(id));
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn select(
@@ -86,50 +147,35 @@ pub(super) fn select(
     worktree: &Path,
     original: CanonicalUuid,
     cancelled: impl Fn() -> bool,
-) -> io::Result<Option<CanonicalUuid>> {
+) -> io::Result<Option<Transcript>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let mut files = Vec::new();
+    let mut inventory = Inventory::default();
     for entry in entries {
         check_cancelled(&cancelled)?;
-        if let Some(file) = Transcript::from_entry(entry?)? {
-            files.push(file);
-        }
+        inventory.observe(entry?, original)?;
     }
-    let mut originals = files.iter().filter(|file| file.id == original);
-    let Some(mut current) = originals.next() else {
+    inventory.require_unique(original)?;
+    let Some(mut current) = inventory.original.take() else {
         return Ok(None);
     };
-    if originals.next().is_some() {
-        return Err(ambiguous(original));
-    }
-    let mut links: HashMap<_, Vec<_>> = HashMap::new();
-    for file in files.iter().filter(|file| file.stamp > current.stamp) {
-        check_cancelled(&cancelled)?;
-        if let Some(parent) = file.open()?.0.and_then(|h| h.continuation_of) {
-            links.entry(parent).or_default().push(file);
-        }
-    }
-    while let Some(children) = links.remove(&current.id) {
-        let [child] = children.as_slice() else {
-            return Err(ambiguous(current.id));
+    let oldest = current.stamp.clone();
+    while let Some(children) = inventory.links.remove(&current.id) {
+        let mut later = children.into_iter().filter(|file| file.stamp > oldest);
+        let Some(child) = later.next() else {
+            break;
         };
-        if files
-            .iter()
-            .filter(|file| file.id == child.id)
-            .take(2)
-            .count()
-            != 1
-        {
-            return Err(ambiguous(child.id));
+        if later.next().is_some() {
+            return Err(ambiguous(current.id));
         }
-        prove_link(current, child, worktree, &cancelled)?;
+        inventory.require_unique(child.id)?;
+        prove_link(&current, &child, worktree, &cancelled)?;
         current = child;
     }
-    Ok((current.id != original).then_some(current.id))
+    Ok((current.id != original).then_some(current))
 }
 
 fn ambiguous(id: CanonicalUuid) -> io::Error {
@@ -157,8 +203,8 @@ fn prove_link(
     cancelled: &impl Fn() -> bool,
 ) -> io::Result<()> {
     let before = (stamp(&parent.path)?, stamp(&child.path)?);
-    let (ancestor, mut prefix) = parent.open()?;
-    let (descendant, mut full) = child.open()?;
+    let (ancestor, mut prefix) = open::<Header>(&parent.path)?;
+    let (descendant, mut full) = open::<Header>(&child.path)?;
     let refusal = || {
         io::Error::new(
             io::ErrorKind::InvalidData,

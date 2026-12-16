@@ -140,6 +140,8 @@ impl Event {
 pub struct SessionDeclaration {
     /// Vendor spelling of the resumable session identity.
     pub identity: String,
+    /// Transcript file reported by a live session, not inferred from the identity.
+    pub file: Option<String>,
     /// Whether this declaration opens the session: a session file's header, or
     /// a state report that the session holds no messages yet. Records after it
     /// begin a fresh session rather than continue a resumed one. A state report
