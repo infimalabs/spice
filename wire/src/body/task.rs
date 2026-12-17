@@ -777,6 +777,13 @@ pub struct ClaimWon {
         deserialize_with = "crate::optional::present"
     )]
     pub recovery: Option<String>,
+    /// Exact lapse fact whose failed capture this claim successfully retried.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub recovered_capture: Option<crate::Seq>,
     /// Accounted transcript the possessed phase opens at.
     pub source: SourceBoundary,
 }
@@ -907,6 +914,21 @@ pub struct ClaimLapsed {
         deserialize_with = "crate::optional::present"
     )]
     pub capture_failure: Option<TaskCaptureFailure>,
+    /// Original holder whose work the failed capture left untouched.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub capture_source: Option<TaskCaptureSource>,
+}
+
+/// The original claim and lane a failed capture belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCaptureSource {
+    pub claimed: crate::Seq,
+    pub lane: CanonicalUuid,
 }
 
 /// The resident extended a live, epoch-bound lease within its maximum.

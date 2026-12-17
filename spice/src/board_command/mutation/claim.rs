@@ -187,6 +187,7 @@ pub(in crate::board_command) struct ClaimGrant {
     expiry: Instant,
     maximum: Instant,
     git: Option<GitBoundary>,
+    recovered_capture: Option<Seq>,
     source: body::SourceBoundary,
     prepared_git: Option<spice::task_git::ClaimPreparation>,
 }
@@ -211,6 +212,7 @@ pub(in crate::board_command) fn claim_grant<'a>(
         expiry,
         maximum,
         git: git.as_ref().map(|git| git.boundary.clone()),
+        recovered_capture: git.as_ref().and_then(|git| git.recovered_capture),
         prepared_git: git.and_then(|git| git.prepared),
         source,
     })
@@ -523,6 +525,7 @@ impl PreparedClaim {
                 maximum: grant.maximum,
                 git: grant.git,
                 recovery,
+                recovered_capture: grant.recovered_capture,
                 source: grant.source,
                 cause,
             },
@@ -657,6 +660,7 @@ pub(in crate::board_command) fn commit_claim(
         expiry,
         maximum,
         git,
+        recovered_capture,
         source,
         prepared_git,
     } = grant;
@@ -694,6 +698,7 @@ pub(in crate::board_command) fn commit_claim(
                     maximum,
                     git,
                     recovery: win.recovery.clone(),
+                    recovered_capture,
                     source,
                     cause: submitted,
                 },
@@ -1166,6 +1171,7 @@ pub(in crate::board_command) fn claim_lease(
 
 pub(in crate::board_command) struct ClaimGit {
     boundary: GitBoundary,
+    recovered_capture: Option<Seq>,
     prepared: Option<spice::task_git::ClaimPreparation>,
 }
 
@@ -1190,7 +1196,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     possession: Possession,
 ) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
     let Some(resident) = repository else {
-        if holder_work::failed_capture(snapshot, selected).is_some() {
+        if !holder_work::task_captures(snapshot, selected).is_empty() {
             return Err(holder_work::handoff_refusal(
                 "no repository is available to retry the outgoing lane's capture".to_owned(),
             ));
@@ -1201,6 +1207,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     let (destination, _) = claim_residency(command)?;
     holder_work::guard_destination(snapshot, destination, lane.worktree_root())?;
     let retry = holder_work::retry_source(resident, snapshot, selected)?;
+    let recovered_capture = retry.as_ref().map(|(lapse, _)| *lapse);
     let parked = task_parked_commits(snapshot, selected.born());
     // Capture adopts loose commits only into implementation; a planning
     // deliverable takes the allocator's clean boundary instead.
@@ -1210,12 +1217,20 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
         && planning::planning_deliverable(selected);
     let preparation = match possession {
         Possession::Steal => match displaced_holder(resident, snapshot, selected)? {
-            Some(source) => Preparation::Carry {
-                source,
-                adopt_if_clean: true,
-            },
+            Some(source) => {
+                if retry.is_some() || parked.is_some() {
+                    return Err(holder_work::ambiguous_handoff(format!(
+                        "{} has retained work as well as an active outgoing claim",
+                        selected.handle(),
+                    )));
+                }
+                Preparation::Carry {
+                    source,
+                    adopt_if_clean: true,
+                }
+            }
             None => match retry {
-                Some(source) => Preparation::Carry {
+                Some((_, source)) => Preparation::Carry {
                     source,
                     adopt_if_clean: false,
                 },
@@ -1224,7 +1239,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             },
         },
         Possession::Next | Possession::Capture | Possession::Join => match retry {
-            Some(source) => Preparation::Carry {
+            Some((_, source)) => Preparation::Carry {
                 source,
                 adopt_if_clean: false,
             },
@@ -1256,6 +1271,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             .map(|prepared| {
                 Some(ClaimGit {
                     boundary: prepared.boundary.clone(),
+                    recovered_capture,
                     prepared: Some(prepared),
                 })
             })
@@ -1283,6 +1299,7 @@ fn recovered_claim_git(
     recovery_git_boundary(lane, command, selected).map(|boundary| {
         Some(ClaimGit {
             boundary,
+            recovered_capture: None,
             prepared: None,
         })
     })

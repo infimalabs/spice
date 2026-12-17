@@ -252,6 +252,7 @@ impl Indexes {
             FactKind::ClaimLapsed => {
                 if let Some(lapsed) = row.fact.read::<ClaimLapsed>() {
                     authors.lapse(&lapsed.task, lapsed.occupant);
+                    self.record_capture(row.seq, &row.actor, lapsed);
                 }
             }
             FactKind::TaskReviewed => {

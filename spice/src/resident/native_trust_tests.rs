@@ -505,6 +505,7 @@ fn seed_claim_won(
                 until,
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Pending(added),

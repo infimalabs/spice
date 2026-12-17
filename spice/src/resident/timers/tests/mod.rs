@@ -1149,6 +1149,7 @@ fn seed_write_with_lanes(authority: &Authority, lanes: Vec<LaneResidency>) -> Jo
                     local_commits: 1,
                 }),
                 recovery: None,
+                recovered_capture: None,
                 source: body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Pending(added),

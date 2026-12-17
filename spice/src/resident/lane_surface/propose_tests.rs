@@ -665,6 +665,7 @@ fn append_seed_claim_facts(
                 until: expiry,
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Pending(added),

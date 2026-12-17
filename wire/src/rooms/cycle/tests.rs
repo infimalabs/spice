@@ -268,6 +268,7 @@ fn won(subject: i64, phase: &str) -> AnyFact {
         until: instant(),
         git: None,
         recovery: None,
+        recovered_capture: None,
         source: crate::body::SourceBoundary::Proven { heads: Vec::new() },
     })
 }
@@ -625,6 +626,7 @@ fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
         expiry: instant(),
         parked: None,
         capture_failure: None,
+        capture_source: None,
     }));
     assert_eq!(journal.facts().end, Some(DesignPassEnd::Abandoned));
 

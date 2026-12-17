@@ -54,34 +54,53 @@ pub(super) fn guard_destination(
     lane: wire::CanonicalUuid,
     root: &std::path::Path,
 ) -> Result<(), Outcome<CommandAnswer>> {
-    let reserved = snapshot.answer.tasks.iter().find(|task| {
-        task.capture_failure.as_ref().is_some_and(|failure| {
-            failure.worktree.as_deref().map(std::path::Path::new) == Some(root)
-                || task
-                    .latest_claim()
-                    .is_some_and(|held| held.claim.body.lane == lane)
-        })
-    });
-    if let Some(task) = reserved {
+    if let Some(stamp) = snapshot.facts.reserved_capture_source(lane, root) {
+        let task = snapshot
+            .answer
+            .tasks
+            .iter()
+            .find(|task| task.statement.body.born == *stamp);
         return Err(refusal(
             "git::handoff-source-reserved",
-            Some(task.statement.body.handle.to_string()),
+            Some(task.map_or_else(
+                || stamp.to_string(),
+                |task| task.statement.body.handle.to_string(),
+            )),
             "leave this source worktree intact and retry the task from another clean lane",
         ));
     }
     Ok(())
 }
 
-pub(super) fn failed_capture<'a>(
+pub(super) fn task_captures<'a>(
     snapshot: &'a ValidatedSnapshot,
     selected: &Entry,
-) -> Option<(&'a BoardTask, &'a body::TaskCaptureFailure)> {
-    let task = snapshot
-        .answer
-        .tasks
-        .iter()
-        .find(|task| task.statement.body.born == *selected.born())?;
-    task.capture_failure.as_ref().map(|failure| (task, failure))
+) -> &'a [wire::intent::TaskCapture] {
+    snapshot.facts.capture_failures(selected.born())
+}
+
+pub(super) fn select_retry<'a>(
+    snapshot: &'a ValidatedSnapshot,
+    selected: &Entry,
+) -> Result<Option<&'a wire::intent::TaskCapture>, Outcome<CommandAnswer>> {
+    let capture = match task_captures(snapshot, selected) {
+        [] => return Ok(None),
+        [capture] => capture,
+        captures => {
+            return Err(ambiguous_handoff(format!(
+                "{} has {} failed captures from different claims",
+                selected.handle(),
+                captures.len(),
+            )));
+        }
+    };
+    if task_parked_commits(snapshot, selected.born()).is_some() {
+        return Err(ambiguous_handoff(format!(
+            "{} has both parked work and an unresolved failed capture",
+            selected.handle(),
+        )));
+    }
+    Ok(Some(capture))
 }
 
 /// Find the source a failed lapse retained. A missing or moved source refuses
@@ -90,25 +109,21 @@ pub(super) fn retry_source(
     host: Host<'_>,
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
-) -> Result<Option<Source>, Outcome<CommandAnswer>> {
-    let Some((task, failure)) = failed_capture(snapshot, selected) else {
+) -> Result<Option<(Seq, Source)>, Outcome<CommandAnswer>> {
+    let Some(capture) = select_retry(snapshot, selected)? else {
         return Ok(None);
     };
-    let claim = &task
-        .latest_claim()
-        .expect("a capture failure has a lapsed claim")
-        .claim
-        .body;
     if snapshot.answer.tasks.iter().any(|task| {
         task.active_claims()
-            .any(|held| held.claim.body.lane == claim.lane)
+            .any(|held| held.claim.body.lane == capture.lane)
     }) {
         return Err(handoff_refusal(format!(
             "the outgoing lane {} holds another claim",
-            claim.lane
+            capture.lane
         )));
     }
-    let source = failure
+    let source = capture
+        .failure
         .worktree
         .as_deref()
         .ok_or_else(|| "the lapse could not identify its original worktree".to_owned())
@@ -117,17 +132,19 @@ pub(super) fn retry_source(
                 host,
                 snapshot,
                 selected.born(),
-                claim.lane,
-                claim.claimed,
+                capture.lane,
+                capture.claimed,
                 Some(worktree),
             )
         });
-    source.map(Some).map_err(|reason| {
-        handoff_refusal(format!(
-            "{}; original capture refused: {}",
-            reason, failure.reason
-        ))
-    })
+    source
+        .map(|source| Some((capture.lapse, source)))
+        .map_err(|reason| {
+            handoff_refusal(format!(
+                "{}; original capture refused: {}",
+                reason, capture.failure.reason
+            ))
+        })
 }
 
 pub(super) fn find_source(
@@ -161,5 +178,13 @@ pub(super) fn handoff_refusal(detail: String) -> Outcome<CommandAnswer> {
         "git::handoff-source-unavailable",
         Some(detail),
         "repair the outgoing worktree and retry the original task from another clean lane",
+    )
+}
+
+pub(super) fn ambiguous_handoff(detail: String) -> Outcome<CommandAnswer> {
+    refusal(
+        "git::handoff-ambiguous",
+        Some(detail),
+        "leave the source worktrees intact; no claim can safely pick one transfer",
     )
 }

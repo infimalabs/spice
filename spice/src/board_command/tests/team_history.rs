@@ -146,6 +146,7 @@ fn team_history_follows_the_claim_lane_not_the_winning_principal() {
                 until: at,
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Root,

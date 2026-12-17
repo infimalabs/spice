@@ -868,6 +868,7 @@ fn seed_claim(
             maximum: instant(DEMO_CLAIM_MAXIMUM),
             git: None,
             recovery: None,
+            recovered_capture: None,
             source: body::SourceBoundary::Proven { heads: Vec::new() },
             cause: None,
         },

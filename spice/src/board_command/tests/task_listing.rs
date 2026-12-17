@@ -295,6 +295,7 @@ fn claim_context_recovery_requires_one_exact_session_authority() {
         until: Instant::new(jiff::Timestamp::now()).expect("fixture instant"),
         git: None,
         recovery: None,
+        recovered_capture: None,
         source: body::SourceBoundary::Proven {
             heads: vec![wire::TranscriptSourceHead {
                 lane: other_lane,

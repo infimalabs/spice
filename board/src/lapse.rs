@@ -400,6 +400,10 @@ fn build_write(
         Ok(parked) => (parked, None),
         Err(failure) => (None, Some(failure)),
     };
+    let capture_source = capture_failure.as_ref().map(|_| body::TaskCaptureSource {
+        claimed: observed.claim.body().claimed,
+        lane,
+    });
     let fact = write
         .fact(
             body::ClaimLapsed {
@@ -408,6 +412,7 @@ fn build_write(
                 expiry: request.expiry,
                 parked,
                 capture_failure,
+                capture_source,
             },
             FactCause::Root,
         )
@@ -639,6 +644,7 @@ mod tests {
                 maximum: instant(35),
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: body::SourceBoundary::Proven { heads: Vec::new() },
                 cause: None,
             },

@@ -624,6 +624,7 @@ fn claim_review(
                 until: expiry,
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Root,

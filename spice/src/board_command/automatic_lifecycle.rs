@@ -160,12 +160,13 @@ pub(in crate::board_command) fn stage_automatic(
     let lane_repository = lane_repository(repository, &row.worktree)?;
     holder_work::guard_destination(snapshot, seat.lane, lane_repository.worktree_root())?;
     let retry = holder_work::retry_source(repository, snapshot, selected)?;
+    let recovered_capture = retry.as_ref().map(|(lapse, _)| *lapse);
     let parked = task_parked_commits(snapshot, selected.born()).cloned();
     let key = format!("{:?}", (lane_repository.worktree_root(), &parked, &retry));
     let ambient = repository.ambient.clone();
     let git = remote_step::step(repository.remote, key, None, move || {
         let parked = match retry {
-            Some(source) => source.capture(&ambient)?,
+            Some((_, source)) => source.capture(&ambient)?,
             None => parked,
         };
         spice::task_git::prepare_task_claim(&lane_repository, &ambient, parked.as_ref())
@@ -187,6 +188,7 @@ pub(in crate::board_command) fn stage_automatic(
             maximum,
             git: Some(git.boundary.clone()),
             recovery: None,
+            recovered_capture,
             source,
             cause,
         },

@@ -539,6 +539,7 @@ fn join_participant(
                 until: expiry,
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Root,
@@ -966,6 +967,7 @@ fn lapse_claim(bus: &Bus, task: &TaskStamp) {
                 expiry: at,
                 parked: None,
                 capture_failure: None,
+                capture_source: None,
             },
             FactCause::Root,
         )
