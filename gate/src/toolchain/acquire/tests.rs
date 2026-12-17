@@ -156,7 +156,12 @@ fn whole(bytes: &[u8]) -> Option<Stream<'_>> {
 
 #[test]
 fn executable_authority_moves_with_exact_bytes_without_launching() {
-    let fixture = Fixture::new("gate-tool-byte-authority");
+    let mut fixture = Fixture::new("gate-tool-byte-authority");
+    fixture.write(
+        "Cargo.toml",
+        "[package]\nname = 'fixture'\nversion = '0.1.0'\n",
+    );
+    fixture.write("index.html", "<link data-trunk rel=rust href=Cargo.toml>");
     fixture.program("trunk", b"first executable authority");
     let source = fixture.source(&[]);
     let before = toolchain_executable_authority(&source, &bounds()).unwrap();

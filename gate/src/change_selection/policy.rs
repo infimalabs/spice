@@ -67,6 +67,7 @@ pub struct ChangeSelectionPolicy {
     magic_suffixes: Vec<String>,
     package_roots: Vec<String>,
     declared_rust_sources: Vec<String>,
+    web_inputs: BTreeSet<String>,
     generated_paths: Vec<String>,
     test_paths: Vec<String>,
 }
@@ -110,9 +111,26 @@ impl ChangeSelectionPolicy {
                 "declared Cargo Rust source",
                 inputs.declared_rust_sources,
             )?,
+            web_inputs: BTreeSet::new(),
             generated_paths: selectors("policy.generated_paths", inputs.generated_paths)?,
             test_paths: selectors("policy.test_paths", inputs.test_paths)?,
         })
+    }
+
+    /// Identify entry-owned assets by parsing the exact retained tree.
+    /// Discovery errors are reported by the executable app arm.
+    #[must_use]
+    pub fn with_trunk_inputs(mut self, root: &std::path::Path, changes: &[String]) -> Self {
+        let apps = crate::trunk::discover(root, &self.tracked_sources);
+        self.web_inputs = changes
+            .iter()
+            .filter(|path| match &apps {
+                Ok(apps) => apps.iter().any(|app| app.reads(path)),
+                Err(_) => crate::trunk::candidate(path),
+            })
+            .cloned()
+            .collect();
+        self
     }
 
     pub(super) fn applicable_gates(&self, changed_sources: &[String]) -> Vec<GateId> {
@@ -232,6 +250,11 @@ impl ChangeSelectionPolicy {
         self.extend_declared_class_gates(path, &mut gates);
         self.extend_language_authority_gates(path, &mut gates);
         self.extend_extension_gates(path, &mut gates);
+        if self.web_inputs.contains(path)
+            || (self.rust_workspace() && crate::trunk::candidate(path))
+        {
+            gates.insert(GateId::AppWebTypecheck);
+        }
         gates.into_iter().collect()
     }
 
@@ -283,12 +306,6 @@ impl ChangeSelectionPolicy {
                     GateId::EnvPolicy,
                     GateId::EnvNameLedger,
                 ]);
-                if frontend_path(path) {
-                    gates.insert(GateId::AppWebTypecheck);
-                }
-            }
-            "html" | "css" if frontend_path(path) => {
-                gates.insert(GateId::AppWebTypecheck);
             }
             "md" => {
                 gates.extend([GateId::Taste, GateId::MarkdownLinks]);
@@ -382,9 +399,6 @@ impl ChangeSelectionPolicy {
                 if self.javascript_project() =>
             {
                 gates.insert(GateId::JavascriptUnused);
-                if matches!(path, "package.json" | "package-lock.json") {
-                    gates.insert(GateId::AppWebTypecheck);
-                }
             }
             _ => {}
         }
@@ -448,10 +462,6 @@ impl ChangeSelectionPolicy {
 
 fn compiled_package_source(path: &str) -> bool {
     compiled_package_root(path).is_some()
-}
-
-fn frontend_path(path: &str) -> bool {
-    path.starts_with("app/") || path.starts_with("serve/")
 }
 
 fn compiled_package_root(path: &str) -> Option<&str> {

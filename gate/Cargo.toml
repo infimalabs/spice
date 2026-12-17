@@ -29,6 +29,8 @@ wire = { path = "../wire" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 parking_lot = "0.12.5"
+html5ever = "0.29.1"
+serde_yaml_ng = "0.10.0"
 gix = { version = "0.86.0", default-features = false, features = ["blob-diff", "index", "revision", "sha1", "tree-editor"] }
 gix-diff = { version = "0.66.0", default-features = false, features = ["index"] }
 tree-sitter = "0.26.11"

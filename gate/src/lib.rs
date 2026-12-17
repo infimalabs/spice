@@ -55,6 +55,8 @@ mod test_repository;
 pub mod toolchain;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tree;
+#[cfg(not(target_arch = "wasm32"))]
+mod trunk;
 pub mod verdict;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace_tests;

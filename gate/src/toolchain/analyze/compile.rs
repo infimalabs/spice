@@ -16,7 +16,7 @@ use crate::toolchain::{ArmOutcome, FindingDetail};
 
 #[derive(Clone, Copy)]
 pub(in crate::toolchain) struct CompileInvocation<'a> {
-    pub(super) name: &'static str,
+    pub(super) name: &'a str,
     pub(super) program: &'a str,
     pub(super) arguments: &'a [&'a str],
     pub(super) cwd: &'a Path,
@@ -130,7 +130,7 @@ pub(in crate::toolchain) struct CompileReply<'a> {
     pub(super) id: GateId,
     pub(super) root: &'a Path,
     pub(super) cwd: &'a Path,
-    pub(super) name: &'static str,
+    pub(super) name: &'a str,
     pub(super) capture: CompileCapture,
     pub(super) detail: fn(String, String) -> FindingDetail,
 }

@@ -9,6 +9,7 @@ use sill::Environment;
 use super::build_root::{AppSource, AppWorkspace};
 use super::*;
 use crate::execution_diagnostics::{self, ExecutionPhase};
+use crate::workspace_tests::WebCheck;
 
 /// Run the declared app checks in order and stop at the first non-clean one.
 ///
@@ -20,22 +21,22 @@ use crate::execution_diagnostics::{self, ExecutionPhase};
 /// that caused it instead of the next one.
 pub(in crate::toolchain) fn app_web_typecheck(
     declaration: ToolchainDeclaration,
-    selection: CargoSelection<'_>,
+    root: &Path,
     repository: &Path,
     bounds: &Bounds,
     resources: CompilerResources<'_>,
-    deferred_trunk_refusal: Option<Analysis>,
+    checks: &[WebCheck],
 ) -> Analysis {
     let removal = Cell::new(None);
     let tools = AppTools {
         cargo: resources.program(CARGO),
         trunk: resources.program(TRUNK),
-        deferred_trunk_refusal,
+        checks,
         compiler_environment: resources.environment(),
     };
     let analysis = app_analysis(
         declaration,
-        selection,
+        root,
         repository,
         tools,
         &removal,
@@ -59,7 +60,7 @@ pub(in crate::toolchain) fn app_web_typecheck(
 struct AppTools<'a> {
     cargo: Option<&'a str>,
     trunk: Option<&'a str>,
-    deferred_trunk_refusal: Option<Analysis>,
+    checks: &'a [WebCheck],
     compiler_environment: &'a [(std::ffi::OsString, std::ffi::OsString)],
 }
 
@@ -72,62 +73,21 @@ type AppRunner<'a> = &'a mut dyn FnMut(
 
 fn app_analysis(
     declaration: ToolchainDeclaration,
-    selection: CargoSelection<'_>,
+    root: &Path,
     repository: &Path,
     tools: AppTools<'_>,
     removal: &Cell<Option<String>>,
     run: AppRunner<'_>,
 ) -> Analysis {
-    let CargoSelection {
-        root,
-        base,
-        changes,
-    } = selection;
-    if !root.join("Cargo.toml").is_file() || !root.join("app/index.html").is_file() {
-        return Analysis::not_applicable(declaration);
-    }
-    let Some(cargo) = tools.cargo else {
-        return Analysis::terminal(
-            ArmOutcome::ToolUnavailable,
-            format!("{} declares no {CARGO} program", declaration.id.as_str()),
-        );
-    };
+    let cargo = tools.cargo.expect("app plan bound Cargo before execution");
+    let trunk = tools.trunk.expect("app plan bound Trunk before execution");
     // The mirror must outlive both compiler invocations; only the generated
     // trunk distribution belongs to the transient per-run workspace below.
     let source = match AppSource::create(root, repository, removal) {
         Ok(source) => source,
         Err(reason) => return Analysis::terminal(ArmOutcome::ParseFailure, reason),
     };
-    let metadata_environment =
-        match tool_environment_with("app reach", &[cargo], tools.compiler_environment) {
-            Ok(environment) => environment,
-            Err(reason) => return Analysis::terminal(ArmOutcome::ParseFailure, reason),
-        };
-
     let source = source.path();
-    let app = source.join("app");
-    if !frontend_change_reaches_app(changes) {
-        match crate::workspace_tests::workspace_package_reach_at(
-            source,
-            base,
-            changes,
-            &metadata_environment,
-            std::ffi::OsStr::new(cargo),
-        ) {
-            Ok(reach) if reach.reaches_root(&app) => {}
-            Ok(_) => return Analysis::not_applicable(declaration),
-            Err(error) => return Analysis::terminal(ArmOutcome::ParseFailure, error.to_string()),
-        }
-    }
-    if let Some(refusal) = tools.deferred_trunk_refusal {
-        return refusal;
-    }
-    let Some(trunk) = tools.trunk else {
-        return Analysis::terminal(
-            ArmOutcome::ToolUnavailable,
-            format!("{} declares no {TRUNK} program", declaration.id.as_str()),
-        );
-    };
     let workspace = match AppWorkspace::create(root, removal) {
         Ok(workspace) => workspace,
         Err(reason) => return Analysis::terminal(ArmOutcome::ParseFailure, reason),
@@ -140,55 +100,115 @@ fn app_analysis(
         Ok(environment) => environment,
         Err(reason) => return Analysis::terminal(ArmOutcome::ParseFailure, reason),
     };
-    let invocations = [
-        (
-            ExecutionPhase::Clippy,
-            CompileInvocation {
-                name: "cargo app-wasm-typecheck",
+    let default_config = workspace.path().join("Trunk.toml");
+    if tools.checks.iter().any(|check| check.config.is_none())
+        && let Err(error) = fs::write(&default_config, "")
+    {
+        return Analysis::terminal(
+            ArmOutcome::ParseFailure,
+            format!("create isolated Trunk defaults: {error}"),
+        );
+    }
+    for (index, check) in tools.checks.iter().enumerate() {
+        for cargo_args in &check.cargo {
+            let args = cargo_args.iter().map(String::as_str).collect::<Vec<_>>();
+            let name = format!("WASM typecheck for Trunk entry {:?}", check.entry);
+            let invocation = CompileInvocation {
+                name: &name,
                 program: cargo,
-                arguments: CARGO_WASM_ARGUMENTS,
+                arguments: &args,
                 cwd: source,
                 capture: CompileCapture::Prefix,
-            },
-        ),
-        (
-            ExecutionPhase::Trunk,
-            CompileInvocation {
-                name: "trunk app build",
-                program: trunk,
-                arguments: TRUNK_BUILD_ARGUMENTS,
-                cwd: app.as_path(),
-                capture: CompileCapture::Prefix,
-            },
-        ),
-    ];
-    for (phase, invocation) in invocations {
-        match run(source, invocation, &environment) {
-            Ok(success) => {
-                execution_diagnostics::record_phase(phase, success.elapsed());
-                if phase == ExecutionPhase::Trunk {
-                    // Trunk's own log is the only Cargo/bindgen breakdown.
-                    execution_diagnostics::record_output_tail(success.output());
+            };
+            match run(source, invocation, &environment) {
+                Ok(success) => {
+                    execution_diagnostics::record_phase(ExecutionPhase::Clippy, success.elapsed())
                 }
+                Err(failure) => return *failure.analysis,
             }
-            Err(failure) => return *failure.analysis,
+        }
+        let dist = outputs.trunk_dist.join(index.to_string());
+        if let Err(refusal) = trunk_build(
+            source,
+            check,
+            &default_config,
+            &dist,
+            trunk,
+            &environment,
+            run,
+        ) {
+            return *refusal;
         }
     }
     Analysis::terminal(
         ArmOutcome::Passed,
         format!(
-            "{} completed both declared app analyses",
-            declaration.id.as_str()
+            "{} completed WASM and Trunk checks for {}",
+            declaration.id.as_str(),
+            tools
+                .checks
+                .iter()
+                .map(|check| check.entry.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
         ),
     )
 }
 
-fn frontend_change_reaches_app(changes: &[String]) -> bool {
-    changes.iter().any(|path| {
-        path.starts_with("app/")
-            || path.starts_with("serve/")
-            || matches!(path.as_str(), "package.json" | "package-lock.json")
-    })
+fn trunk_build(
+    source: &Path,
+    check: &WebCheck,
+    default_config: &Path,
+    dist: &Path,
+    trunk: &str,
+    environment: &Environment,
+    run: AppRunner<'_>,
+) -> Result<(), Box<Analysis>> {
+    let path_refused = |kind| {
+        Box::new(Analysis::terminal(
+            ArmOutcome::ParseFailure,
+            format!("Trunk entry {:?} has a non-UTF-8 {kind} path", check.entry),
+        ))
+    };
+    let entry = source.join(&check.entry);
+    let entry = entry.to_str().ok_or_else(|| path_refused("selected"))?;
+    let dist = dist.to_str().ok_or_else(|| path_refused("output"))?;
+    let mut args = vec![
+        "build",
+        entry,
+        "--locked",
+        "--release=false",
+        "--filehash=false",
+        "--dist",
+        dist,
+        "--html-output",
+        "index.html",
+        "--skip-version-check",
+    ];
+    let config = check.config.as_ref().map(|path| source.join(path));
+    let cwd = config.as_deref().and_then(Path::parent).unwrap_or(source);
+    if !config
+        .as_deref()
+        .is_some_and(|path| path.ends_with("Cargo.toml"))
+    {
+        let config = config.as_deref().unwrap_or(default_config);
+        args.extend([
+            "--config",
+            config.to_str().ok_or_else(|| path_refused("config"))?,
+        ]);
+    }
+    let name = format!("Trunk build for entry {:?}", check.entry);
+    let invocation = CompileInvocation {
+        name: &name,
+        program: trunk,
+        arguments: &args,
+        cwd,
+        capture: CompileCapture::Prefix,
+    };
+    let success = run(source, invocation, environment).map_err(|failure| failure.analysis)?;
+    execution_diagnostics::record_phase(ExecutionPhase::Trunk, success.elapsed());
+    execution_diagnostics::record_output_tail(success.output());
+    Ok(())
 }
 
 fn app_environment(
@@ -200,6 +220,12 @@ fn app_environment(
     let path = tool_search_path("app", &[cargo, trunk, "/usr/bin/cc", "/bin/sh"])?;
     let mut entries = inherited
         .iter()
+        .filter(|(name, _)| {
+            !name
+                .as_encoded_bytes()
+                .get(..b"TRUNK_".len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"TRUNK_"))
+        })
         .cloned()
         .collect::<BTreeMap<std::ffi::OsString, std::ffi::OsString>>();
     entries.insert("PATH".into(), path);
@@ -214,10 +240,6 @@ fn app_environment(
     entries.insert(RUSTC_WRAPPER.into(), std::ffi::OsString::new());
     entries.insert(RUSTC_WORKSPACE_WRAPPER.into(), std::ffi::OsString::new());
     entries.insert(CARGO_INCREMENTAL.into(), "0".into());
-    entries.insert(
-        TRUNK_DISTRIBUTION_DIRECTORY.into(),
-        outputs.trunk_dist.as_os_str().to_owned(),
-    );
     entries.insert("NO_COLOR".into(), "true".into());
     Environment::new(entries).map_err(|error| format!("app tool environment was refused: {error}"))
 }
@@ -295,9 +317,11 @@ mod tests {
         let repository = scratch.join("repository");
         fs::create_dir_all(tree.join("app")).expect("create fixture app");
         fs::create_dir(&repository).expect("create fixture repository");
-        fs::write(tree.join("Cargo.toml"), "[workspace]\n").expect("write fixture manifest");
-        fs::write(tree.join("app/index.html"), "<main></main>\n").expect("write fixture app");
-        let changes = ["app/index.html".to_owned()];
+        let checks = [WebCheck {
+            entry: "viz/public.html".to_owned(),
+            config: None,
+            cargo: vec![vec!["clippy".to_owned()]],
+        }];
         let declaration = crate::toolchain::TOOLCHAIN_ARMS
             .into_iter()
             .find(|declaration| declaration.id == GateId::AppWebTypecheck)
@@ -307,17 +331,17 @@ mod tests {
             let mut ran = Vec::new();
             let analysis = app_analysis(
                 declaration,
-                CargoSelection::new(&tree, None, &changes),
+                &tree,
                 &repository,
                 AppTools {
                     cargo: Some("/fixture/bin/cargo"),
                     trunk: Some("/fixture/bin/trunk"),
-                    deferred_trunk_refusal: None,
+                    checks: &checks,
                     compiler_environment: &[],
                 },
                 &removal,
                 &mut |root, invocation, _| {
-                    ran.push(invocation.name);
+                    ran.push(invocation.name.to_owned());
                     let code = if refusing == Some(invocation.name) {
                         17
                     } else {
@@ -353,13 +377,14 @@ mod tests {
             (analysis, ran)
         };
 
-        let (refused, ran) = analyze(Some("cargo app-wasm-typecheck"));
-        assert_eq!(ran, ["cargo app-wasm-typecheck"]);
+        let cargo = "WASM typecheck for Trunk entry \"viz/public.html\"";
+        let (refused, ran) = analyze(Some(cargo));
+        assert_eq!(ran, [cargo]);
         assert_eq!(refused.outcome, ArmOutcome::NonzeroAnalysis);
         assert_eq!(refused.exit_code, Some(17));
 
         let ((passed, ran), observed) = execution_diagnostics::observe_execution(|| analyze(None));
-        assert_eq!(ran, ["cargo app-wasm-typecheck", "trunk app build"]);
+        assert_eq!(ran, [cargo, "Trunk build for entry \"viz/public.html\""]);
         assert_eq!(passed.outcome, ArmOutcome::Passed);
         assert_eq!(
             observed

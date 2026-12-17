@@ -153,10 +153,7 @@ fn units(
 ) -> Vec<String> {
     let checks = cargo_check_selections(inventory, fixture.path(), &[changed.to_owned()])
         .expect("a present owned source selects its checks");
-    let reach = WorkspacePackageReach {
-        roots: checks.iter().map(|check| check.root.clone()).collect(),
-        checks,
-    };
+    let reach = WorkspacePackageReach { checks };
     reach
         .cargo_check_units()
         .iter()

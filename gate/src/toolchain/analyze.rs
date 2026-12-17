@@ -176,7 +176,7 @@ impl Analysis {
     ///
     /// The sentence is read back off the declaration rather than repeated
     /// here, so the reason a tree was skipped is the text the report retains.
-    fn not_applicable(declaration: ToolchainDeclaration) -> Self {
+    pub(super) fn not_applicable(declaration: ToolchainDeclaration) -> Self {
         Self::terminal(
             ArmOutcome::NotApplicable,
             format!(
@@ -206,11 +206,6 @@ pub(super) fn before_tools(
             Ok(_) => None,
             Err(reason) => Some(Analysis::terminal(ArmOutcome::ParseFailure, reason)),
         },
-        GateId::AppWebTypecheck
-            if !root.join("Cargo.toml").is_file() || !root.join("app/index.html").is_file() =>
-        {
-            Some(Analysis::not_applicable(declaration))
-        }
         GateId::RustTypecheck if !root.join("Cargo.toml").is_file() => {
             Some(Analysis::not_applicable(declaration))
         }
@@ -307,26 +302,6 @@ const RUSTC_WORKSPACE_WRAPPER: &str = concat!("RUSTC_", "WORKSPACE_WRAPPER");
 /// gate compiles each selected tree once, so incremental state only doubles
 /// the output it keeps warm.
 const CARGO_INCREMENTAL: &str = concat!("CARGO_", "INCREMENTAL");
-
-/// Trunk's external distribution directory under the same rule.
-const TRUNK_DISTRIBUTION_DIRECTORY: &str = concat!("TRUNK_", "BUILD_DIST");
-
-/// The first app analysis, kept in its declaration order.
-const CARGO_WASM_ARGUMENTS: &[&str] = &[
-    "clippy",
-    "--locked",
-    "--package",
-    "app",
-    "--target",
-    "wasm32-unknown-unknown",
-    "--",
-    "-D",
-    "warnings",
-];
-
-/// The second app analysis, kept in its declaration order: a development
-/// bundle, so no proof pays for the `wasm-opt` pass only releases ship.
-const TRUNK_BUILD_ARGUMENTS: &[&str] = &["build", "index.html", "--locked", "--filehash=false"];
 
 /// The flag that makes the formatter name differing files instead of diffing.
 ///
@@ -802,7 +777,7 @@ fn tool_environment(label: &str, programs: &[&str]) -> Result<Environment, Strin
     tool_environment_with(label, programs, &[])
 }
 
-fn tool_environment_with(
+pub(super) fn tool_environment_with(
     label: &str,
     programs: &[&str],
     inherited: &[(OsString, OsString)],

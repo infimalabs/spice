@@ -82,6 +82,11 @@ pub fn compile_language_reach(
                 &sources,
                 "the environment name ledger compares one global declaration/reference inventory",
             ),
+            GateId::AppWebTypecheck => exhaustive(
+                gate_id,
+                &sources,
+                "Trunk and Cargo may read tracked assets and compile-time inputs across the workspace",
+            ),
             GateId::MarkdownLinks
                 if sources
                     .iter()
