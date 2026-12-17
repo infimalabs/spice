@@ -1,32 +1,29 @@
-use super::{BTreeSet, Build, Html, relative, split_path};
+use super::{BTreeSet, Build, Html, relative};
 
 pub(super) fn collect(
     html: Html,
+    entry_dir: &str,
     config_dir: &str,
     build: &Build,
-    entry: &str,
-    enforce: bool,
-) -> Result<BTreeSet<String>, String> {
-    if enforce {
-        if let Some(asset) = html.executable_asset {
-            return Err(format!(
-                "Trunk entry {entry:?} uses unadmitted execution options for {asset:?}; use a separately trusted verifier"
-            ));
-        }
-        if let Some(output) = html.invalid_output {
-            return Err(format!(
-                "Trunk entry {entry:?} has a non-contained data-target-path {output:?}"
-            ));
-        }
-        if build.accept_invalid_certs {
-            return Err(format!("Trunk entry {entry:?} disables TLS verification"));
-        }
+    refusal: &mut Option<String>,
+) -> BTreeSet<String> {
+    if let Some(asset) = html.executable_asset {
+        refusal.get_or_insert_with(|| {
+            format!(
+                "uses unadmitted execution options for {asset:?}; use a separately trusted verifier"
+            )
+        });
     }
-    let (dir, _) = split_path(entry);
+    if let Some(output) = html.invalid_output {
+        refusal.get_or_insert_with(|| format!("has a non-contained data-target-path {output:?}"));
+    }
+    if build.accept_invalid_certs {
+        refusal.get_or_insert_with(|| "disables TLS verification".to_owned());
+    }
     let mut paths = html
         .assets
         .iter()
-        .filter_map(|href| relative(dir, href))
+        .filter_map(|href| relative(entry_dir, href))
         .collect::<BTreeSet<_>>();
     let config_inputs = build
         .pattern_params
@@ -36,20 +33,17 @@ pub(super) fn collect(
     for (directory, input) in html
         .trunk_inputs
         .iter()
-        .map(|p| (dir, p.as_str()))
+        .map(|p| (entry_dir, p.as_str()))
         .chain(config_inputs.map(|p| (config_dir, p)))
     {
         match relative(directory, input) {
             Some(path) => {
                 paths.insert(path);
             }
-            None if enforce => {
-                return Err(format!(
-                    "Trunk entry {entry:?} names a non-contained input {input:?}"
-                ));
+            None => {
+                refusal.get_or_insert_with(|| format!("names a non-contained input {input:?}"));
             }
-            None => {}
         }
     }
-    Ok(paths)
+    paths
 }

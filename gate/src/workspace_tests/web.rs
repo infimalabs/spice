@@ -50,30 +50,27 @@ fn select_web_checks(
     let all = changes.is_empty() || changes.iter().any(|change| workspace_authority(change));
     let mut checks = Vec::new();
     for app in apps {
-        let targets = targets(app, root, inventory)?;
-        let mut reached = all || reaches(app, &targets, root, inventory, changes);
-        if !reached
-            && let Some((root, inventory, apps)) = base
-            && let Some(previous) = apps.iter().find(|previous| previous.entry == app.entry)
+        if !all
+            && !reaches(app, root, inventory, changes)
+            && !base.is_some_and(|(root, inventory, apps)| {
+                apps.iter()
+                    .find(|previous| previous.entry == app.entry)
+                    .is_some_and(|previous| reaches(previous, root, inventory, changes))
+            })
         {
-            reached = reaches(
-                previous,
-                &self::targets(previous, root, inventory)?,
-                root,
-                inventory,
-                changes,
-            );
+            continue;
         }
-        if reached {
-            checks.push(WebCheck {
-                entry: app.entry.clone(),
-                config: app.config.clone(),
-                cargo: targets
-                    .into_iter()
-                    .map(|(rust, package, target)| clippy(rust, package, target))
-                    .collect(),
-            });
+        if let Some(reason) = &app.refusal {
+            return Err(entry_error(app, reason));
         }
+        checks.push(WebCheck {
+            entry: app.entry.clone(),
+            config: app.config.clone(),
+            cargo: targets(app, root, inventory)?
+                .into_iter()
+                .map(|(rust, package, target)| clippy(rust, package, target))
+                .collect(),
+        });
     }
     Ok(checks)
 }
@@ -98,16 +95,34 @@ fn targets<'a>(
     inventory: &'a Inventory,
 ) -> Result<Vec<WebTarget<'a>>, WorkspaceTestError> {
     app.rust.iter().map(|rust| {
-        let manifest = root.join(&rust.manifest);
-        let package = inventory.packages.iter().find(|package| package.root.join("Cargo.toml") == manifest)
+        let package = package_for(root, inventory, rust)
             .ok_or_else(|| entry_error(app, format!("{} is not a Cargo workspace member manifest", rust.manifest)))?;
         check_dependency_boundary(app, package, inventory)?;
-        let mut matching = package.declared_targets.iter().filter(|target| wasm_target(rust, target));
-        let target = matching.next().filter(|_| matching.next().is_none()).ok_or_else(|| {
+        let target = target_for(package, rust).ok_or_else(|| {
             entry_error(app, format!("{} has no unique WASM target for the Rust link; name a bin, example, or artifact", rust.manifest))
         })?;
         Ok((rust, package, target))
     }).collect()
+}
+
+fn package_for<'a>(
+    root: &Path,
+    inventory: &'a Inventory,
+    rust: &RustEntry,
+) -> Option<&'a PackageInventory> {
+    let manifest = root.join(&rust.manifest);
+    inventory
+        .packages
+        .iter()
+        .find(|package| package.root.join("Cargo.toml") == manifest)
+}
+
+fn target_for<'a>(package: &'a PackageInventory, rust: &RustEntry) -> Option<&'a TargetIdentity> {
+    let mut matching = package
+        .declared_targets
+        .iter()
+        .filter(|target| wasm_target(rust, target));
+    matching.next().filter(|_| matching.next().is_none())
 }
 
 fn check_dependency_boundary(
@@ -144,17 +159,23 @@ fn wasm_target(rust: &RustEntry, target: &TargetIdentity) -> bool {
     }
 }
 
-fn reaches(
-    app: &App,
-    targets: &[WebTarget<'_>],
-    root: &Path,
-    inventory: &Inventory,
-    changes: &[String],
-) -> bool {
+fn reaches(app: &App, root: &Path, inventory: &Inventory, changes: &[String]) -> bool {
     changes.iter().any(|path| app.reads(path))
-        || targets.iter().any(|(_, owner, target)| {
+        || app.rust.iter().any(|rust| {
+            let Some(owner) = package_for(root, inventory, rust) else {
+                // A missing member cannot supply metadata. Its named manifest
+                // and directory still matter if staged changes can repair it.
+                let manifest = Path::new(&rust.manifest);
+                return changes.iter().any(|change| {
+                    change == &rust.manifest
+                        || manifest.parent().is_some_and(|dir| {
+                            !dir.as_os_str().is_empty() && Path::new(change).starts_with(dir)
+                        })
+                });
+            };
+            let target = target_for(owner, rust);
             let mut seen = BTreeSet::new();
-            let mut pending = vec![*owner];
+            let mut pending = vec![owner];
             while let Some(package) = pending.pop() {
                 if !seen.insert(&package.id) {
                     continue;
@@ -181,7 +202,7 @@ fn cargo_input(
     change: &str,
     package: &PackageInventory,
     owner: &PackageInventory,
-    target: &TargetIdentity,
+    target: Option<&TargetIdentity>,
 ) -> bool {
     let path = root.join(change);
     if path == package.root.join("Cargo.toml") {
@@ -196,7 +217,7 @@ fn cargo_input(
                     kind,
                     "lib" | "rlib" | "cdylib" | "proc-macro" | "custom-build"
                 )
-            }) || (package.id == owner.id && *candidate == target)
+            }) || (package.id == owner.id && target.is_none_or(|target| *candidate == target))
         })
         .any(|candidate| {
             path == candidate.source

@@ -46,15 +46,26 @@ fn tracked_config_finds_the_entry_but_cannot_authorize_hooks() {
         "build:\n  target: dashboard.html\nhooks:\n  - command: untrusted\n",
     )
     .unwrap();
+    let apps = discover(fixture.path(), &paths).unwrap();
+    assert_eq!(apps[0].entry, "viz/dashboard.html");
     assert!(
-        discover(fixture.path(), &paths)
-            .unwrap_err()
-            .contains("Trunk entry \"viz/dashboard.html\" uses executable config")
+        apps[0]
+            .refusal
+            .as_deref()
+            .unwrap()
+            .contains("executable config")
     );
     fs::write(fixture.join(&paths[1]), "build:\n  target: missing.html\n").unwrap();
+    let apps = discover(fixture.path(), &paths).unwrap();
+    let missing = apps
+        .iter()
+        .find(|app| app.entry == "viz/missing.html")
+        .unwrap();
     assert!(
-        discover(fixture.path(), &paths)
-            .unwrap_err()
-            .contains("untracked entry \"viz/missing.html\"")
+        missing
+            .refusal
+            .as_deref()
+            .unwrap()
+            .contains("untracked entry")
     );
 }

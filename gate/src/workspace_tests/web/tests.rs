@@ -17,30 +17,32 @@ fn entry_assets_and_transitive_rust_select_only_the_affected_app() {
     });
     let inventory =
         inventory_from_metadata(serde_json::from_value(metadata).unwrap(), &root, false).unwrap();
-    let mut apps = [
-        App {
-            entry: "viz/dashboard.html".into(),
-            config: None,
-            assets: BTreeSet::from(["viz/theme.css".into()]),
-            rust: vec![RustEntry {
-                manifest: "viz/Cargo.toml".into(),
-                bin: Some("charts".into()),
-                ..RustEntry::default()
-            }],
-        },
-        App {
-            entry: "app/index.html".into(),
-            config: None,
-            assets: BTreeSet::new(),
-            rust: vec![RustEntry {
-                manifest: "app/Cargo.toml".into(),
-                ..RustEntry::default()
-            }],
-        },
-    ];
-    let changed = |source: &str| {
-        select_web_checks(&root, &inventory, None, &apps, &[source.to_owned()]).unwrap()
+    fs::write(entry("Cargo.toml"), "[workspace]\nmembers=[]\n").unwrap();
+    fs::write(entry("app/index.html"), "<link data-trunk rel=rust>").unwrap();
+    let write_viz = |bin: &str| {
+        fs::write(
+            entry("viz/dashboard.html"),
+            format!(
+                "<link data-trunk rel=rust data-bin={bin}><link data-trunk rel=css href=theme.css>"
+            ),
+        )
+        .unwrap();
     };
+    let mut paths = [
+        "Cargo.toml",
+        "app/Cargo.toml",
+        "app/index.html",
+        "viz/Cargo.toml",
+        "viz/dashboard.html",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let select = |apps: &[App], source: &str| {
+        select_web_checks(&root, &inventory, None, apps, &[source.to_owned()])
+    };
+    write_viz("charts");
+    let apps = crate::trunk::discover(&root, &paths).unwrap();
+    let changed = |source: &str| select(&apps, source).unwrap();
     for source in ["viz/theme.css", "units/src/lib.rs"] {
         let checks = changed(source);
         let [check] = checks.as_slice() else {
@@ -70,19 +72,35 @@ fn entry_assets_and_transitive_rust_select_only_the_affected_app() {
     assert_eq!(check.entry, "app/index.html");
     assert!(check.cargo[0].iter().any(|arg| arg == "--lib"));
     assert!(changed("guide.html").is_empty());
-    apps[0].rust[0].bin = Some("missing".into());
-    let refused = select_web_checks(
-        &root,
-        &inventory,
-        None,
-        &apps,
-        &["viz/dashboard.html".into()],
+    write_viz("missing");
+    let apps = crate::trunk::discover(&root, &paths).unwrap();
+    let checks = select(&apps, "app/index.html").unwrap();
+    let [check] = checks.as_slice() else {
+        panic!("only the console is affected by its entry edit")
+    };
+    assert_eq!(check.entry, "app/index.html");
+    for source in ["viz/dashboard.html", "units/src/lib.rs"] {
+        let refused = select(&apps, source).unwrap_err().to_string();
+        assert!(refused.contains("Trunk entry \"viz/dashboard.html\""));
+        assert!(refused.contains("no unique WASM target"));
+    }
+    fs::write(
+        entry("viz/Trunk.toml"),
+        "[build]\ntarget='dashboard.html'\n[[hooks]]\ncommand='untrusted'\n",
     )
-    .unwrap_err();
+    .unwrap();
+    paths.push("viz/Trunk.toml".into());
+    let apps = crate::trunk::discover(&root, &paths).unwrap();
+    let checks = select(&apps, "app/index.html").unwrap();
+    let [check] = checks.as_slice() else {
+        panic!("unaffected executable config must not block the console")
+    };
+    assert_eq!(check.entry, "app/index.html");
     assert!(
-        refused
+        select(&apps, "viz/theme.css")
+            .unwrap_err()
             .to_string()
-            .contains("Trunk entry \"viz/dashboard.html\"")
+            .contains("Trunk entry \"viz/dashboard.html\": uses executable config")
     );
 }
 

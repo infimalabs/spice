@@ -740,7 +740,7 @@ fn app_checks(
     };
     let base_apps = base
         .as_ref()
-        .map(|tree| crate::trunk::discover_base(tree.root(), tree.paths()))
+        .map(|tree| crate::trunk::discover(tree.root(), tree.paths()))
         .transpose()?;
     let base = base
         .as_ref()
