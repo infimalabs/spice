@@ -382,11 +382,11 @@ impl<'a> Selection<'a> {
 ///
 /// This is the only allocation policy in `board`. It derives completed
 /// dependencies from the same supplied head set and applies ordinary task and
-/// environment filters. A handoff to a peer ranks first; a handoff back to its
-/// prior author and a row the actor freed form the last-resort class. Effective
-/// priority and downstream weight follow, then the oldest topic origin, then
-/// the handle. Identical evidence always returns the same task regardless of
-/// slice order.
+/// environment filters. Eligible submitted Drafts rank first. Within a class,
+/// a handoff to a peer ranks first; a handoff back to its prior author and a
+/// row the actor freed rank last. Effective priority and downstream weight
+/// follow, then the oldest topic origin, then the handle. Identical evidence
+/// always returns the same task regardless of slice order.
 #[must_use]
 pub fn select<'a>(
     entries: &'a [Entry],
@@ -607,43 +607,27 @@ fn indexed_candidates<'a>(
 
 /// Index of the one candidate the allocator hands out first.
 ///
-/// Ordinary work outranks last-resort rows, and a handoff to an independent
-/// peer outranks ordinary work. Effective priority and downstream weight
-/// follow. In that group, rows whose wait since topic origin exceeds the
-/// policy's horizon are overdue and rank oldest first above any score;
-/// otherwise the claimant's `match_score` (higher first, absent zero), asked of
-/// every row in the group, decides. The tied rows then fall to the oldest topic
-/// origin, then the handle.
+/// Eligible submitted Drafts outrank other work. Within each class, a handoff
+/// to an independent peer outranks ordinary and last-resort work. Effective
+/// priority and downstream weight follow. Rows past the age horizon rank
+/// oldest first above any match score; otherwise the claimant's `match_score`
+/// (higher first, absent zero) decides. Ties go to the oldest topic origin,
+/// then the handle.
 fn choose(candidates: &[Selection<'_>], ranking: Ranking<'_>) -> Option<usize> {
-    let peer_class = candidates.iter().any(|candidate| !candidate.last_resort);
-    let handoff_class = candidates
-        .iter()
-        .any(|candidate| candidate.last_resort != peer_class && candidate.independent_handoff);
-    let effective_priority = candidates
-        .iter()
-        .filter(|candidate| {
-            candidate.last_resort != peer_class && candidate.independent_handoff == handoff_class
-        })
-        .map(|candidate| candidate.effective_priority)
-        .max()?;
-    let downstream_weight = candidates
-        .iter()
-        .filter(|candidate| {
-            candidate.last_resort != peer_class
-                && candidate.independent_handoff == handoff_class
-                && candidate.effective_priority == effective_priority
-        })
-        .map(|candidate| candidate.downstream_weight)
-        .max()?;
+    let group_key = |candidate: &Selection<'_>| {
+        (
+            candidate.entry.workflow().is_submitted_draft(),
+            !candidate.last_resort,
+            candidate.independent_handoff,
+            candidate.effective_priority,
+            candidate.downstream_weight,
+        )
+    };
+    let best_group = candidates.iter().map(group_key).max()?;
     let group = candidates
         .iter()
         .enumerate()
-        .filter(|(_, candidate)| {
-            candidate.last_resort != peer_class
-                && candidate.independent_handoff == handoff_class
-                && candidate.effective_priority == effective_priority
-                && candidate.downstream_weight == downstream_weight
-        })
+        .filter(|(_, candidate)| group_key(candidate) == best_group)
         .collect::<Vec<_>>();
     let overdue = |candidate: &Selection<'_>| {
         candidate.topic_origin_at.filter(|topic_origin_at| {
