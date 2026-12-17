@@ -4,7 +4,8 @@
 //! the judged phase: the same occupant, or a later occupant that resumed the
 //! same vendor session after a seat boundary or compaction. While the author
 //! lane is between seats the finding is held and judged again on the next
-//! reconcile; a renewal that starts another session never receives it.
+//! reconcile; a renewal that starts another session never receives it. A
+//! finding with no preceding phase completion has no feedback recipient.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -81,7 +82,11 @@ pub(super) fn reconcile(
             let Some(reviewed) = envelope.fact.read::<wire::body::TaskReviewed>() else {
                 continue;
             };
-            let FindingAuthors { authors, reviewer } = finding_authors(observed.facts(), *seq)?;
+            let Some(FindingAuthors { authors, reviewer }) =
+                finding_authors(observed.facts(), *seq)?
+            else {
+                continue;
+            };
             let mut held_author = false;
             for author in authors {
                 let feedback = match judge(
@@ -287,10 +292,11 @@ fn new_findings(facts: &bus::TaskFacts, cursor: Option<Seq>) -> CommandResult<BT
     Ok(findings)
 }
 
-/// The authors the snapshot recorded for the finding review at `review`.
-fn finding_authors(facts: &bus::TaskFacts, review: Seq) -> CommandResult<FindingAuthors> {
+/// The authors recorded for this review, if it judged a completed phase.
+fn finding_authors(facts: &bus::TaskFacts, review: Seq) -> CommandResult<Option<FindingAuthors>> {
     let fault = match facts.finding_authors(review) {
-        Some(Ok(authors)) => return Ok(authors),
+        Some(Ok(authors)) => return Ok(Some(authors)),
+        Some(Err(AuthorshipFault::ReviewUncompleted)) => return Ok(None),
         None => (
             "review-feedback::authors-missing",
             "a finding review has no recorded phase authors",
@@ -302,10 +308,6 @@ fn finding_authors(facts: &bus::TaskFacts, review: Seq) -> CommandResult<Finding
         Some(Err(AuthorshipFault::CompletionMismatched)) => (
             "review-feedback::author-mismatched",
             "task completion actor disagrees with its active claim lane",
-        ),
-        Some(Err(AuthorshipFault::ReviewUncompleted)) => (
-            "review-feedback::author-missing",
-            "review has no preceding completed phase author",
         ),
         Some(Err(AuthorshipFault::ReviewUnclaimed)) => (
             "review-feedback::reviewer-missing",

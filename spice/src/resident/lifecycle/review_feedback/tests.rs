@@ -106,6 +106,44 @@ fn finding_feedback_reaches_the_live_author_once_across_restart() {
 }
 
 #[test]
+fn startup_replays_findings_without_a_preceding_phase_completion() {
+    let fixture = LaunchFixture::new();
+    let authority = fixture.root.join("authority.sqlite3");
+    let bus = Bus::start(Journal::open(&authority).expect("feedback journal opens"))
+        .expect("feedback bus starts");
+    let (reviewer_lane, reviewer) = (uuid(20), uuid(21));
+    seat_reviewers(&bus, &fixture, reviewer_lane, reviewer, true);
+    let earlier = TaskStamp::for_micros(1_000).expect("earlier task stamp");
+    let at = now();
+    seed_task_claim(
+        &bus,
+        &earlier,
+        &reviewer_row(&fixture, reviewer_lane, reviewer),
+        fixture.epoch,
+        shifted(at, -60),
+        shifted(at, 3_600),
+        shifted(at, 7_200),
+    );
+    complete_review(&bus, &earlier, reviewer_lane, wire::body::Verdict::Finding);
+    let unaddressed = finding_seq(&bus);
+
+    let task = claimed_task(&bus, &fixture);
+    complete_author_phase(&bus, &task);
+    claim_review(&bus, fixture.epoch, &task, reviewer_lane, reviewer);
+    complete_review(&bus, &task, reviewer_lane, wire::body::Verdict::Finding);
+
+    bus.shutdown().expect("feedback bus stops");
+    let reopened = Bus::start(Journal::open(&authority).expect("feedback journal reopens"))
+        .expect("feedback bus restarts");
+    let mut held = BTreeSet::new();
+    assert!(feedback_pass(&reopened, &fixture, None, &mut held));
+    assert!(!held.contains(&unaddressed));
+    assert_eq!(pending_feedback(&reopened, fixture.lane), 1);
+    assert_eq!(pending_feedback(&reopened, reviewer_lane), 0);
+    reopened.shutdown().expect("restarted feedback bus stops");
+}
+
+#[test]
 fn a_shared_finding_reaches_each_author_once_including_prior_delivery() {
     use wire::body::{RoundParticipant, SourceBoundary, TaskCompletionStatus, TaskRoundCompleted};
 
@@ -554,7 +592,7 @@ fn session(
 
 fn complete_author_phase(bus: &Bus, task: &TaskStamp) {
     let snapshot = bus.task_snapshot().expect("author snapshot reads");
-    let heads = &snapshot.tasks()[0];
+    let heads = snapshot.task_heads(task).expect("author task");
     let claim = heads
         .latest_claim()
         .map(|held| held.claim())
@@ -659,7 +697,7 @@ fn claim_review(
 
 fn complete_review(bus: &Bus, task: &TaskStamp, lane: CanonicalUuid, verdict: wire::body::Verdict) {
     let snapshot = bus.task_snapshot().expect("review snapshot reads");
-    let heads = &snapshot.tasks()[0];
+    let heads = snapshot.task_heads(task).expect("reviewed task");
     let claim = heads
         .latest_claim()
         .map(|held| held.claim())
@@ -729,5 +767,8 @@ fn shifted(at: wire::Instant, seconds: i64) -> wire::Instant {
 }
 
 fn committed(outcome: CommitOutcome) {
-    assert!(matches!(outcome, CommitOutcome::Committed(_)));
+    assert!(
+        matches!(outcome, CommitOutcome::Committed(_)),
+        "{outcome:?}"
+    );
 }
