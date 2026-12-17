@@ -99,7 +99,7 @@ fn capture_recovery_follows_the_outgoing_claim_not_the_newest_claim() {
         original,
         &task.born().expect("original task has a birth stamp")
     );
-    assert_eq!(capture, old);
+    assert!(matches!(capture, holder_work::ExactCapture::Failed(capture) if capture == old));
     assert!(matches!(
         holder_work::explicit_capture(&ready, entry, old.claimed),
         Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-not-retained"
@@ -193,10 +193,44 @@ fn parked_work_from_an_older_lapse_waits_for_its_exact_replay() {
     assert!(matches!(holder_work::parked_for_claim(&view, entry),
         Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-ambiguous"
     ));
-    record_claim(&bus, epoch, &seats[2], row, Some(lapse));
-    assert_eq!(
-        at(&board(&bus, epoch, oldest), &task).parked_commits,
-        Some(other)
+    let destination = add(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "JOIN-parked02",
+        "Recover a selected parked snapshot",
+        Some("todo"),
+    );
+    settle_capture_source(&bus, epoch, &task);
+    let ready = validated_snapshot(&bus, None, Actor::Spice).expect("read after settlement");
+    let visible = at(&ready.answer, &task);
+    let [first, second] = visible.parked_handoffs.as_slice() else {
+        panic!("both parked snapshots are independently visible");
+    };
+    assert_eq!((first.lapse, first.source.lane), (lapse, seats[0].lane));
+    assert_eq!(second.source.lane, seats[1].lane);
+    let destination_row = at(&ready.answer, &destination);
+    let entry = ready
+        .entries
+        .iter()
+        .find(|entry| entry.born() == &destination_row.statement.body.born)
+        .expect("destination is ready");
+    let (source, chosen) = holder_work::explicit_capture(&ready, entry, first.lapse)
+        .expect("choose the original parked snapshot after settlement");
+    assert_eq!(source, &visible.statement.body.born);
+    assert!(matches!(chosen, holder_work::ExactCapture::Parked(snapshot) if snapshot == &selected));
+    record_claim(&bus, epoch, &seats[2], destination_row, Some(first.lapse));
+    let after = validated_snapshot(&bus, None, Actor::Spice).expect("read after recovery");
+    assert!(
+        matches!(holder_work::explicit_capture(&after, entry, first.lapse),
+            Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-not-retained"
+        )
+    );
+    assert_eq!(at(&after.answer, &task).parked_handoffs, [*second]);
+    assert!(
+        matches!(holder_work::explicit_capture(&after, entry, second.lapse),
+            Ok((_, holder_work::ExactCapture::Parked(snapshot))) if snapshot == &other
+        )
     );
     clean(&root, bus);
 }

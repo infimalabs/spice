@@ -50,11 +50,12 @@ joins or leaves.
 Leave the outgoing worktree intact and repair the capture failure. From a
 different clean lane, `spice task capture HANDLE` retries a single failed
 handoff to the original task if it is still ready for execution. To select
-one of several captures, or recover from a settled task, take the lapse code
-from `spice task show SOURCE --full` and run
-`spice task capture DEST --from-handoff LAPSE`. The destination must be a
-ready execution task with no work from another transfer. Only an admitted
-claim clears the selected reservation; a refusal clears none.
+one of several captures, restore a specific parked snapshot, or recover
+from a settled task, take the lapse code from `spice task show SOURCE --full`
+and run `spice task capture DEST --from-handoff LAPSE`. The destination must
+be a ready execution task in a clean worktree; the command never combines
+transfers. Only an admitted claim consumes the selected lapse and clears
+its reservation if it has one. A refusal leaves every capture intact.
 
 ## Landing refusals
 

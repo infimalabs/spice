@@ -1,6 +1,6 @@
 use super::*;
 mod preparation;
-use preparation::{prepare_named_work, rollback_claim};
+use preparation::{RetainedWork, prepare_named_work, rollback_claim};
 
 /// One decided claim and the board snapshot it was decided against.
 ///
@@ -1183,10 +1183,10 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     selected: &Entry,
     possession: Possession,
 ) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
-    let parked = holder_work::parked_for_claim(snapshot, selected)?;
     let Some(resident) = repository else {
         if matches!(possession, Possession::Handoff(_))
-            || parked.as_ref().is_some_and(|(lapse, _)| lapse.is_some())
+            || holder_work::parked_for_claim(snapshot, selected)?
+                .is_some_and(|(lapse, _)| lapse.is_some())
             || !holder_work::task_captures(snapshot, selected).is_empty()
         {
             return Err(holder_work::handoff_refusal(
@@ -1198,18 +1198,11 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     let lane = task_repository(snapshot, command, &resident)?;
     let (destination, _) = claim_residency(command)?;
     holder_work::guard_destination(snapshot, destination, lane.worktree_root())?;
-    let retry = match possession {
-        Possession::Handoff(lapse) => Some((
-            lapse,
-            holder_work::explicit_source(resident, snapshot, selected, lapse)?,
-        )),
-        _ => holder_work::retry_source(resident, snapshot, selected)?,
-    };
-    let recovered_capture = retry
-        .as_ref()
-        .map(|(lapse, _)| *lapse)
-        .or_else(|| parked.as_ref().and_then(|(lapse, _)| *lapse));
-    let parked = parked.map(|(_, parked)| parked);
+    let RetainedWork {
+        lapse: recovered_capture,
+        parked,
+        retry,
+    } = RetainedWork::resolve(resident, snapshot, selected, possession)?;
     // Capture adopts loose commits only into implementation; a planning
     // deliverable takes the allocator's clean boundary instead.
     let planning_capture = possession == Possession::Capture
@@ -1230,7 +1223,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
         snapshot,
         selected,
         possession,
-        retry.map(|(_, source)| source),
+        retry,
         parked,
         planning_capture,
     )?;

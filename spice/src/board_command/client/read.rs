@@ -580,7 +580,7 @@ pub(in crate::board_command) fn task_show_bounded(
     let environment = board.environment();
     let mut lines = task_header_lines(board, task);
     lines.extend(invitation_lines(board, task));
-    lines.extend(handoff_failure_lines(task));
+    lines.extend(handoff_lines(task));
     lines.extend(
         task.design_standing()
             .map(|standing| format!("standing {standing}")),
@@ -955,7 +955,7 @@ fn claim_context_lines(task: &BoardTask) -> Vec<String> {
     lines
 }
 
-fn handoff_failure_lines(task: &BoardTask) -> Vec<String> {
+fn handoff_lines(task: &BoardTask) -> Vec<String> {
     let mut lines = task
         .capture_failures
         .iter()
@@ -974,7 +974,17 @@ fn handoff_failure_lines(task: &BoardTask) -> Vec<String> {
             )
         })
         .collect::<Vec<_>>();
-    if lines.len() == 1 && task.parked_commits.is_none() && task.workflow.body.status.is_pending() {
+    lines.extend(task.parked_handoffs.iter().map(|handoff| {
+        format!(
+            "handoff {}: parked snapshot from claim {} (lane {})",
+            handoff.lapse, handoff.source.claimed, handoff.source.lane,
+        )
+    }));
+    if task.capture_failures.len() == 1
+        && task.parked_handoffs.is_empty()
+        && task.parked_commits.is_none()
+        && task.workflow.body.status.is_pending()
+    {
         lines.push(format!(
             "handoff retry from a different clean lane after repairing the source: {}",
             crate::board_command::parked_restore(&task.statement.body.handle)

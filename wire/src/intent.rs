@@ -45,10 +45,11 @@ pub use board::{
     TaskClaimContext, TaskDetail, TaskDetailAnswer, TaskDetailClosure, TaskDetailDeletion,
     TaskDetailDisposition, TaskDetailOrigin, TaskDetailPass, TaskDetailPost, TaskDetailReview,
     TaskDetailStep, TaskGitContext, TaskGitContextKind, TaskHistoryCursor, TaskHistoryPage,
-    TaskLifecycleKind, TaskRelationEdge, TaskRelationFrontier, TaskRelationKind, TaskRelationNode,
-    TaskRelationNodeRef, TaskRelationTruncation, TaskRelations, TaskRelationsAnswer, TaskStep,
-    TaskTimeline, TaskTimelineAnswer, TaskTimelineEntry, TaskTimelineEvent, TaskTranscriptRecovery,
-    TextAnswer, Unallocated, is_open_design, released_construction_root,
+    TaskLifecycleKind, TaskParkedHandoff, TaskRelationEdge, TaskRelationFrontier, TaskRelationKind,
+    TaskRelationNode, TaskRelationNodeRef, TaskRelationTruncation, TaskRelations,
+    TaskRelationsAnswer, TaskStep, TaskTimeline, TaskTimelineAnswer, TaskTimelineEntry,
+    TaskTimelineEvent, TaskTranscriptRecovery, TextAnswer, Unallocated, is_open_design,
+    released_construction_root,
 };
 pub use jobs::{
     KeptJob, LaneJobAnswer, LaneJobCatalog, LaneJobPhase, LaneJobRef, LaneJobScope, LaneJobsAnswer,
