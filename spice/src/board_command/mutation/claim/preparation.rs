@@ -20,6 +20,34 @@ pub(super) enum Preparation {
 }
 
 impl Preparation {
+    pub(super) fn steal(
+        displaced: Option<holder_work::Source>,
+        retry: Option<holder_work::Source>,
+        parked: Option<body::TaskParkedCommits>,
+        selected: &Entry,
+    ) -> Result<Self, Outcome<CommandAnswer>> {
+        if let Some(source) = displaced {
+            if retry.is_some() || parked.is_some() {
+                return Err(holder_work::ambiguous_handoff(format!(
+                    "{} has retained work as well as an active outgoing claim",
+                    selected.handle(),
+                )));
+            }
+            return Ok(Self::Carry {
+                source,
+                adopt_if_clean: true,
+            });
+        }
+        Ok(match retry {
+            Some(source) => Self::Carry {
+                source,
+                adopt_if_clean: false,
+            },
+            None if parked.is_some() => Self::Task(parked),
+            None => Self::Adopt,
+        })
+    }
+
     pub(super) fn run(
         self,
         lane: &Repository,

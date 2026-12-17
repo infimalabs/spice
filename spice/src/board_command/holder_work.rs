@@ -72,6 +72,49 @@ pub(super) fn guard_destination(
     Ok(())
 }
 
+type ParkedChoice = (Option<Seq>, body::TaskParkedCommits);
+
+/// Select one transfer without treating older unreceipted facts as new work.
+pub(super) fn parked_choice(
+    facts: &bus::TaskFacts,
+    task: &TaskStamp,
+    latest: Option<Seq>,
+) -> Result<Option<ParkedChoice>, ()> {
+    let legacy = latest.and_then(|head| {
+        let fact = &facts.at(head)?.fact;
+        if let Some(freed) = fact.read::<body::ClaimFreed>() {
+            return freed.parked;
+        }
+        let lapsed = fact.read::<body::ClaimLapsed>()?;
+        if lapsed.capture_source.is_some() {
+            return None;
+        }
+        lapsed.parked
+    });
+    match (facts.parked_captures(task), legacy) {
+        ([], legacy) => Ok(legacy.map(|parked| (None, parked))),
+        ([(lapse, parked)], None) => Ok(Some((Some(*lapse), parked.clone()))),
+        _ => Err(()),
+    }
+}
+
+pub(super) fn parked_for_claim(
+    snapshot: &ValidatedSnapshot,
+    selected: &Entry,
+) -> Result<Option<ParkedChoice>, Outcome<CommandAnswer>> {
+    parked_choice(
+        &snapshot.facts,
+        selected.born(),
+        selected.latest_claim().map(|held| held.claim().fact),
+    )
+    .map_err(|()| {
+        ambiguous_handoff(format!(
+            "{} has multiple parked captures",
+            selected.handle()
+        ))
+    })
+}
+
 pub(super) fn task_captures<'a>(
     snapshot: &'a ValidatedSnapshot,
     selected: &Entry,
@@ -94,7 +137,7 @@ pub(super) fn select_retry<'a>(
             )));
         }
     };
-    if task_parked_commits(snapshot, selected.born()).is_some() {
+    if parked_for_claim(snapshot, selected)?.is_some() {
         return Err(ambiguous_handoff(format!(
             "{} has both parked work and an unresolved failed capture",
             selected.handle(),

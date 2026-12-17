@@ -777,7 +777,7 @@ pub struct ClaimWon {
         deserialize_with = "crate::optional::present"
     )]
     pub recovery: Option<String>,
-    /// Exact lapse fact whose failed capture this claim successfully retried.
+    /// Exact lapse fact whose captured work this claim transferred.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -914,7 +914,7 @@ pub struct ClaimLapsed {
         deserialize_with = "crate::optional::present"
     )]
     pub capture_failure: Option<TaskCaptureFailure>,
-    /// Original holder whose work the failed capture left untouched.
+    /// Original holder whose work was parked or could not be captured.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -923,7 +923,7 @@ pub struct ClaimLapsed {
     pub capture_source: Option<TaskCaptureSource>,
 }
 
-/// The original claim and lane a failed capture belongs to.
+/// The original claim and lane a capture belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskCaptureSource {

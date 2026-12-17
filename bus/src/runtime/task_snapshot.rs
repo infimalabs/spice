@@ -253,6 +253,7 @@ struct Indexes {
     >,
     capture_failures:
         Arc<HashMap<journal::crossing::TaskStamp, Vec<journal::crossing::intent::TaskCapture>>>,
+    parked_captures: Arc<captures::ParkedCaptures>,
     held_lanes: HashSet<journal::crossing::CanonicalUuid>,
     parked_lanes: HashMap<journal::crossing::CanonicalUuid, journal::crossing::body::LanePark>,
     /// Each lane's newest line-arm fact. `None` means its body was unreadable

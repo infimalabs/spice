@@ -1,6 +1,6 @@
 use super::*;
 mod preparation;
-use preparation::{Preparation, displaced_holder};
+use preparation::Preparation;
 
 /// One decided claim and the board snapshot it was decided against.
 ///
@@ -1175,19 +1175,6 @@ pub(in crate::board_command) struct ClaimGit {
     prepared: Option<spice::task_git::ClaimPreparation>,
 }
 
-/// Commits and dirty work the task's latest release parked for its next claim.
-pub(in crate::board_command) fn task_parked_commits<'a>(
-    snapshot: &'a ValidatedSnapshot,
-    task: &TaskStamp,
-) -> Option<&'a wire::body::TaskParkedCommits> {
-    snapshot
-        .answer
-        .tasks
-        .iter()
-        .find(|row| row.statement.body.born == *task)
-        .and_then(|row| row.parked_commits.as_ref())
-}
-
 pub(in crate::board_command) fn claim_git_boundary<'a>(
     repository: Option<Host<'a>>,
     snapshot: &ValidatedSnapshot,
@@ -1195,10 +1182,13 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     selected: &Entry,
     possession: Possession,
 ) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
+    let parked = holder_work::parked_for_claim(snapshot, selected)?;
     let Some(resident) = repository else {
-        if !holder_work::task_captures(snapshot, selected).is_empty() {
+        if parked.as_ref().is_some_and(|(lapse, _)| lapse.is_some())
+            || !holder_work::task_captures(snapshot, selected).is_empty()
+        {
             return Err(holder_work::handoff_refusal(
-                "no repository is available to retry the outgoing lane's capture".to_owned(),
+                "no repository is available to transfer the outgoing lane's capture".to_owned(),
             ));
         }
         return Ok(None);
@@ -1207,8 +1197,11 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     let (destination, _) = claim_residency(command)?;
     holder_work::guard_destination(snapshot, destination, lane.worktree_root())?;
     let retry = holder_work::retry_source(resident, snapshot, selected)?;
-    let recovered_capture = retry.as_ref().map(|(lapse, _)| *lapse);
-    let parked = task_parked_commits(snapshot, selected.born());
+    let recovered_capture = retry
+        .as_ref()
+        .map(|(lapse, _)| *lapse)
+        .or_else(|| parked.as_ref().and_then(|(lapse, _)| *lapse));
+    let parked = parked.map(|(_, parked)| parked);
     // Capture adopts loose commits only into implementation; a planning
     // deliverable takes the allocator's clean boundary instead.
     let planning_capture = possession == Possession::Capture
@@ -1216,28 +1209,12 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
         && retry.is_none()
         && planning::planning_deliverable(selected);
     let preparation = match possession {
-        Possession::Steal => match displaced_holder(resident, snapshot, selected)? {
-            Some(source) => {
-                if retry.is_some() || parked.is_some() {
-                    return Err(holder_work::ambiguous_handoff(format!(
-                        "{} has retained work as well as an active outgoing claim",
-                        selected.handle(),
-                    )));
-                }
-                Preparation::Carry {
-                    source,
-                    adopt_if_clean: true,
-                }
-            }
-            None => match retry {
-                Some((_, source)) => Preparation::Carry {
-                    source,
-                    adopt_if_clean: false,
-                },
-                None if parked.is_some() => Preparation::Task(parked.cloned()),
-                None => Preparation::Adopt,
-            },
-        },
+        Possession::Steal => Preparation::steal(
+            preparation::displaced_holder(resident, snapshot, selected)?,
+            retry.map(|(_, source)| source),
+            parked,
+            selected,
+        )?,
         Possession::Next | Possession::Capture | Possession::Join => match retry {
             Some((_, source)) => Preparation::Carry {
                 source,
@@ -1246,7 +1223,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             None if possession == Possession::Capture && parked.is_none() && !planning_capture => {
                 Preparation::Adopt
             }
-            None => Preparation::Task(parked.cloned()),
+            None => Preparation::Task(parked),
         },
         Possession::Recover | Possession::RecoverSteal => {
             return recovered_claim_git(
@@ -1254,7 +1231,7 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
                 command,
                 selected,
                 possession,
-                retry.is_some(),
+                retry.is_some() || parked.is_some(),
             );
         }
     };
@@ -1278,15 +1255,14 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             .map_err(task_git_outcome),
     }
 }
-
 fn recovered_claim_git(
     lane: Host<'_>,
     command: &wire::AdmittedCommand,
     selected: &Entry,
     possession: Possession,
-    retry_capture: bool,
+    retained_work: bool,
 ) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
-    if retry_capture {
+    if retained_work {
         return Err(holder_work::handoff_refusal(
             "the task has an unresolved capture from its former lane".to_owned(),
         ));

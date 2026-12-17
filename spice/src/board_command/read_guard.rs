@@ -233,15 +233,17 @@ impl TaskProjection<'_> {
         let completion = positioned(heads.completion());
         let claims = board_claims(heads);
         let latest = claims.last().map(|held| &held.claim);
-        let ended = latest.and_then(|head| self.facts.at(head.position));
-        let freed = ended.and_then(|envelope| envelope.fact.read::<body::ClaimFreed>());
-        let explicit_release = freed.is_some();
-        let parked_commits = match freed {
-            Some(freed) => freed.parked,
-            None => ended
-                .and_then(|envelope| envelope.fact.read::<body::ClaimLapsed>())
-                .and_then(|lapsed| lapsed.parked),
-        };
+        let explicit_release = latest
+            .and_then(|head| self.facts.at(head.position))
+            .is_some_and(|envelope| envelope.fact.read::<body::ClaimFreed>().is_some());
+        let parked_commits = holder_work::parked_choice(
+            self.facts,
+            &statement.body.born,
+            latest.map(|head| head.position),
+        )
+        .ok()
+        .flatten()
+        .map(|(_, parked)| parked);
         let capture_failures = self.facts.capture_failures(&statement.body.born).to_vec();
         let phase_handoff = phase_handoff(self.facts, heads)?;
         let claim_context = current_claim_context(

@@ -34,7 +34,7 @@ pub(super) use claim::{ClaimPlan, claim_git_boundary, claim_grant, claim_plan, c
 use claim::{PreparedClaim, claim_room, prepare_capture_claim};
 pub(super) use claim::{
     claim_activation_next_action, claim_lease, claim_source_boundary, claim_win, mint_claim,
-    named_claim_ineligible, refuse_held_design, task_parked_commits,
+    named_claim_ineligible, refuse_held_design,
 };
 pub(super) use edit::task_edit;
 pub(crate) use invite::task_invite;

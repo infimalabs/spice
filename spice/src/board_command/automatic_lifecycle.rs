@@ -160,8 +160,12 @@ pub(in crate::board_command) fn stage_automatic(
     let lane_repository = lane_repository(repository, &row.worktree)?;
     holder_work::guard_destination(snapshot, seat.lane, lane_repository.worktree_root())?;
     let retry = holder_work::retry_source(repository, snapshot, selected)?;
-    let recovered_capture = retry.as_ref().map(|(lapse, _)| *lapse);
-    let parked = task_parked_commits(snapshot, selected.born()).cloned();
+    let parked = holder_work::parked_for_claim(snapshot, selected)?;
+    let recovered_capture = retry
+        .as_ref()
+        .map(|(lapse, _)| *lapse)
+        .or_else(|| parked.as_ref().and_then(|(lapse, _)| *lapse));
+    let parked = parked.map(|(_, parked)| parked);
     let key = format!("{:?}", (lane_repository.worktree_root(), &parked, &retry));
     let ambient = repository.ambient.clone();
     let git = remote_step::step(repository.remote, key, None, move || {
