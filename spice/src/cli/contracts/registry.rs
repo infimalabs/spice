@@ -590,7 +590,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
         ["task", "capture"],
         "task capture [HANDLE] [--title TITLE] [--pitch TEXT] [--topic TOPIC] \
          [--origin ORIGIN] [--description DESCRIPTION] [--term TERM...] \
-         [--steal] [--restore]",
+         [--steal] [--restore] [--from-handoff LAPSE]",
         PrincipalOrLane,
         Command => DirectOrCommitted,
         [ClaimWon],

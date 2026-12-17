@@ -41,7 +41,10 @@ pub(in super::super) fn win_named(
             residency(&available, seat),
         ],
         &ClaimWin {
-            recovery: rule.as_str().starts_with("recover").then(|| "0".repeat(40)),
+            recovery: rule
+                .as_str()
+                .starts_with("recover")
+                .then(|| ClaimRecovery::Sealed("0".repeat(40))),
             rule,
         },
     )

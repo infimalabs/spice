@@ -75,8 +75,42 @@ fn capture_recovery_follows_the_outgoing_claim_not_the_newest_claim() {
     assert!(matches!(holder_work::select_retry(&before_retry, entry),
         Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-ambiguous"
     ));
-    record_claim(&bus, epoch, &seats[3], row, Some(old.lapse));
+    let destination = add(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "JOIN-recovery",
+        "Recover one interrupted task's work",
+        Some("todo"),
+    );
+    lapse_claim_carrying(&bus, epoch, &seats[2], &task, None);
+    settle_capture_source(&bus, epoch, &task);
+    let ready = validated_snapshot(&bus, None, Actor::Spice).expect("read after settlement");
+    let destination_row = at(&ready.answer, &destination);
+    assert!(!at(&ready.answer, &task).workflow.body.status.is_pending());
+    let entry = ready
+        .entries
+        .iter()
+        .find(|entry| entry.born() == &destination_row.statement.body.born)
+        .expect("destination is ready");
+    let (original, capture) =
+        holder_work::explicit_capture(&ready, entry, old.lapse).expect("choose the old source");
+    assert_eq!(
+        original,
+        &task.born().expect("original task has a birth stamp")
+    );
+    assert_eq!(capture, old);
+    assert!(matches!(
+        holder_work::explicit_capture(&ready, entry, old.claimed),
+        Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-not-retained"
+    ));
+
+    record_claim(&bus, epoch, &seats[3], destination_row, Some(old.lapse));
     let after = validated_snapshot(&bus, None, Actor::Spice).expect("board reads after retry");
+    assert!(matches!(
+        holder_work::explicit_capture(&after, entry, old.lapse),
+        Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-not-retained"
+    ));
     let row = at(&after.answer, &task);
     let [remaining] = row.capture_failures.as_slice() else {
         panic!("only the other claim's failure remains");
@@ -85,6 +119,22 @@ fn capture_recovery_follows_the_outgoing_claim_not_the_newest_claim() {
     assert!(holder_work::guard_destination(&after, seats[1].lane, &unrelated).is_err());
     assert!(holder_work::guard_destination(&after, seats[0].lane, &source).is_ok());
     clean(&root, bus);
+}
+
+fn settle_capture_source(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) {
+    let visible = board(bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_committed(issue(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskClose,
+        transition_witnesses(at(&visible, task)),
+        &TaskClose {
+            task: task.clone(),
+            validation: "settled without the interrupted work".to_owned(),
+            force_claimed: false,
+        },
+    ));
 }
 
 #[test]

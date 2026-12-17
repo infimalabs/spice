@@ -149,8 +149,6 @@ pub(in crate::board_command) use completion::completion_plan_for_test;
 use completion::{client_done, client_review};
 mod submission;
 #[cfg(test)]
-pub(super) use submission::CAPTURE_CREATION_FIELDS;
-#[cfg(test)]
 pub(in crate::board_command) use submission::append_preparation_witnesses;
 pub(in crate::board_command) use submission::mutate_from_board;
 pub(super) use submission::mutation_read;
