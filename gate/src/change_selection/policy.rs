@@ -44,6 +44,8 @@ pub struct ChangeSelectionPolicyInputs<'a> {
     pub magic_suffixes: Option<&'a [String]>,
     /// Optional repository package roots.
     pub package_roots: &'a [String],
+    /// Exact manifests of workspace members reported by Cargo for this tree.
+    pub cargo_member_manifests: &'a [String],
     /// Exact Rust modules reached by Cargo compile-time targets.
     pub declared_rust_sources: &'a [String],
     /// Optional generated-path selectors.
@@ -66,6 +68,7 @@ pub struct ChangeSelectionPolicy {
     complexity_suffixes: Vec<String>,
     magic_suffixes: Vec<String>,
     package_roots: Vec<String>,
+    cargo_member_manifests: Vec<String>,
     declared_rust_sources: Vec<String>,
     web_inputs: BTreeSet<String>,
     generated_paths: Vec<String>,
@@ -107,6 +110,10 @@ impl ChangeSelectionPolicy {
             complexity_suffixes,
             magic_suffixes,
             package_roots: selectors("policy.package_roots", inputs.package_roots)?,
+            cargo_member_manifests: exact_paths(
+                "Cargo member manifest",
+                inputs.cargo_member_manifests,
+            )?,
             declared_rust_sources: exact_paths(
                 "declared Cargo Rust source",
                 inputs.declared_rust_sources,
@@ -199,7 +206,10 @@ impl ChangeSelectionPolicy {
                 "{path:?} is Rust source outside every compiled workspace root"
             )));
         }
-        if cargo_manifest(path) && self.rust_workspace() && !self.workspace_manifest(path) {
+        if cargo_manifest(path)
+            && self.rust_workspace()
+            && !contains_exact(&self.cargo_member_manifests, path)
+        {
             return Err(ChangeSelectionError::new(format!(
                 "{path:?} is a package manifest outside every compiled workspace root"
             )));
@@ -446,22 +456,6 @@ impl ChangeSelectionPolicy {
         }
         false
     }
-
-    fn workspace_manifest(&self, path: &str) -> bool {
-        let Some(root) = path.strip_suffix("/Cargo.toml") else {
-            return path == "Cargo.toml";
-        };
-        let prefix = format!("{root}/");
-        self.tracked_sources.iter().any(|source| {
-            source
-                .strip_prefix(&prefix)
-                .is_some_and(compiled_package_source)
-        })
-    }
-}
-
-fn compiled_package_source(path: &str) -> bool {
-    compiled_package_root(path).is_some()
 }
 
 fn compiled_package_root(path: &str) -> Option<&str> {
@@ -641,6 +635,7 @@ mod tests {
             complexity_suffixes: Some(&suffixes),
             magic_suffixes: Some(&suffixes),
             package_roots: &[],
+            cargo_member_manifests: &[],
             declared_rust_sources: &declared,
             generated_paths: &[],
             test_paths: &[],
@@ -686,6 +681,7 @@ mod tests {
             complexity_suffixes: Some(&suffixes),
             magic_suffixes: Some(&suffixes),
             package_roots: &[],
+            cargo_member_manifests: &[],
             declared_rust_sources: &[],
             generated_paths: &[],
             test_paths: &[],
@@ -717,6 +713,7 @@ mod tests {
             complexity_suffixes: Some(&suffixes),
             magic_suffixes: Some(&suffixes),
             package_roots: &[],
+            cargo_member_manifests: &[],
             declared_rust_sources: &[],
             generated_paths: &[],
             test_paths: &[],
@@ -769,6 +766,7 @@ mod tests {
             complexity_suffixes: Some(&suffixes),
             magic_suffixes: Some(&suffixes),
             package_roots: &[],
+            cargo_member_manifests: &[],
             declared_rust_sources: &[],
             generated_paths: &generated,
             test_paths: &[],
@@ -816,6 +814,38 @@ mod tests {
                 .expect("removed generated path"),
             [GateId::LocalPaths, GateId::MarkdownLinks]
         );
+    }
+
+    #[test]
+    fn member_manifest_edits_use_cargo_membership_not_target_layout() {
+        let tracked = [
+            "Cargo.toml",
+            "checkout/Cargo.toml",
+            "examples/probe.rs",
+            "unregistered/Cargo.toml",
+            "unregistered/src/lib.rs",
+        ]
+        .map(str::to_owned);
+        let policy = ChangeSelectionPolicy::new(ChangeSelectionPolicyInputs {
+            tracked_sources: &tracked,
+            policy_authorities: &[],
+            configured: false,
+            rules: &rules(),
+            file_shape_suffixes: None,
+            complexity_suffixes: None,
+            magic_suffixes: None,
+            package_roots: &[],
+            cargo_member_manifests: &tracked[1..2],
+            declared_rust_sources: &[],
+            generated_paths: &[],
+            test_paths: &[],
+        })
+        .expect("selection policy");
+        let gates = policy
+            .gates_for_path("checkout/Cargo.toml")
+            .expect("Cargo member with a target outside checkout");
+        assert!(gates.contains(&GateId::RustTypecheck));
+        assert!(policy.gates_for_path("unregistered/Cargo.toml").is_err());
     }
 
     fn rules() -> crate::policy::Policy {

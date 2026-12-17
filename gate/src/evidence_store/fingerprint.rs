@@ -619,6 +619,7 @@ mod tests {
             complexity_suffixes: Some(&suffixes),
             magic_suffixes: Some(&suffixes),
             package_roots: &[],
+            cargo_member_manifests: &[],
             declared_rust_sources: &[],
             generated_paths: &[],
             test_paths: &["tests".to_owned()],
