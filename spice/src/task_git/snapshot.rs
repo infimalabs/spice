@@ -8,6 +8,7 @@ use wire::intent::TransplantConflict;
 
 mod index;
 mod started;
+pub(super) use index::ReplayIndex;
 pub(super) use started::Started;
 
 /// Original index bytes are kept separately only until release admission settles.
@@ -91,23 +92,30 @@ fn require_no_replay(root: Worktree<'_>) -> Result<(), Error> {
     }
 }
 
-pub(super) fn capture(root: Worktree<'_>, head: &str) -> Result<Option<Captured>, Error> {
-    if dirty_paths(root)?.is_empty() {
-        return Ok(None);
-    }
+fn scratch_index(root: Worktree<'_>) -> Result<PathBuf, Error> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = format!(
         "spice-task-snapshot-index-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed),
     );
-    let build = git_state_path(root, &name)?;
+    git_state_path(root, &name)
+}
+
+pub(super) fn capture(root: Worktree<'_>, head: &str) -> Result<Option<Captured>, Error> {
+    if dirty_paths(root)?.is_empty() {
+        return Ok(None);
+    }
+    let build = scratch_index(root)?;
     let saved = build.with_extension("original");
     let index = git_state_path(root, "index")?;
     let original = match fs::copy(&index, &saved) {
         Ok(_) => Some(saved),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(filesystem_fault("save release index", &saved, error)),
+        Err(error) => {
+            let _ = fs::remove_file(&saved);
+            return Err(filesystem_fault("save release index", &saved, error));
+        }
     };
     let created = (|| {
         if let Some(original) = &original {
@@ -137,6 +145,7 @@ pub(super) fn capture(root: Worktree<'_>, head: &str) -> Result<Option<Captured>
         )
     })();
     let _ = fs::remove_file(&build);
+    let _ = fs::remove_file(build.with_extension("lock"));
     match created {
         Ok(commit) => Ok(Some(Captured {
             rollback: Rollback {
@@ -179,7 +188,11 @@ pub(super) fn restore(root: Worktree<'_>, rollback: &Rollback) -> Result<(), Err
 }
 
 /// Apply only the snapshot's delta; neither a successful pick nor a conflict moves HEAD.
-pub(super) fn apply(root: Worktree<'_>, commit: &str) -> Result<Option<TransplantConflict>, Error> {
+pub(super) fn apply(
+    root: Worktree<'_>,
+    commit: &str,
+    retain_rollback: bool,
+) -> Result<(Option<TransplantConflict>, Option<ReplayIndex>), Error> {
     require_releasable(root)?;
     require_foreign_controls_absent(root)?;
     if Controls::read(root)? != Controls::default() {
@@ -217,15 +230,20 @@ pub(super) fn apply(root: Worktree<'_>, commit: &str) -> Result<Option<Transplan
     };
     cleanup.finish(root, &marker)?;
     if picked.success() {
-        index::restore(root, commit)?;
-        return Ok(None);
+        let index = if retain_rollback {
+            Some(index::restore_for_rollback(root, commit)?)
+        } else {
+            index::restore(root, commit)?;
+            None
+        };
+        return Ok((None, index));
     }
-    Ok(Some(TransplantConflict {
+    Ok((Some(TransplantConflict {
         commit: commit.to_owned(),
         paths: paths.lines().map(str::to_owned).collect(),
         remaining: Vec::new(),
         remedy: "resolve and git add the snapshot conflicts; commit any remaining delta through the ordinary pre-commit gate, or retry task completion if the resolved tree is already HEAD; never commit the snapshot object itself".into(),
-    }))
+    }), None))
 }
 
 /// A real-commit conflict precedes the dirty delta; retain it until that replay settles.
@@ -252,7 +270,7 @@ pub(super) fn resume(root: Worktree<'_>, commit: &str) -> Result<(), Error> {
             commit = commit
         ),
     )?;
-    let conflict = apply(root, commit)?;
+    let (conflict, _) = apply(root, commit, false)?;
     if let Some(conflict) = conflict {
         Err(Error::refusal(
             "git::snapshot-conflict",

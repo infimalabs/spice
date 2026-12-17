@@ -50,6 +50,29 @@ pub(super) fn collect(
     }))
 }
 
+fn published_reference(
+    root: Worktree<'_>,
+    opening: Option<&GitBoundary>,
+) -> Result<Option<String>, Error> {
+    let Some(target) = resolve_target(root)? else {
+        return Ok(opening.map(|opening| opening.head.clone()));
+    };
+    Ok(Some(required_read(
+        root,
+        &["rev-parse", &target.baseline],
+        "read published upstream",
+    )?))
+}
+
+fn rev_list(root: Worktree<'_>, baseline: &str, head: &str) -> Result<Vec<String>, Error> {
+    let listed = required_read(
+        root,
+        &["rev-list", "--reverse", &format!("{baseline}..{head}")],
+        "list task commits",
+    )?;
+    Ok(listed.lines().map(str::to_owned).collect())
+}
+
 /// Copy another holder's unpublished commits and dirty work without touching
 /// its lane, for a lapse or steal that releases the claim involuntarily.
 ///

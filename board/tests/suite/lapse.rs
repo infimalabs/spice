@@ -336,7 +336,7 @@ fn lapse_request(command: u8, expiry: u8) -> Request {
         expiry: instant(expiry),
         at: instant(expiry),
         intent: intent::TaskRef { task: task() },
-        parked: None,
+        capture: Ok(None),
     }
 }
 
@@ -934,7 +934,26 @@ fn duplicate_receipt_rolls_back_and_independent_connections_share_lapse() {
     assert_eq!(first.fact_snapshot().expect("duplicate rolls back"), before);
     assert_eq!(snapshot(&first), heads);
 
-    expire(&mut second, lapse_request(52, 20)).expect("second connection lapses");
+    let mut request = lapse_request(52, 20);
+    let failure = body::TaskCaptureFailure {
+        worktree: Some("/worktrees/lane-a".to_owned()),
+        reason: "capture could not write its scratch index".to_owned(),
+    };
+    request.capture = Err(failure.clone());
+    let lapsed = expire(&mut second, request).expect("second connection lapses");
+    drop(second);
+    let reopened = Journal::open(store.path()).expect("restart opens the retained journal");
+    let facts = reopened
+        .fact_snapshot()
+        .expect("lapse facts remain after restart");
+    let fact = facts
+        .facts()
+        .iter()
+        .find(|fact| fact.seq == lapsed.first())
+        .and_then(|fact| fact.fact.read::<body::ClaimLapsed>())
+        .expect("restart retains the lapse fact");
+    assert_eq!(fact.capture_failure, Some(failure));
+    assert_eq!(fact.parked, None);
     let shared = snapshot(&first);
     assert!(
         allocatable(&shared),

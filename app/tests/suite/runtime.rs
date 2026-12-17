@@ -330,6 +330,7 @@ fn board_task(
         claim_context: None,
         git_context: None,
         parked_commits: None,
+        capture_failure: None,
     }
 }
 

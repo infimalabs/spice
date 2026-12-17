@@ -965,6 +965,7 @@ fn lapse_claim(bus: &Bus, task: &TaskStamp) {
                 occupant: claim.occupant,
                 expiry: at,
                 parked: None,
+                capture_failure: None,
             },
             FactCause::Root,
         )

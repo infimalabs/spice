@@ -580,6 +580,7 @@ pub(in crate::board_command) fn task_show_bounded(
     let environment = board.environment();
     let mut lines = task_header_lines(board, task);
     lines.extend(invitation_lines(board, task));
+    lines.extend(handoff_failure_lines(task));
     lines.extend(
         task.design_standing()
             .map(|standing| format!("standing {standing}")),
@@ -952,6 +953,23 @@ fn claim_context_lines(task: &BoardTask) -> Vec<String> {
         }
     }
     lines
+}
+
+fn handoff_failure_lines(task: &BoardTask) -> Vec<String> {
+    if let Some(failure) = &task.capture_failure {
+        return vec![
+            format!(
+                "handoff capture failed in {}: {}",
+                failure.worktree.as_deref().unwrap_or("the outgoing lane"),
+                failure.reason
+            ),
+            format!(
+                "handoff retry from a different clean lane after repairing the source: {}",
+                crate::board_command::parked_restore(&task.statement.body.handle)
+            ),
+        ];
+    }
+    Vec::new()
 }
 
 fn parked_commit_lines(task: &BoardTask) -> Vec<String> {

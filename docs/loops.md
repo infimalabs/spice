@@ -122,10 +122,12 @@ flowchart LR
   [asks it to free](invariants/identity.md#work-deferral-stops-an-open-design).
 - An involuntary release copies the holder's work and never modifies its lane:
   a lease lapse records the copy on its lapse fact as parked work for the next
-  claim, and a steal replays it onto the stealer before its claim commits. An
-  open merge, paused replay or unfinished task transaction in the holder lane
-  carries nothing; the lapse notice or steal answer names why, and the claim
-  still moves.
+  claim, and a steal replays it onto the stealer before its claim commits.
+  If capture fails, a steal leaves the original claim in place. A lapse ends
+  the lease but keeps the capture failure visible in `spice task show HANDLE`.
+  Leave the outgoing worktree intact, repair the capture failure, and retry
+  with `spice task capture HANDLE` from a different clean lane. A retry does
+  not claim the task if the original worktree cannot be verified or copied.
 - A refused guarded write restores claim and lane, including staged/worktree
   separation.
 - Existing-task capture, new-task capture, and `--steal` acquire work through

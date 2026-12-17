@@ -512,6 +512,13 @@ pub struct BoardTask {
         deserialize_with = "crate::optional::present"
     )]
     pub parked_commits: Option<crate::body::TaskParkedCommits>,
+    /// The outgoing lane still owns work the lapse could not copy.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub capture_failure: Option<crate::body::TaskCaptureFailure>,
 }
 
 /// One task a declared relation joins to another. The relation carries no
@@ -739,6 +746,7 @@ impl BoardTask {
             claim_context: None,
             git_context: None,
             parked_commits: None,
+            capture_failure: None,
         }
     }
 
@@ -809,10 +817,12 @@ impl BoardTask {
         claim_context: Option<TaskClaimContext>,
         git_context: Option<TaskGitContext>,
         parked_commits: Option<crate::body::TaskParkedCommits>,
+        capture_failure: Option<crate::body::TaskCaptureFailure>,
     ) -> Self {
         self.claim_context = claim_context;
         self.git_context = git_context;
         self.parked_commits = parked_commits;
+        self.capture_failure = capture_failure;
         self
     }
 

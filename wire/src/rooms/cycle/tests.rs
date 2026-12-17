@@ -624,6 +624,7 @@ fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
         occupant: lane(1),
         expiry: instant(),
         parked: None,
+        capture_failure: None,
     }));
     assert_eq!(journal.facts().end, Some(DesignPassEnd::Abandoned));
 

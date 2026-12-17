@@ -6,8 +6,7 @@ use steer::Standing as _;
 use wire::body::GitBoundary;
 use wire::{
     Accepted, Actor, ClaimHead, Command, CommandKind, LaneResidency, LeaseHead, Origin, Outcome,
-    Phase, Producer, Reply, ReplyPosition, ResidencyHead, TaskHead, WireVersion, Witness,
-    WorkflowHead, body,
+    Phase, Producer, ResidencyHead, TaskHead, WireVersion, Witness, WorkflowHead, body,
 };
 
 use super::*;
@@ -371,7 +370,7 @@ fn expired_automatic_claim_lapses_without_arming_a_renewal_loop() {
 }
 
 #[test]
-fn expired_commit_bearing_claim_lapses_and_returns_to_allocation() {
+fn expired_commit_bearing_claim_does_not_lose_an_unavailable_capture() {
     let fixture = fixture();
     let commits = fixture
         .bus
@@ -398,13 +397,13 @@ fn expired_commit_bearing_claim_lapses_and_returns_to_allocation() {
     assert_eq!(committed.first(), committed.last());
     let heads = lapsed_heads(&fixture);
     assert_lapsed_and_eligible(&fixture, &heads);
-    capture_lapsed_task(
+    refuse_uncarried_capture(
         &fixture,
         &heads,
         fixture.authority.epoch,
         fixture.authority.occupant,
     );
-    assert_commit_history(&fixture.bus);
+    assert_uncarried_commit_history(&fixture);
     drop(timers);
     fixture.bus.shutdown().expect("fixture bus stops");
 }
@@ -431,7 +430,7 @@ fn expired_claim_lapses_after_resident_epoch_and_occupant_move() {
 
     let heads = lapsed_heads(&fixture);
     assert_lapsed_and_eligible(&fixture, &heads);
-    capture_lapsed_task(&fixture, &heads, successor_epoch, successor);
+    refuse_uncarried_capture(&fixture, &heads, successor_epoch, successor);
     drop(timers);
     fixture.bus.shutdown().expect("fixture bus stops");
 }
@@ -1322,7 +1321,7 @@ fn assert_lapsed_and_eligible(fixture: &Fixture, heads: &TaskHeads) {
         "the commit-bearing task is eligible for stale-claim adoption"
     );
 }
-fn capture_lapsed_task(
+fn refuse_uncarried_capture(
     fixture: &Fixture,
     heads: &TaskHeads,
     epoch: CanonicalUuid,
@@ -1382,16 +1381,10 @@ fn capture_lapsed_task(
         None,
     )
     .expect("board owns capture command");
-    assert!(
-        matches!(
-            capture,
-            Outcome::Reply(Reply {
-                position: ReplyPosition::Committed(_),
-                ..
-            })
-        ),
-        "commit capture did not acquire the lapsed task: {capture:?}"
-    );
+    let Outcome::Refusal(refusal) = capture else {
+        panic!("repositoryless capture consumed an unresolved handoff: {capture:?}");
+    };
+    assert_eq!(refusal.reason(), "git::handoff-source-unavailable");
 }
 
 fn move_residency(fixture: &Fixture, epoch: CanonicalUuid, occupant: CanonicalUuid) {
@@ -1423,36 +1416,35 @@ fn move_residency(fixture: &Fixture, epoch: CanonicalUuid, occupant: CanonicalUu
     ));
 }
 
-fn assert_commit_history(bus: &Bus) {
-    let facts = bus
-        .transact(|journal| {
-            bus::JournalTransaction::settled(journal.fact_snapshot().expect("journal snapshot"))
-        })
-        .expect("lapse facts read");
-    assert!(
-        facts
-            .facts()
-            .iter()
-            .any(|fact| fact.fact.kind() == wire::FactKind::ClaimLapsed)
-    );
+fn assert_uncarried_commit_history(fixture: &Fixture) {
+    let snapshot = fixture.bus.task_snapshot().expect("lapse facts read");
+    let heads = snapshot
+        .task_heads(&fixture.authority.born())
+        .expect("fixture stays on board");
+    let ended = heads.latest_claim().expect("lapsed claim remains").claim();
+    let lapse = snapshot
+        .facts()
+        .at(ended.position())
+        .and_then(|fact| fact.fact.read::<body::ClaimLapsed>())
+        .expect("lapse fact remains");
+    assert_eq!(lapse.parked, None);
+    let failure = lapse
+        .capture_failure
+        .expect("the unavailable source is retained");
     assert_eq!(
-        facts
-            .facts()
-            .iter()
-            .find(|fact| fact.fact.kind() == wire::FactKind::ClaimWon)
-            .expect("winning claim fact remains")
-            .fact
-            .body()["git"]["local_commits"],
+        failure.worktree.as_deref(),
+        Some(fixture.authority.worktree.as_str())
+    );
+    let won = snapshot
+        .facts()
+        .at(ended.body().claimed)
+        .and_then(|fact| fact.fact.read::<body::ClaimWon>())
+        .expect("the original claim remains the worktree authority");
+    assert_eq!(
+        won.git
+            .expect("claim has its opening boundary")
+            .local_commits,
         1
-    );
-    assert_eq!(
-        facts
-            .facts()
-            .iter()
-            .filter(|fact| fact.fact.kind() == wire::FactKind::ClaimWon)
-            .count(),
-        2,
-        "capture writes a new claim after the timer-owned lapse"
     );
 }
 

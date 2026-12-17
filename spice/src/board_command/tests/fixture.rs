@@ -66,7 +66,7 @@ pub(super) fn lapse_claim_carrying(
         expiry,
         at: expiry,
         intent: TaskRef { task: task.clone() },
-        parked,
+        capture: Ok(parked),
     };
     let snapshot = validated_snapshot(bus, None, Actor::Spice).expect("lapse policy snapshot");
     let owners = snapshot.owners;

@@ -236,11 +236,13 @@ impl TaskProjection<'_> {
         let ended = latest.and_then(|head| self.facts.at(head.position));
         let freed = ended.and_then(|envelope| envelope.fact.read::<body::ClaimFreed>());
         let explicit_release = freed.is_some();
-        let parked_commits = match freed {
-            Some(freed) => freed.parked,
+        let (parked_commits, capture_failure) = match freed {
+            Some(freed) => (freed.parked, None),
             None => ended
                 .and_then(|envelope| envelope.fact.read::<body::ClaimLapsed>())
-                .and_then(|lapsed| lapsed.parked),
+                .map_or((None, None), |lapsed| {
+                    (lapsed.parked, lapsed.capture_failure)
+                }),
         };
         let phase_handoff = phase_handoff(self.facts, heads)?;
         let claim_context = current_claim_context(
@@ -307,7 +309,7 @@ impl TaskProjection<'_> {
                 .collapse_reason(&statement_born)
                 .map(str::to_owned),
         )
-        .with_context(claim_context, git_context, parked_commits);
+        .with_context(claim_context, git_context, parked_commits, capture_failure);
         Ok((entry, task))
     }
 }

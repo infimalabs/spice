@@ -868,6 +868,21 @@ pub struct ClaimFreed {
     pub parked: Option<TaskParkedCommits>,
 }
 
+/// Worktree authority retained when a lapse could not copy the holder's work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCaptureFailure {
+    /// The outgoing lane's worktree at lapse, if the resident could identify it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub worktree: Option<String>,
+    /// The refusal or failure that prevented capture.
+    pub reason: String,
+}
+
 /// The lease deadline passed and the resident expired possession.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimLapsed {
@@ -885,6 +900,13 @@ pub struct ClaimLapsed {
         deserialize_with = "crate::optional::present"
     )]
     pub parked: Option<TaskParkedCommits>,
+    /// The original work remains in the outgoing lane and must be copied before takeover.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub capture_failure: Option<TaskCaptureFailure>,
 }
 
 /// The resident extended a live, epoch-bound lease within its maximum.
