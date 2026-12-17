@@ -16,11 +16,12 @@ use wire::{AnyFact, Instant, Phase, Seq, TaskStamp, body};
 use crate::{Entry, PhaseRefusal, Transition, TransitionKind};
 
 /// What a round's accepted arrivals contribute to its completion: every
-/// participant in arrival order, and the one Plan disposition they agree on.
+/// participant in arrival order, and a disposition only if all brought one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RoundEvidence {
     participants: Vec<body::RoundParticipant>,
     disposition: Option<body::PlanDisposition>,
+    has_undisposed_arrival: bool,
 }
 
 impl RoundEvidence {
@@ -44,6 +45,7 @@ impl RoundEvidence {
         let mut evidence = Self {
             participants: Vec::with_capacity(completion.arrivals.len() + 1),
             disposition: None,
+            has_undisposed_arrival: false,
         };
         for arrival in &completion.arrivals {
             let found = fact(arrival.fact)
@@ -96,6 +98,8 @@ impl RoundEvidence {
                 return Err(RoundError::DispositionConflict);
             }
             self.disposition = Some(current);
+        } else {
+            self.has_undisposed_arrival = true;
         }
         self.participants.push(participant);
         Ok(())
@@ -146,9 +150,12 @@ impl Closure {
     /// Refuses when the workflow cannot leave the completed round.
     pub fn new<E>(
         entry: &Entry,
-        evidence: RoundEvidence,
+        mut evidence: RoundEvidence,
         at: Instant,
     ) -> Result<Self, RoundError<E>> {
+        if evidence.has_undisposed_arrival {
+            evidence.disposition = None;
+        }
         let transition = Transition::after_round(entry, at, evidence.disposition.is_some())
             .map_err(RoundError::Phase)?;
         Ok(Self {

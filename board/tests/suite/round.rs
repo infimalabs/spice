@@ -59,11 +59,11 @@ fn statement() -> TaskHead {
     }
 }
 
-/// A todo round needing two lanes, with `arrivals` accepted and `held` claims
+/// A Plan round needing two lanes, with `arrivals` accepted and `held` claims
 /// still active.
 fn entry(arrivals: u64, held: &[u64]) -> Entry {
     let mut completion = CompletionHead::opened(seq(1));
-    completion.set_target(phase("todo"), NonZeroU32::new(2).expect("two lanes"));
+    completion.set_target(Phase::Plan, NonZeroU32::new(2).expect("two lanes"));
     completion.arrivals = (0..arrivals)
         .map(|index| wire::Arrival {
             claimed: seq(2 + index),
@@ -81,7 +81,7 @@ fn entry(arrivals: u64, held: &[u64]) -> Entry {
                 claimed: seq(2 + index),
                 cell: wire::ClaimCell {
                     topic: Some("/board/kernel".parse().expect("fixture topic")),
-                    phase: phase("todo"),
+                    phase: Phase::Plan,
                 },
                 lane: uuid(index),
                 occupant: uuid(50 + index),
@@ -94,13 +94,8 @@ fn entry(arrivals: u64, held: &[u64]) -> Entry {
         })
         .collect();
     let workflow = WorkflowHead {
-        flow: vec![
-            phase("draft"),
-            phase("todo"),
-            phase("design"),
-            phase("review"),
-        ],
-        phase: phase("todo"),
+        flow: vec![Phase::Draft, Phase::Plan, Phase::Todo, Phase::Review],
+        phase: Phase::Plan,
         status: wire::WorkflowStatus::pending(),
         deferral: None,
         submitted: false,
@@ -116,7 +111,7 @@ fn arrived(index: u64, disposition: Option<body::PlanDisposition>) -> body::Task
         claimed: seq(2 + index),
         lane: uuid(index),
         occupant: uuid(50 + index),
-        phase: phase("todo"),
+        phase: Phase::Plan,
         round: seq(1),
         validation: format!("participant {index} verified"),
         git: None,
@@ -148,7 +143,7 @@ fn duplicate() -> Option<body::PlanDisposition> {
     })
 }
 
-/// The first arrival disposes the Plan; the second is `second`.
+/// The first arrival records no work; the second is `second`.
 fn evidence(second: Option<AnyFact>) -> BTreeMap<Seq, AnyFact> {
     let mut facts = BTreeMap::from([(seq(10), fact(ARRIVED, &arrived(0, no_work())))]);
     facts.extend(second.map(|second| (seq(11), second)));
@@ -174,18 +169,19 @@ fn a_round_closes_only_once_satisfied_and_moves_as_its_arrivals_agree() {
     assert!(entry(1, &[1]).round_satisfied(Some(&Actor::Lane(uuid(1)))));
     assert!(!entry(1, &[1, 9]).round_satisfied(Some(&Actor::Lane(uuid(1)))));
 
-    let facts = evidence(second_arrival(|_| {}));
-    let closure = Closure::owed(&entry(2, &[]), at(), reader(&facts))
-        .expect("agreeing arrivals")
-        .expect("a satisfied round closes");
-    assert_eq!(
-        closure.transition().kind(),
-        &TransitionKind::Advance {
-            from: phase("todo"),
-            to: phase("review"),
-        },
-        "an arrival's Plan disposition carries the round to review"
-    );
+    for (disposition, next) in [(None, Phase::Todo), (no_work(), Phase::Review)] {
+        let facts = evidence(second_arrival(|arrival| arrival.disposition = disposition));
+        let closure = Closure::owed(&entry(2, &[]), at(), reader(&facts))
+            .expect("agreeing arrivals")
+            .expect("a satisfied round closes");
+        assert_eq!(
+            closure.transition().kind(),
+            &TransitionKind::Advance {
+                from: Phase::Plan,
+                to: next,
+            },
+        );
+    }
 }
 
 #[test]

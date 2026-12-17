@@ -2,6 +2,7 @@ use super::*;
 
 mod correction;
 mod correction_allocation;
+mod disposition_round;
 
 fn add_planning(
     bus: &Bus,

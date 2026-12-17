@@ -377,6 +377,7 @@ struct Indexes {
     /// Each Plan's recorded disposition; see [`disposition`].
     plan_dispositions:
         Arc<HashMap<journal::crossing::TaskStamp, journal::crossing::body::PlanDisposition>>,
+    constructive_plan_rounds: Arc<HashMap<journal::crossing::TaskStamp, journal::crossing::Seq>>,
     /// Pass-cycle evidence for every Design, shared until a commit records a
     /// fact the cycle reads.
     design_cycles: Arc<journal::crossing::rooms::DesignCycles>,
@@ -676,6 +677,7 @@ impl Indexes {
             self.observe_done(row, done);
         } else if let Some(arrived) = row.fact.read::<journal::crossing::body::TaskArrived>() {
             self.review_authors.arrive(&arrived.task, arrived.lane);
+            self.observe_plan_arrival(&arrived);
             if let Some(operation) = arrived.operation {
                 self.terminals = self.terminals.pushed(&arrived.task, operation, row.seq);
             }
@@ -685,7 +687,12 @@ impl Indexes {
         {
             self.review_authors
                 .complete_round(&completed.task, &completed.participants);
-            self.observe_disposition(&completed.task, completed.disposition);
+            self.observe_round_disposition(
+                &completed.task,
+                completed.phase,
+                completed.round,
+                completed.disposition,
+            );
             if completed.status == journal::crossing::body::TaskCompletionStatus::Completed {
                 self.retire_task(&completed.task);
             }
@@ -743,6 +750,7 @@ impl Indexes {
     /// Forget a retired task's derived authority, copying only indexes that
     /// still name it.
     fn retire_task(&mut self, task: &journal::crossing::TaskStamp) {
+        self.forget_round_construction(task);
         if self.task_origins.contains_key(task) {
             Arc::make_mut(&mut self.task_origins).remove(task);
         }
