@@ -228,6 +228,55 @@ fn configured_only_report_is_validated_and_silent_when_every_step_admits() {
 }
 
 #[test]
+fn refusing_hook_names_only_a_complete_report_from_its_run() {
+    let source = Digest::compute(wire::Domain::GateTree, b"refusing staged source");
+    let document = serde_json::json!({
+        "version": PRE_COMMIT_REPORT_VERSION,
+        "source": source,
+        "configured": {
+            "source": source,
+            "steps": [{
+                "label": "policy lint",
+                "argv": ["policy-lint"],
+                "selected_paths": ["src/lib.rs"],
+                "enabled": true,
+                "findings": [{ "kind": "exit", "detail": "line 43: disallowed import" }],
+            }],
+        },
+    });
+    let report = Report::decode(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let artifact = env::temp_dir().join(format!("spice-gate-report-{}.json", uuid::Uuid::new_v4()));
+    let render = |outcome: Outcome<Report>| {
+        let Outcome::Refusal(refusal) = &outcome else {
+            panic!("the selected lint finding must refuse the commit");
+        };
+        assert_eq!(refusal.reason(), "gate::pre-commit-regressed");
+        let rendered = crate::render::render_commit_gate(&outcome, crate::render::Form::Text)
+            .unwrap()
+            .unwrap();
+        let text = std::str::from_utf8(rendered.document()).unwrap();
+        assert!(text.contains("line 43: disallowed import"), "{text}");
+        assert!(!text.contains("xtask"), "{text}");
+        text.to_owned()
+    };
+    let refusal = render(report_outcome(report.clone(), &artifact));
+    let path = refusal
+        .lines()
+        .find_map(|line| line.strip_prefix("full-report: "))
+        .expect("refusal names the complete retained report");
+    let path: PathBuf = serde_json::from_str(path).unwrap();
+    assert_eq!(Report::decode(&fs::read(&path).unwrap()).unwrap(), report);
+    assert_eq!(path, artifact);
+
+    fs::remove_file(&artifact).unwrap();
+    fs::create_dir(&artifact).unwrap();
+    let refusal = render(report_outcome(report, &artifact));
+    assert!(refusal.contains("report was not retained"), "{refusal}");
+    assert!(!refusal.contains("full-report:"), "{refusal}");
+    fs::remove_dir(&artifact).unwrap();
+}
+
+#[test]
 fn composite_report_refuses_an_empty_battery_or_mismatched_source() {
     let source = Digest::compute(wire::Domain::GateTree, b"empty battery");
     let empty = serde_json::json!({

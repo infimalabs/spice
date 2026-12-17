@@ -917,7 +917,16 @@ fn write_failure(path: &Path, failure: &WorkerFailure) -> io::Result<()> {
 /// A worker failure as the hook reports it; detail beyond the diagnostic
 /// tail bound is retained whole by digest rather than echoed.
 fn worker_failure(mut failure: WorkerFailure) -> Outcome<Report> {
-    failure.detail = super::output::bounded(&super::output::current_captures(), &failure.detail);
+    use super::output;
+
+    // These producers bounded findings before retaining the report. Exporting
+    // another log here could prune the report this same refusal points to.
+    if !matches!(
+        failure.reason.as_str(),
+        "change-gate-policy-regressed" | "gate::pre-commit-live-check-regressed"
+    ) {
+        failure.detail = output::bounded(&output::current_captures(), &failure.detail);
+    }
     if failure.fault {
         environment_fault(failure.reason, failure.detail)
     } else if matches!(
@@ -951,7 +960,11 @@ fn worker_failure(mut failure: WorkerFailure) -> Outcome<Report> {
 fn change_gate_failure(error: spice::change_gate::ChangeGateError) -> WorkerFailure {
     WorkerFailure {
         reason: error.reason().to_owned(),
-        detail: error.detail().to_owned(),
+        detail: if error.policy_reports().is_empty() {
+            error.detail().to_owned()
+        } else {
+            super::output::change_gate_detail(&super::output::current_captures(), &error)
+        },
         fault: error.is_fault(),
     }
 }

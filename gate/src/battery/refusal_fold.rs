@@ -2,8 +2,8 @@
 //!
 //! The canonical [`BatteryReport`] remains the complete machine authority. This
 //! module projects only refusal facts for a human at a terminal: every refusing
-//! arm, the exact selected-arm command that recovers its complete evidence, and
-//! only those structural rows that contributed to refusal.
+//! arm and only the structural rows that contributed to refusal. The caller
+//! owns any link to the complete report from that run.
 
 use std::fmt;
 
@@ -282,13 +282,9 @@ fn arm_fold(result: &BatteryArmResult) -> ArmFold {
         result.gate_id(),
         result.state().as_str()
     );
-    let command = format!(
-        "  full-evidence: spice dev xtask -- gate --report {}\n",
-        result.gate_id()
-    );
     ArmFold {
-        full: format!("{identity}  reason={}\n{command}", quoted(result.reason())),
-        fallback: format!("{identity}  reason=<omitted from bounded fold>\n{command}"),
+        full: format!("{identity}  reason={}\n", quoted(result.reason())),
+        fallback: format!("{identity}  reason=<omitted from bounded fold>\n"),
     }
 }
 

@@ -81,50 +81,45 @@ pub(super) fn report_outcome(report: Report, artifact: &Path) -> Outcome<Report>
 }
 
 fn refusal_evidence(report: &Report, artifact: &Path) -> Result<String, Fault> {
+    let captures = super::super::output::current_captures();
     let mut evidence = String::new();
     if let Some(packaged) = report.packaged().filter(|packaged| !packaged.admits()) {
-        evidence.push_str(packaged.refusal_fold().as_str());
+        let findings = super::super::output::bounded(&captures, &packaged.refusal_fold());
+        evidence.push_str(findings.trim_end());
+        evidence.push('\n');
     }
     if let Some(configured) = report
         .configured()
         .filter(|configured| !configured.admits())
     {
-        let findings = configured.refusal_evidence();
-        let findings =
-            super::super::output::bounded(&super::super::output::current_captures(), &findings);
-        evidence.push_str(&findings);
-        if !findings.ends_with('\n') {
-            evidence.push('\n');
-        }
+        let findings = super::super::output::bounded(&captures, &configured.refusal_evidence());
+        evidence.push_str(findings.trim_end());
+        evidence.push('\n');
     }
     let bytes = report.encode().map_err(|error| Fault {
         class: FaultClass::Protocol,
         reason: "gate::pre-commit-report-unencodable".to_owned(),
         detail: error.to_string(),
     })?;
-    let artifact_text = artifact.to_str().ok_or_else(|| Fault {
-        class: FaultClass::Environment,
-        reason: "gate::pre-commit-report-artifact-unavailable".to_owned(),
-        detail: format!("report artifact path is not UTF-8: {artifact:?}"),
-    })?;
-    let mut file = sill::authority::create_private_file(artifact)
-        .map_err(|error| report_artifact_fault(artifact_text, error))?;
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| report_artifact_fault(artifact_text, error))?;
-    let artifact = serde_json::to_string(artifact_text).map_err(|error| Fault {
-        class: FaultClass::Protocol,
-        reason: "gate::pre-commit-report-artifact-unencodable".to_owned(),
-        detail: error.to_string(),
-    })?;
-    evidence.push_str(&format!("full-report: {artifact}\n"));
+    match retain_report(artifact, &bytes) {
+        Ok(path) => evidence.push_str(&format!("full-report: {path}\n")),
+        Err(error) => evidence.push_str(&format!("complete report was not retained: {error}\n")),
+    }
     Ok(evidence)
 }
 
-fn report_artifact_fault(artifact: &str, error: io::Error) -> Fault {
-    Fault {
-        class: FaultClass::Environment,
-        reason: "gate::pre-commit-report-artifact-unavailable".to_owned(),
-        detail: format!("cannot publish canonical report at {artifact}: {error}"),
+/// The report's path is separate from the removed worker artifacts. Return
+/// it to the caller only after the complete bytes sync.
+fn retain_report(artifact: &Path, bytes: &[u8]) -> io::Result<String> {
+    let path = artifact
+        .to_str()
+        .ok_or_else(|| io::Error::other("report artifact path is not UTF-8"))?;
+    let quoted = serde_json::to_string(path).map_err(io::Error::other)?;
+    let mut file = sill::authority::create_private_file(artifact)?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(artifact);
+        return Err(error);
     }
+    Ok(quoted)
 }

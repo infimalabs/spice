@@ -469,6 +469,34 @@ pub(super) fn retain(captures: &Captures, bytes: &[u8]) -> Result<Export, String
     })
 }
 
+/// Name the canonical report from the failed execution, never a rerun.
+pub(super) fn complete_report(captures: &Captures, bytes: &[u8]) -> String {
+    if captures.directory().to_str().is_none() {
+        return "complete report was not retained: capture path is not UTF-8".to_owned();
+    }
+    match retain(captures, bytes) {
+        Ok(export) => format!("complete report: {} ({} bytes)", export.path, export.bytes),
+        Err(error) => format!("complete report was not retained: {error}"),
+    }
+}
+
+/// Some policy arms can return complete reports before the battery finishes.
+pub(super) fn change_gate_detail(
+    captures: &Captures,
+    error: &spice::change_gate::ChangeGateError,
+) -> String {
+    let reports = error.policy_reports();
+    if reports.is_empty() {
+        return error.detail().to_owned();
+    }
+    let detail = bounded(captures, error.detail());
+    let retained = match wire::encode(&reports) {
+        Ok(bytes) => complete_report(captures, &bytes),
+        Err(error) => format!("complete report was not retained: {error}"),
+    };
+    format!("{}\n{retained}", detail.trim_end())
+}
+
 /// Publish one complete capture and prune its predecessors while holding the
 /// captures' cross-process retention lock.
 pub(crate) fn publish_capture<T>(

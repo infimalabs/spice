@@ -570,6 +570,7 @@ fn run_with_selection(
         reason: crate::repository::ResolveError::REASON.to_owned(),
         detail: error.to_string(),
         fault: true,
+        policy_reports: Box::default(),
     })?;
     let base_tree =
         if gate::cargo_workspace_base_inventory_required(anchor.root(), anchor.changes())
@@ -1025,10 +1026,8 @@ fn preexecute_policy_screen<W: Write + Send + ?Sized>(
     }
     if reports.values().any(|report| !report.admits()) {
         anchor.reject_state().map_err(ChangeGateError::gate)?;
-        let reports = reports.into_values().collect::<Vec<_>>();
-        return Err(ChangeGateError::refusal(
-            "change-gate-policy-regressed",
-            gate::BatteryRefusalFold::from_focused_reports(&reports),
+        return Err(ChangeGateError::policy_regressed(
+            reports.into_values().collect(),
         ));
     }
     Ok(PreexecutedPolicy {
@@ -1389,6 +1388,7 @@ pub struct ChangeGateError {
     reason: String,
     detail: String,
     fault: bool,
+    policy_reports: Box<[gate::FocusedArmReport]>,
 }
 
 impl ChangeGateError {
@@ -1397,6 +1397,7 @@ impl ChangeGateError {
             reason: error.reason().to_owned(),
             detail: error.detail().to_owned(),
             fault: error.is_fault(),
+            policy_reports: Box::default(),
         }
     }
 
@@ -1405,6 +1406,7 @@ impl ChangeGateError {
             reason: format!("gate::{reason}"),
             detail: detail.to_string(),
             fault: false,
+            policy_reports: Box::default(),
         }
     }
 
@@ -1413,6 +1415,7 @@ impl ChangeGateError {
             reason: format!("gate::{reason}"),
             detail: detail.to_string(),
             fault: true,
+            policy_reports: Box::default(),
         }
     }
 
@@ -1421,7 +1424,22 @@ impl ChangeGateError {
             reason: format!("gate::{reason}"),
             detail: detail.to_string(),
             fault: true,
+            policy_reports: Box::default(),
         }
+    }
+
+    fn policy_regressed(reports: Vec<gate::FocusedArmReport>) -> Self {
+        let detail = gate::BatteryRefusalFold::from_focused_reports(&reports);
+        Self {
+            policy_reports: reports.into_boxed_slice(),
+            ..Self::refusal("change-gate-policy-regressed", detail)
+        }
+    }
+
+    /// Complete policy reports returned before a pre-test refusal cut off the battery.
+    #[must_use]
+    pub fn policy_reports(&self) -> &[gate::FocusedArmReport] {
+        &self.policy_reports
     }
 
     /// Stable refusal or fault identity.

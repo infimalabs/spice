@@ -125,15 +125,24 @@ pub(crate) fn selection(live: bool, ambient: &Ambient) -> Outcome<CurrentSourceS
             ),
             format!("repair the selected change, then rerun {rerun}"),
         )),
-        Err(error) if error.is_fault() => crate::environment_fault(
-            error.reason(),
-            failure_detail(&captures, error.detail(), &capture),
-        ),
-        Err(error) => Outcome::Refusal(Refusal::evidence(
-            error.reason(),
-            failure_detail(&captures, error.detail(), &capture),
-            format!("repair the named selection input, then rerun {rerun}"),
-        )),
+        Err(error) => {
+            let evidence = if error.policy_reports().is_empty() {
+                failure_detail(&captures, error.detail(), &capture)
+            } else {
+                let output = output::failure_evidence(&captures, &capture);
+                let detail = output::change_gate_detail(&captures, &error);
+                format!("{detail}\n{output}")
+            };
+            if error.is_fault() {
+                crate::environment_fault(error.reason(), evidence)
+            } else {
+                Outcome::Refusal(Refusal::evidence(
+                    error.reason(),
+                    evidence,
+                    format!("repair the named selection input, then rerun {rerun}"),
+                ))
+            }
+        }
     };
     if !supervised {
         progress.line(format_args!(
