@@ -777,7 +777,7 @@ pub struct ClaimWon {
         deserialize_with = "crate::optional::present"
     )]
     pub recovery: Option<String>,
-    /// Exact lapse fact whose captured work this claim transferred.
+    /// Exact lapse whose captured work this claim transferred, possibly from another task.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

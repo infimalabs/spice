@@ -145,19 +145,25 @@ pub(super) fn client_capture(
     contract: &Contract,
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
+    let written_handoff = matches.get_one::<String>("from-handoff");
     if matches.get_flag("restore") {
         if matches.get_one::<String>("HANDLE").is_some()
             || capture_new_task_field(matches).is_some()
             || matches.get_flag("steal")
+            || written_handoff.is_some()
         {
             return refusal(
                 "git::recovery-restore-shape",
                 None,
-                "run `spice task capture --restore` without a task handle or task fields",
+                "run `spice task capture --restore` without other capture arguments",
             );
         }
         return restore_client_recovery(repository);
     }
+    let handoff = match handoff_argument(matches, written_handoff) {
+        Ok(handoff) => handoff,
+        Err(outcome) => return outcome,
+    };
     let board = match current_board(
         repository,
         BoardRead::Tasks {
@@ -191,6 +197,13 @@ pub(super) fn client_capture(
         Err(error) => return task_git_outcome(error),
     };
     if let Some(recovery) = pending {
+        if handoff.is_some() {
+            return refusal(
+                "git::recovery-in-progress",
+                None,
+                "finish or restore the receiving lane's pending capture before recovering a handoff",
+            );
+        }
         let exact_shape = task.is_some() && capture_new_task_field(matches).is_none();
         return resume_pending_client_capture(
             repository,
@@ -213,15 +226,38 @@ pub(super) fn client_capture(
                     ),
                 );
             }
-            capture_existing_task(repository, contract, task, stealing)
+            capture_existing_task(repository, contract, task, stealing, handoff)
         }
         None => capture_new_task(repository, matches, stealing),
     }
 }
 
+fn handoff_argument(
+    matches: &ArgMatches,
+    written: Option<&String>,
+) -> Result<Option<Seq>, Outcome<CommandAnswer>> {
+    let Some(written) = written else {
+        return Ok(None);
+    };
+    if matches.get_one::<String>("HANDLE").is_none() || matches.get_flag("steal") {
+        return Err(refusal(
+            "git::handoff-capture-shape",
+            None,
+            "run `spice task capture DEST --from-handoff LAPSE` from a clean lane",
+        ));
+    }
+    written.parse().map(Some).map_err(|_| {
+        refusal(
+            "git::handoff-lapse-invalid",
+            Some(written.clone()),
+            "use the lapse code printed by `spice task show SOURCE --full`",
+        )
+    })
+}
+
 /// Every value option `task capture` takes that describes new work: each
 /// refuses beside an existing HANDLE, which keeps its own statement.
-pub(in crate::board_command) const CAPTURE_CREATION_FIELDS: &[&str] =
+const CAPTURE_CREATION_FIELDS: &[&str] =
     &["title", "pitch", "topic", "origin", "description", "term"];
 
 fn capture_new_task_field(matches: &ArgMatches) -> Option<&'static str> {
@@ -236,18 +272,19 @@ fn capture_existing_task(
     contract: &Contract,
     task: TaskHandle,
     stealing: bool,
+    handoff: Option<Seq>,
 ) -> Outcome<CommandAnswer> {
-    match spice::task_git::has_snapshot_recovery(&repository, repository.ambient) {
-        Ok(true) => return client_capture_recovery(repository, contract, &task, stealing),
-        Ok(false) => {}
-        Err(error) => return task_git_outcome(error),
-    }
-    let dirty = match spice::task_git::has_dirty_work(&repository, repository.ambient) {
-        Ok(dirty) => dirty,
-        Err(error) => return task_git_outcome(error),
-    };
-    if dirty {
-        return client_capture_recovery(repository, contract, &task, stealing);
+    if handoff.is_none() {
+        match spice::task_git::has_snapshot_recovery(&repository, repository.ambient) {
+            Ok(true) => return client_capture_recovery(repository, contract, &task, stealing),
+            Ok(false) => {}
+            Err(error) => return task_git_outcome(error),
+        }
+        match spice::task_git::has_dirty_work(&repository, repository.ambient) {
+            Ok(true) => return client_capture_recovery(repository, contract, &task, stealing),
+            Ok(false) => {}
+            Err(error) => return task_git_outcome(error),
+        }
     }
     let read = BoardRead::Tasks {
         tasks: vec![
@@ -276,7 +313,7 @@ fn capture_existing_task(
             ],
             serde_json::to_value(ClaimWin {
                 rule,
-                recovery: None,
+                recovery: handoff.map(|lapse| ClaimRecovery::Handoff { lapse }),
             })
             .expect("typed intent encodes"),
         ))

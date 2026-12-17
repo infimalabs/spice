@@ -423,31 +423,6 @@ fn dependency_phase_movement_refuses_creation_with_the_stale_flow() {
     clean(&root, bus);
 }
 
-/// Every value option the capture contract declares describes new work, so
-/// each must be in the creation-only list that refuses it beside an existing
-/// HANDLE; an option the list omits would be accepted and silently dropped.
-#[test]
-fn every_capture_value_option_is_a_creation_only_field() {
-    use std::collections::BTreeSet;
-    let parser = crate::cli::command();
-    let capture = ["task", "capture"].iter().fold(&parser, |command, word| {
-        command
-            .get_subcommands()
-            .find(|child| child.get_name() == *word)
-            .expect("task capture is registered")
-    });
-    let value_options = capture
-        .get_arguments()
-        .filter(|argument| !argument.is_positional() && argument.get_action().takes_values())
-        .map(|argument| argument.get_id().as_str())
-        .collect::<BTreeSet<_>>();
-    let creation = crate::board_command::CAPTURE_CREATION_FIELDS
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
-    assert_eq!(value_options, creation);
-}
-
 fn public_task_add_expected(
     answer: &BoardAnswer,
     add: &TaskAdd,

@@ -144,7 +144,7 @@ pub(super) fn client_capture_recovery(
         expected,
         &ClaimWin {
             rule,
-            recovery: Some(transaction),
+            recovery: Some(ClaimRecovery::Sealed(transaction)),
         },
     );
     reconcile_client_recovery(repository, task, recovery, claim, Some(outcome), false)

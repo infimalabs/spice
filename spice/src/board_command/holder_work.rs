@@ -156,6 +156,49 @@ pub(super) fn retry_source(
     let Some(capture) = select_retry(snapshot, selected)? else {
         return Ok(None);
     };
+    resolve_capture(host, snapshot, selected.born(), capture)
+        .map(|source| Some((capture.lapse, source)))
+}
+
+pub(super) fn explicit_source(
+    host: Host<'_>,
+    snapshot: &ValidatedSnapshot,
+    destination: &Entry,
+    lapse: Seq,
+) -> Result<Source, Outcome<CommandAnswer>> {
+    let (task, capture) = explicit_capture(snapshot, destination, lapse)?;
+    resolve_capture(host, snapshot, task, capture)
+}
+
+pub(super) fn explicit_capture<'a>(
+    snapshot: &'a ValidatedSnapshot,
+    destination: &Entry,
+    lapse: Seq,
+) -> Result<(&'a TaskStamp, &'a wire::intent::TaskCapture), Outcome<CommandAnswer>> {
+    let (task, capture) = snapshot.facts.capture_by_lapse(lapse).ok_or_else(|| {
+        refusal(
+            "git::handoff-not-retained",
+            Some(lapse.to_string()),
+            "choose a still-retained lapse from `spice task show SOURCE --full`",
+        )
+    })?;
+    if parked_for_claim(snapshot, destination)?.is_some()
+        || (task != destination.born() && !task_captures(snapshot, destination).is_empty())
+    {
+        return Err(ambiguous_handoff(format!(
+            "{} already has work from a different transfer",
+            destination.handle(),
+        )));
+    }
+    Ok((task, capture))
+}
+
+fn resolve_capture(
+    host: Host<'_>,
+    snapshot: &ValidatedSnapshot,
+    task: &TaskStamp,
+    capture: &wire::intent::TaskCapture,
+) -> Result<Source, Outcome<CommandAnswer>> {
     if snapshot.answer.tasks.iter().any(|task| {
         task.active_claims()
             .any(|held| held.claim.body.lane == capture.lane)
@@ -174,20 +217,18 @@ pub(super) fn retry_source(
             find_source(
                 host,
                 snapshot,
-                selected.born(),
+                task,
                 capture.lane,
                 capture.claimed,
                 Some(worktree),
             )
         });
-    source
-        .map(|source| Some((capture.lapse, source)))
-        .map_err(|reason| {
-            handoff_refusal(format!(
-                "{}; original capture refused: {}",
-                reason, capture.failure.reason
-            ))
-        })
+    source.map_err(|reason| {
+        handoff_refusal(format!(
+            "{}; original capture refused: {}",
+            reason, capture.failure.reason
+        ))
+    })
 }
 
 pub(super) fn find_source(
@@ -228,6 +269,6 @@ pub(super) fn ambiguous_handoff(detail: String) -> Outcome<CommandAnswer> {
     refusal(
         "git::handoff-ambiguous",
         Some(detail),
-        "leave the source worktrees intact; no claim can safely pick one transfer",
+        "leave the source worktrees intact; inspect the source task, then run `spice task capture DEST --from-handoff LAPSE` from a clean lane",
     )
 }
