@@ -95,6 +95,53 @@ fn displaced_holder(
         .transpose()
 }
 
+pub(super) struct RetainedWork {
+    pub(super) lapse: Option<Seq>,
+    pub(super) parked: Option<body::TaskParkedCommits>,
+    pub(super) retry: Option<holder_work::Source>,
+}
+
+impl RetainedWork {
+    pub(super) fn resolve(
+        resident: Host<'_>,
+        snapshot: &ValidatedSnapshot,
+        selected: &Entry,
+        possession: Possession,
+    ) -> Result<Self, Outcome<CommandAnswer>> {
+        if let Possession::Handoff(lapse) = possession {
+            let (task, capture) = holder_work::explicit_capture(snapshot, selected, lapse)?;
+            let (parked, retry) = match capture {
+                holder_work::ExactCapture::Parked(parked) => (Some(parked.clone()), None),
+                holder_work::ExactCapture::Failed(failed) => (
+                    None,
+                    Some(holder_work::resolve_capture(
+                        resident, snapshot, task, failed,
+                    )?),
+                ),
+            };
+            return Ok(Self {
+                lapse: Some(lapse),
+                parked,
+                retry,
+            });
+        }
+        let parked = holder_work::parked_for_claim(snapshot, selected)?;
+        if let Some((lapse, source)) = holder_work::retry_source(resident, snapshot, selected)? {
+            return Ok(Self {
+                lapse: Some(lapse),
+                parked: None,
+                retry: Some(source),
+            });
+        }
+        let (lapse, parked) = parked.map_or((None, None), |(lapse, parked)| (lapse, Some(parked)));
+        Ok(Self {
+            lapse,
+            parked,
+            retry: None,
+        })
+    }
+}
+
 pub(super) fn prepare_named_work(
     resident: Host<'_>,
     snapshot: &ValidatedSnapshot,

@@ -512,9 +512,20 @@ pub struct BoardTask {
         deserialize_with = "crate::optional::present"
     )]
     pub parked_commits: Option<crate::body::TaskParkedCommits>,
+    /// Successfully parked lapses still available for exact replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked_handoffs: Vec<TaskParkedHandoff>,
     /// Failed lapses whose original work is still reserved for this task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capture_failures: Vec<TaskCapture>,
+}
+
+/// A parked snapshot's exact recovery identity and original claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskParkedHandoff {
+    pub lapse: crate::Seq,
+    pub source: crate::body::TaskCaptureSource,
 }
 
 /// A failed capture tied to its outgoing claim and exact lapse fact.
@@ -752,6 +763,7 @@ impl BoardTask {
             claim_context: None,
             git_context: None,
             parked_commits: None,
+            parked_handoffs: Vec::new(),
             capture_failures: Vec::new(),
         }
     }
@@ -823,11 +835,13 @@ impl BoardTask {
         claim_context: Option<TaskClaimContext>,
         git_context: Option<TaskGitContext>,
         parked_commits: Option<crate::body::TaskParkedCommits>,
+        parked_handoffs: Vec<TaskParkedHandoff>,
         capture_failures: Vec<TaskCapture>,
     ) -> Self {
         self.claim_context = claim_context;
         self.git_context = git_context;
         self.parked_commits = parked_commits;
+        self.parked_handoffs = parked_handoffs;
         self.capture_failures = capture_failures;
         self
     }

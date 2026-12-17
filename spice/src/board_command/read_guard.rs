@@ -244,6 +244,12 @@ impl TaskProjection<'_> {
         .ok()
         .flatten()
         .map(|(_, parked)| parked);
+        let parked_handoffs = self
+            .facts
+            .parked_captures(&statement.body.born)
+            .iter()
+            .map(|(handoff, _)| *handoff)
+            .collect();
         let capture_failures = self.facts.capture_failures(&statement.body.born).to_vec();
         let phase_handoff = phase_handoff(self.facts, heads)?;
         let claim_context = current_claim_context(
@@ -310,7 +316,13 @@ impl TaskProjection<'_> {
                 .collapse_reason(&statement_born)
                 .map(str::to_owned),
         )
-        .with_context(claim_context, git_context, parked_commits, capture_failures);
+        .with_context(
+            claim_context,
+            git_context,
+            parked_commits,
+            parked_handoffs,
+            capture_failures,
+        );
         Ok((entry, task))
     }
 }

@@ -80,7 +80,16 @@ pub(super) fn parked_choice(
     task: &TaskStamp,
     latest: Option<Seq>,
 ) -> Result<Option<ParkedChoice>, ()> {
-    let legacy = latest.and_then(|head| {
+    let legacy = legacy_parked(facts, latest);
+    match (facts.parked_captures(task), legacy) {
+        ([], legacy) => Ok(legacy.map(|parked| (None, parked))),
+        ([(handoff, parked)], None) => Ok(Some((Some(handoff.lapse), parked.clone()))),
+        _ => Err(()),
+    }
+}
+
+fn legacy_parked(facts: &bus::TaskFacts, latest: Option<Seq>) -> Option<body::TaskParkedCommits> {
+    latest.and_then(|head| {
         let fact = &facts.at(head)?.fact;
         if let Some(freed) = fact.read::<body::ClaimFreed>() {
             return freed.parked;
@@ -90,12 +99,7 @@ pub(super) fn parked_choice(
             return None;
         }
         lapsed.parked
-    });
-    match (facts.parked_captures(task), legacy) {
-        ([], legacy) => Ok(legacy.map(|parked| (None, parked))),
-        ([(lapse, parked)], None) => Ok(Some((Some(*lapse), parked.clone()))),
-        _ => Err(()),
-    }
+    })
 }
 
 pub(super) fn parked_for_claim(
@@ -160,30 +164,41 @@ pub(super) fn retry_source(
         .map(|source| Some((capture.lapse, source)))
 }
 
-pub(super) fn explicit_source(
-    host: Host<'_>,
-    snapshot: &ValidatedSnapshot,
-    destination: &Entry,
-    lapse: Seq,
-) -> Result<Source, Outcome<CommandAnswer>> {
-    let (task, capture) = explicit_capture(snapshot, destination, lapse)?;
-    resolve_capture(host, snapshot, task, capture)
+pub(super) enum ExactCapture<'a> {
+    Parked(&'a body::TaskParkedCommits),
+    Failed(&'a wire::intent::TaskCapture),
 }
 
 pub(super) fn explicit_capture<'a>(
     snapshot: &'a ValidatedSnapshot,
     destination: &Entry,
     lapse: Seq,
-) -> Result<(&'a TaskStamp, &'a wire::intent::TaskCapture), Outcome<CommandAnswer>> {
-    let (task, capture) = snapshot.facts.capture_by_lapse(lapse).ok_or_else(|| {
-        refusal(
-            "git::handoff-not-retained",
-            Some(lapse.to_string()),
-            "choose a still-retained lapse from `spice task show SOURCE --full`",
-        )
-    })?;
-    if parked_for_claim(snapshot, destination)?.is_some()
-        || (task != destination.born() && !task_captures(snapshot, destination).is_empty())
+) -> Result<(&'a TaskStamp, ExactCapture<'a>), Outcome<CommandAnswer>> {
+    let (task, capture) = snapshot
+        .facts
+        .parked_by_lapse(lapse)
+        .map(|(task, parked)| (task, ExactCapture::Parked(parked)))
+        .or_else(|| {
+            snapshot
+                .facts
+                .capture_by_lapse(lapse)
+                .map(|(task, failure)| (task, ExactCapture::Failed(failure)))
+        })
+        .ok_or_else(|| {
+            refusal(
+                "git::handoff-not-retained",
+                Some(lapse.to_string()),
+                "choose a still-retained lapse from `spice task show SOURCE --full`",
+            )
+        })?;
+    let latest = destination.latest_claim().map(|held| held.claim().fact);
+    if legacy_parked(&snapshot.facts, latest).is_some()
+        || (task != destination.born()
+            && (!task_captures(snapshot, destination).is_empty()
+                || !snapshot
+                    .facts
+                    .parked_captures(destination.born())
+                    .is_empty()))
     {
         return Err(ambiguous_handoff(format!(
             "{} already has work from a different transfer",
@@ -193,7 +208,7 @@ pub(super) fn explicit_capture<'a>(
     Ok((task, capture))
 }
 
-fn resolve_capture(
+pub(super) fn resolve_capture(
     host: Host<'_>,
     snapshot: &ValidatedSnapshot,
     task: &TaskStamp,
