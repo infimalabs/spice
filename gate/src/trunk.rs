@@ -95,6 +95,7 @@ pub(crate) struct App {
     pub config: Option<String>,
     pub assets: BTreeSet<String>,
     pub rust: Vec<RustEntry>,
+    pub refusal: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -124,19 +125,11 @@ impl App {
 /// Scan only admitted paths. Explicit config makes an entry discoverable even
 /// when it uses Trunk's implicit Rust pipeline rather than an explicit link.
 pub(crate) fn discover(root: &Path, paths: &[String]) -> Result<Vec<App>, String> {
-    discover_from(root, paths, true)
-}
-
-pub(crate) fn discover_base(root: &Path, paths: &[String]) -> Result<Vec<App>, String> {
-    discover_from(root, paths, false)
-}
-
-fn discover_from(root: &Path, paths: &[String], enforce_config: bool) -> Result<Vec<App>, String> {
     if !paths.iter().any(|path| path == "Cargo.toml") {
         return Ok(Vec::new());
     }
     let mut configs = BTreeMap::new();
-    let mut entries = BTreeMap::<String, Option<String>>::new();
+    let mut entries = BTreeMap::<String, (bool, Option<&str>)>::new();
     for path in paths {
         let (dir, name) = split_path(path);
         if let Some(order) = CONFIG_NAMES.iter().position(|candidate| *candidate == name) {
@@ -149,7 +142,7 @@ fn discover_from(root: &Path, paths: &[String], enforce_config: bool) -> Result<
             configs.entry(dir).or_insert((CONFIG_NAMES.len(), path));
         }
         if name.ends_with(".html") || name.ends_with(".htm") {
-            entries.entry(path.clone()).or_default();
+            entries.insert(path.clone(), (true, None));
         }
     }
     let mut loaded = BTreeMap::new();
@@ -168,13 +161,10 @@ fn discover_from(root: &Path, paths: &[String], enforce_config: bool) -> Result<
                 config.build.target
             )
         })?;
-        if !paths.contains(&entry) {
-            return Err(format!(
-                "Trunk config {path:?} names untracked entry {entry:?}"
-            ));
-        }
-        let owner = entries.entry(entry.clone()).or_default();
-        if let Some(previous) = owner.replace(path.clone()) {
+        let owner = entries
+            .entry(entry.clone())
+            .or_insert_with(|| (paths.contains(&entry), None));
+        if let Some(previous) = owner.1.replace(path) {
             return Err(format!(
                 "Trunk entry {entry:?} has two configs: {previous:?} and {path:?}"
             ));
@@ -182,58 +172,85 @@ fn discover_from(root: &Path, paths: &[String], enforce_config: bool) -> Result<
         loaded.insert(path.as_str(), config);
     }
     let mut apps = Vec::new();
-    for (entry, config_path) in entries {
-        let parsed = html(&read(root, &entry)?);
+    for (entry, (tracked, config_path)) in entries {
+        let (parsed, refusal) = if let Some(path) = config_path.filter(|_| !tracked) {
+            (
+                Html::default(),
+                Some(format!("config {path:?} names an untracked entry")),
+            )
+        } else {
+            (html(&read(root, &entry)?), None)
+        };
         if parsed.rust.is_empty() && config_path.is_none() {
             continue;
         }
         let (dir, _) = split_path(&entry);
-        let config_path = config_path.or_else(|| configs.get(dir).map(|(_, path)| (*path).clone()));
+        let config_path = config_path.or_else(|| configs.get(dir).map(|(_, path)| path.as_str()));
         let defaults = Config::default();
         let config = config_path
-            .as_deref()
             .and_then(|path| loaded.get(path))
             .unwrap_or(&defaults);
-        if enforce_config && (!config.hooks.is_empty() || !config.node_packages.is_empty()) {
-            return Err(format!(
-                "Trunk entry {entry:?} uses executable config {config_path:?}; packaged gates cannot run Trunk hooks or node package commands"
-            ));
-        }
-        let rust = if parsed.rust.is_empty() {
-            vec![rust_entry(dir, &entry, &BTreeMap::new(), &config.build)?]
-        } else {
-            parsed
-                .rust
-                .iter()
-                .map(|tag| rust_entry(dir, &entry, tag, &config.build))
-                .collect::<Result<_, _>>()?
-        };
-        let config_dir = config_path.as_deref().map_or("", |path| split_path(path).0);
-        let assets = inputs::collect(parsed, config_dir, &config.build, &entry, enforce_config)?;
-        apps.push(App {
+        apps.push(app(
             entry,
-            config: config_path,
-            assets,
-            rust,
-        });
+            config_path.map(str::to_owned),
+            parsed,
+            config,
+            refusal,
+        ));
     }
     Ok(apps)
 }
 
+fn app(
+    entry: String,
+    config_path: Option<String>,
+    parsed: Html,
+    config: &Config,
+    mut refusal: Option<String>,
+) -> App {
+    if !config.hooks.is_empty() || !config.node_packages.is_empty() {
+        refusal.get_or_insert_with(|| {
+            format!(
+                "uses executable config {config_path:?}; packaged gates cannot run Trunk hooks or node package commands"
+            )
+        });
+    }
+    let (dir, _) = split_path(&entry);
+    let empty = BTreeMap::new();
+    let tags = if parsed.rust.is_empty() {
+        std::slice::from_ref(&empty)
+    } else {
+        parsed.rust.as_slice()
+    };
+    let rust = tags
+        .iter()
+        .filter_map(|tag| rust_entry(dir, tag, &config.build, &mut refusal))
+        .collect();
+    let config_dir = config_path.as_deref().map_or("", |path| split_path(path).0);
+    let assets = inputs::collect(parsed, dir, config_dir, &config.build, &mut refusal);
+    App {
+        entry,
+        config: config_path,
+        assets,
+        rust,
+        refusal,
+    }
+}
+
 fn rust_entry(
     dir: &str,
-    entry: &str,
     tag: &BTreeMap<String, String>,
     build: &Build,
-) -> Result<RustEntry, String> {
+    refusal: &mut Option<String>,
+) -> Option<RustEntry> {
     if tag.contains_key("data-trunk-skip") {
-        return Err(format!(
-            "Trunk entry {entry:?} declares a skipped Rust build"
-        ));
+        refusal.get_or_insert_with(|| "declares a skipped Rust build".to_owned());
     }
     let href = tag.get("href").map_or("Cargo.toml", String::as_str);
-    let mut manifest = relative(dir, href)
-        .ok_or_else(|| format!("Trunk entry {entry:?} names an invalid manifest {href:?}"))?;
+    let Some(mut manifest) = relative(dir, href) else {
+        refusal.get_or_insert_with(|| format!("names an invalid manifest {href:?}"));
+        return None;
+    };
     if split_path(&manifest).1 != "Cargo.toml" {
         manifest = join(&manifest, "Cargo.toml");
     }
@@ -249,11 +266,9 @@ fn rust_entry(
     }
     let features = features.unwrap_or_default();
     if all_features && (no_default_features || !features.is_empty()) {
-        return Err(format!(
-            "Trunk entry {entry:?} names conflicting Cargo feature options"
-        ));
+        refusal.get_or_insert_with(|| "names conflicting Cargo feature options".to_owned());
     }
-    Ok(RustEntry {
+    Some(RustEntry {
         manifest,
         bin: tag.get("data-bin").cloned(),
         target_name: tag.get("data-target-name").cloned(),
