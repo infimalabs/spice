@@ -45,6 +45,7 @@ fn package_and_dependent_fixture(
     };
     let inventory = Inventory {
         packages: vec![package.clone(), dependent],
+        durable_sources: Vec::new(),
         moved_package_roots: BTreeMap::new(),
         resolution: CargoResolution::default(),
         binary_outputs: Vec::new(),
@@ -135,6 +136,7 @@ fn narrowing_fixture(fixture: &crate::test_repository::Fixture) -> Inventory {
     };
     Inventory {
         packages: vec![planted, consumer],
+        durable_sources: Vec::new(),
         moved_package_roots: BTreeMap::new(),
         resolution: CargoResolution::default(),
         binary_outputs: Vec::new(),
@@ -318,69 +320,75 @@ fn a_data_declaration_covering_compiled_source_is_refused() {
     .expect_err("a data declaration over compiled source is refused");
 }
 
-/// The fact registry owns durable wire vocabulary, so changing it selects
-/// the existing vocabulary suite without widening unrelated wire sources.
+/// Workspace metadata can add a local suite for a public module, but a bad
+/// declaration refuses even when today's change reaches a different target.
 #[test]
-fn the_fact_registry_selects_the_wire_vocabulary_proof_only() {
-    let fixture = crate::test_repository::Fixture::repository("wire-fact-proof");
-    let (mut inventory, _) = package_and_dependent_fixture(&fixture, &[]);
+fn workspace_test_reach_adds_local_proofs_and_refuses_a_missing_target() {
+    let fixture = crate::test_repository::Fixture::repository("local-test-reach");
+    fixture.write("src/lib.rs", b"pub mod contract;\n");
+    fixture.write("src/contract.rs", b"pub struct Contract;\n");
+    fixture.write("examples/demo.rs", b"fn main() {}\n");
+    fixture.write("tests/suite.rs", b"#[test] fn contract() {}\n");
     let root = fs::canonicalize(fixture.path()).expect("canonical fixture root");
-    let suite = TargetIdentity {
-        package: "wire".to_owned(),
-        kind: "test".to_owned(),
-        name: "suite".to_owned(),
-        required_features: Vec::new(),
-        source: root.join("wire/tests/suite.rs"),
-        declared_path_sources: Vec::new(),
-        source_bytes: 1,
+    let inventory = |target| {
+        let mut metadata = serde_json::json!({
+            "packages": [{
+                "id": "example 0.0.0",
+                "name": "example",
+                "edition": "2024",
+                "manifest_path": root.join("Cargo.toml"),
+                "targets": [
+                    {"name": "example", "kind": ["lib"], "test": true,
+                     "src_path": root.join("src/lib.rs")},
+                    {"name": "demo", "kind": ["example"], "test": true,
+                     "src_path": root.join("examples/demo.rs")},
+                    {"name": "suite", "kind": ["test"], "test": true,
+                     "src_path": root.join("tests/suite.rs")},
+                ],
+            }],
+            "workspace_members": ["example 0.0.0"],
+        });
+        if let Some(target) = target {
+            metadata["metadata"] = serde_json::json!({"spice": {"test-reach": [{
+                "source": "src/contract.rs",
+                "package": "example",
+                "library": "example",
+                "supplemental": [{"kind": "test", "name": target}],
+            }]}});
+        }
+        let metadata = serde_json::from_value(metadata).expect("Cargo metadata");
+        inventory_from_metadata(metadata, &root, false).expect("workspace inventory")
     };
-    let wire = inventory
-        .packages
-        .iter_mut()
-        .find(|package| package.name == "wire")
-        .expect("wire package");
-    wire.declared_targets.push(suite.clone());
-    wire.targets.push(suite);
-
-    let mut tests = BTreeSet::new();
-    let mut edges = BTreeSet::new();
-    select_durable_source_proofs(&inventory, "wire/src/fact.rs", &mut tests, &mut edges)
-        .expect("the fact registry selects its durable proof");
-    assert_eq!(tests, BTreeSet::from(["wire::test:suite".to_owned()]));
-    assert_eq!(edges.len(), 1);
-
-    let mut unrelated_tests = BTreeSet::new();
-    let mut unrelated_edges = BTreeSet::new();
-    select_durable_source_proofs(
-        &inventory,
-        "wire/src/lib.rs",
-        &mut unrelated_tests,
-        &mut unrelated_edges,
+    let source = wire::Digest::compute(wire::Domain::GateTree, b"local-test-reach");
+    let report = selection_plan(
+        &inventory(Some("suite")),
+        &root,
+        source.clone(),
+        &["src/contract.rs".to_owned()],
     )
-    .expect("an unrelated source needs no supplemental proof");
-    assert!(unrelated_tests.is_empty());
-    assert!(unrelated_edges.is_empty());
-}
-
-/// A durable declaration names its proof targets by Cargo identity, so a
-/// target the tree no longer declares refuses rather than selecting nothing.
-#[test]
-fn a_supplemental_proof_target_must_be_declared_by_the_tree() {
-    const DECLARED: &[DeclaredTestTarget] = &[DeclaredTestTarget::new("wire", "test", "absence")];
-    let fixture = crate::test_repository::Fixture::repository("supplemental-target");
-    let (inventory, _) = package_and_dependent_fixture(&fixture, &[]);
-    let declaration = |supplemental| DurableSourceSelection {
-        source: "wire/src/environment.rs",
-        owner: DeclaredTestTarget::new("wire", "lib", "wire"),
-        supplemental,
-    };
-
-    validate_supplemental_targets(&inventory, &declaration(DECLARED))
-        .expect("a declared test target is admitted");
-    let error = validate_supplemental_targets(&inventory, &declaration(WIRE_PROOFS))
-        .expect_err("an undeclared test target refuses");
-    assert!(
-        error.to_string().contains("wire::test:suite"),
-        "the refusal names the missing target: {error}"
+    .expect("valid declaration")
+    .into_report();
+    assert_eq!(
+        report.tests(),
+        ["example::lib:example", "example::test:suite"]
     );
+
+    let error = selection_plan(
+        &inventory(Some("missing")),
+        &root,
+        source.clone(),
+        &["tests/suite.rs".to_owned()],
+    )
+    .expect_err("invalid declaration refuses before any selection");
+    assert!(error.to_string().contains("example::test:missing"));
+
+    let report = selection_plan(
+        &inventory(None),
+        &root,
+        source,
+        &["examples/demo.rs".to_owned()],
+    )
+    .expect("an undeclared registry does not affect normal Cargo reach")
+    .into_report();
+    assert_eq!(report.tests(), ["example::example:demo"]);
 }
