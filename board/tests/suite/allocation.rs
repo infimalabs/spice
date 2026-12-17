@@ -213,6 +213,7 @@ fn minted(
             maximum: instant(35),
             git,
             recovery,
+            recovered_capture: None,
             source,
             cause: None,
         },

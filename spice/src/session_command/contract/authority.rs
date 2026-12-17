@@ -549,6 +549,7 @@ fn mint_claim(journal: &mut Journal, claim: FixtureClaim) {
             maximum,
             git: None,
             recovery: None,
+            recovered_capture: None,
             source: body::SourceBoundary::Proven { heads: Vec::new() },
             cause: None,
         },

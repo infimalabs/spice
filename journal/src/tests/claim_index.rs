@@ -319,6 +319,7 @@ pub(super) fn add_claimed_task(journal: &mut Journal, offset: u64, actor: Actor)
                 until: instant(),
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Root,

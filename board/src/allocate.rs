@@ -49,6 +49,8 @@ pub struct Mint<'a> {
     pub git: Option<body::GitBoundary>,
     /// Dirty-handoff transaction authorized by this claim, when any.
     pub recovery: Option<String>,
+    /// Lapse whose original work this claim prepared for transfer.
+    pub recovered_capture: Option<wire::Seq>,
     /// Accounted transcript the won phase opens at.
     ///
     /// Read by the caller rather than here, because this writer is handed an
@@ -145,6 +147,7 @@ pub fn mint(write: &mut JournalWrite, request: Mint<'_>) -> Result<PendingFact, 
         maximum,
         git,
         recovery,
+        recovered_capture,
         source,
         ..
     } = request;
@@ -160,6 +163,7 @@ pub fn mint(write: &mut JournalWrite, request: Mint<'_>) -> Result<PendingFact, 
                 until: expiry,
                 git,
                 recovery: recovery.clone(),
+                recovered_capture,
                 source,
             },
             cause,

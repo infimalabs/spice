@@ -172,6 +172,7 @@ impl Lanes {
                     until,
                     git: None,
                     recovery: None,
+                    recovered_capture: None,
                     source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
                 },
                 FactCause::Pending(added),

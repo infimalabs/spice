@@ -660,6 +660,7 @@ fn append_done(
                 maximum,
                 git: published,
                 recovery: None,
+                recovered_capture: None,
                 source,
                 cause: Some(workflow_fact),
             },

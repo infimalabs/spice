@@ -52,9 +52,19 @@ pub(super) fn lapse_claim_carrying(
     task: &TaskHandle,
     parked: Option<wire::body::TaskParkedCommits>,
 ) {
+    lapse_claim_with_capture(bus, epoch, seat, task, Ok(parked));
+}
+
+pub(super) fn lapse_claim_with_capture(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    task: &TaskHandle,
+    capture: Result<Option<body::TaskParkedCommits>, body::TaskCaptureFailure>,
+) {
     let held = board(bus, epoch, Actor::Lane(seat.lane));
     let expiry = at(&held, task)
-        .latest_claim()
+        .held_by(&Actor::Lane(seat.lane))
         .and_then(|held| held.lease.as_ref())
         .expect("a claim carries its lease")
         .body
@@ -66,7 +76,7 @@ pub(super) fn lapse_claim_carrying(
         expiry,
         at: expiry,
         intent: TaskRef { task: task.clone() },
-        capture: Ok(parked),
+        capture,
     };
     let snapshot = validated_snapshot(bus, None, Actor::Spice).expect("lapse policy snapshot");
     let owners = snapshot.owners;

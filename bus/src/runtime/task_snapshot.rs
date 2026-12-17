@@ -6,6 +6,7 @@ use std::sync::Arc;
 use journal::crossing::rooms::StatementItem;
 
 mod allocation;
+mod captures;
 mod disposition;
 mod persistent_index;
 mod review_authors;
@@ -250,6 +251,8 @@ struct Indexes {
             journal::crossing::ClaimCell,
         ),
     >,
+    capture_failures:
+        Arc<HashMap<journal::crossing::TaskStamp, Vec<journal::crossing::intent::TaskCapture>>>,
     held_lanes: HashSet<journal::crossing::CanonicalUuid>,
     parked_lanes: HashMap<journal::crossing::CanonicalUuid, journal::crossing::body::LanePark>,
     /// Each lane's newest line-arm fact. `None` means its body was unreadable
@@ -698,6 +701,9 @@ impl Indexes {
                 Arc::make_mut(&mut self.collapse_reasons).insert(concluded.task, reason);
             }
         } else if let Some(won) = row.fact.read::<journal::crossing::body::ClaimWon>() {
+            if let Some(lapse) = won.recovered_capture {
+                self.consume_capture(&won.task, lapse);
+            }
             self.review_authors
                 .claim(won.task.clone(), won.lane, won.occupant);
             if self.original_claims.get(&won.task).is_none() {

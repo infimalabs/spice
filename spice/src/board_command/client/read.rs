@@ -956,20 +956,32 @@ fn claim_context_lines(task: &BoardTask) -> Vec<String> {
 }
 
 fn handoff_failure_lines(task: &BoardTask) -> Vec<String> {
-    if let Some(failure) = &task.capture_failure {
-        return vec![
+    let mut lines = task
+        .capture_failures
+        .iter()
+        .map(|capture| {
             format!(
-                "handoff capture failed in {}: {}",
-                failure.worktree.as_deref().unwrap_or("the outgoing lane"),
-                failure.reason
-            ),
-            format!(
-                "handoff retry from a different clean lane after repairing the source: {}",
-                crate::board_command::parked_restore(&task.statement.body.handle)
-            ),
-        ];
+                "handoff capture failed on claim {} (lane {}, {}): {}",
+                capture.claimed,
+                capture.lane,
+                capture
+                    .failure
+                    .worktree
+                    .as_deref()
+                    .unwrap_or("worktree unavailable"),
+                capture.failure.reason,
+            )
+        })
+        .collect::<Vec<_>>();
+    if lines.len() == 1 && task.parked_commits.is_none() {
+        lines.push(format!(
+            "handoff retry from a different clean lane after repairing the source: {}",
+            crate::board_command::parked_restore(&task.statement.body.handle)
+        ));
+    } else if !lines.is_empty() {
+        lines.push("handoff is ambiguous; leave the outgoing worktrees intact".to_owned());
     }
-    Vec::new()
+    lines
 }
 
 fn parked_commit_lines(task: &BoardTask) -> Vec<String> {

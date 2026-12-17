@@ -1,0 +1,127 @@
+use super::*;
+
+#[test]
+fn capture_recovery_follows_the_outgoing_claim_not_the_newest_claim() {
+    let (root, bus, epoch, seats) = fixture("parallel-capture", 4);
+    let task = add(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "JOIN-capture1",
+        "Recover each participant's capture independently",
+        Some("todo"),
+    );
+    assert_committed(set_target(
+        &bus,
+        epoch,
+        &Actor::TEST_PRINCIPAL,
+        &task,
+        ("todo", 3),
+    ));
+    let oldest = Actor::Lane(seats[0].lane);
+    claim_task(&bus, epoch, &seats[0], &oldest, &task);
+    assert_committed(direct_join(&bus, epoch, &seats[1], &task));
+    let source = root.join("oldest-source");
+    lapse_claim_with_capture(
+        &bus,
+        epoch,
+        &seats[0],
+        &task,
+        Err(body::TaskCaptureFailure {
+            worktree: Some(source.to_string_lossy().into_owned()),
+            reason: "source could not be copied".to_owned(),
+        }),
+    );
+    let snapshot = validated_snapshot(&bus, None, Actor::Spice).expect("board reads after lapse");
+    let row = at(&snapshot.answer, &task);
+    let [old] = row.capture_failures.as_slice() else {
+        panic!("one failed capture survives the newer active claim");
+    };
+    assert_eq!(old.lane, seats[0].lane);
+    assert!(row.held_by(&Actor::Lane(seats[1].lane)).is_some());
+    let unrelated = root.join("different-worktree");
+    assert!(holder_work::guard_destination(&snapshot, old.lane, &unrelated).is_err());
+    assert!(holder_work::guard_destination(&snapshot, seats[2].lane, &source).is_err());
+    assert!(holder_work::guard_destination(&snapshot, seats[2].lane, &unrelated).is_ok());
+
+    record_claim(&bus, epoch, &seats[2], row, None);
+    let after_new_win = board(&bus, epoch, oldest.clone());
+    let row = at(&after_new_win, &task);
+    assert_eq!(row.capture_failures.as_slice(), std::slice::from_ref(old));
+    assert!(
+        row.claims
+            .iter()
+            .all(|claim| claim.claim.body.claimed != old.claimed)
+    );
+
+    lapse_claim_with_capture(
+        &bus,
+        epoch,
+        &seats[1],
+        &task,
+        Err(body::TaskCaptureFailure {
+            worktree: None,
+            reason: "this participant's worktree was unavailable".to_owned(),
+        }),
+    );
+    let before_retry = validated_snapshot(&bus, None, oldest).expect("board reads both failures");
+    let row = at(&before_retry.answer, &task);
+    assert_eq!(row.capture_failures.len(), 2);
+    let entry = before_retry
+        .entries
+        .iter()
+        .find(|entry| entry.born() == &row.statement.body.born)
+        .expect("task is still pending");
+    assert!(matches!(holder_work::select_retry(&before_retry, entry),
+        Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-ambiguous"
+    ));
+    record_claim(&bus, epoch, &seats[3], row, Some(old.lapse));
+    let after = validated_snapshot(&bus, None, Actor::Spice).expect("board reads after retry");
+    let row = at(&after.answer, &task);
+    let [remaining] = row.capture_failures.as_slice() else {
+        panic!("only the other claim's failure remains");
+    };
+    assert_eq!(remaining.lane, seats[1].lane);
+    assert!(holder_work::guard_destination(&after, seats[1].lane, &unrelated).is_err());
+    assert!(holder_work::guard_destination(&after, seats[0].lane, &source).is_ok());
+    clean(&root, bus);
+}
+
+fn record_claim(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    row: &BoardTask,
+    recovered_capture: Option<Seq>,
+) {
+    let actor = Actor::Lane(seat.lane);
+    let task = &row.statement.body.born;
+    let (at, expiry, maximum) = automatic_lifecycle::claim_deadlines().expect("claim lease fits");
+    let origin = task_origin(task).expect("task has an origin");
+    let mut write = JournalWrite::new(actor.clone(), origin, at, Producer::CommandDoor);
+    board::allocate::mint(
+        &mut write,
+        board::allocate::Mint {
+            task,
+            actor: &actor,
+            workflow: &row.workflow.body,
+            topic: row.statement.body.topic.path.as_ref(),
+            lane: seat.lane,
+            occupant: seat.occupant,
+            epoch,
+            at,
+            expiry,
+            maximum,
+            git: None,
+            recovery: None,
+            recovered_capture,
+            source: body::SourceBoundary::Proven { heads: Vec::new() },
+            cause: None,
+        },
+    )
+    .expect("captured work opens a claim");
+    assert!(matches!(
+        bus.commit(write).expect("retry reaches journal"),
+        CommitOutcome::Committed(_)
+    ));
+}

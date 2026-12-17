@@ -92,6 +92,7 @@ fn claim(fixture: &mut Fixture) -> wire::TaskStamp {
                 until: wire::Instant::new(jiff::Timestamp::now()).expect("instant"),
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Pending(added),

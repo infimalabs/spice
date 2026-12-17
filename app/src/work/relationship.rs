@@ -720,7 +720,7 @@ mod tests {
             claim_context: None,
             git_context: None,
             parked_commits: None,
-            capture_failure: None,
+            capture_failures: Vec::new(),
         }
     }
 

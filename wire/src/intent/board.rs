@@ -512,13 +512,19 @@ pub struct BoardTask {
         deserialize_with = "crate::optional::present"
     )]
     pub parked_commits: Option<crate::body::TaskParkedCommits>,
-    /// The outgoing lane still owns work the lapse could not copy.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::optional::present"
-    )]
-    pub capture_failure: Option<crate::body::TaskCaptureFailure>,
+    /// Failed lapses whose original work is still reserved for this task.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capture_failures: Vec<TaskCapture>,
+}
+
+/// A failed capture tied to its outgoing claim and exact lapse fact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCapture {
+    pub lane: crate::CanonicalUuid,
+    pub claimed: crate::Seq,
+    pub lapse: crate::Seq,
+    pub failure: crate::body::TaskCaptureFailure,
 }
 
 /// One task a declared relation joins to another. The relation carries no
@@ -746,7 +752,7 @@ impl BoardTask {
             claim_context: None,
             git_context: None,
             parked_commits: None,
-            capture_failure: None,
+            capture_failures: Vec::new(),
         }
     }
 
@@ -817,12 +823,12 @@ impl BoardTask {
         claim_context: Option<TaskClaimContext>,
         git_context: Option<TaskGitContext>,
         parked_commits: Option<crate::body::TaskParkedCommits>,
-        capture_failure: Option<crate::body::TaskCaptureFailure>,
+        capture_failures: Vec<TaskCapture>,
     ) -> Self {
         self.claim_context = claim_context;
         self.git_context = git_context;
         self.parked_commits = parked_commits;
-        self.capture_failure = capture_failure;
+        self.capture_failures = capture_failures;
         self
     }
 

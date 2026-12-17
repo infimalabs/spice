@@ -310,6 +310,7 @@ fn partner_claim_write(bus: &Bus) -> JournalWrite {
                 until: wire::Instant::indefinite(),
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Root,

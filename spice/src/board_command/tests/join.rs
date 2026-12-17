@@ -5,6 +5,7 @@ use super::*;
 use wire::intent::TaskJoin;
 use wire::{Disposition, SeatAddress, TaskInviteBinding, TaskInviteControl};
 
+mod capture;
 mod invite;
 mod resource_join;
 

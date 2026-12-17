@@ -887,6 +887,7 @@ fn claim_write_until(
                 until: horizon,
                 git: None,
                 recovery: None,
+                recovered_capture: None,
                 source: body::SourceBoundary::Proven { heads: Vec::new() },
             },
             FactCause::Pending(edited),
