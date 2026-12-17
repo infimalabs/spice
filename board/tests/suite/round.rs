@@ -241,19 +241,20 @@ fn every_closure_refuses_arrivals_its_completion_head_disowns() {
     let facts = evidence(None);
     let mut evidence =
         RoundEvidence::read(&entry(1, &[1]), reader(&facts)).expect("one agreeing arrival");
-    let refused = evidence
-        .arrive::<Infallible>(
-            body::RoundParticipant {
-                claimed: seq(3),
-                actor: Actor::Lane(uuid(1)),
-                lane: uuid(1),
-                occupant: uuid(51),
-                validation: "final participant verified".to_owned(),
-                git: None,
-                source: body::SourceBoundary::Proven { heads: Vec::new() },
-            },
-            duplicate(),
-        )
-        .expect_err("the final arrival cannot contradict an earlier disposition");
-    assert!(matches!(refused, RoundError::DispositionConflict));
+    evidence.arrive(
+        body::RoundParticipant {
+            claimed: seq(3),
+            actor: Actor::Lane(uuid(1)),
+            lane: uuid(1),
+            occupant: uuid(51),
+            validation: "final participant verified".to_owned(),
+            git: None,
+            source: body::SourceBoundary::Proven { heads: Vec::new() },
+        },
+        duplicate(),
+    );
+    assert!(matches!(
+        Closure::new::<Infallible>(&entry(1, &[1]), evidence, at()),
+        Err(RoundError::DispositionConflict)
+    ));
 }
