@@ -33,8 +33,8 @@ use super::captured::Captured;
 use super::{
     ArmFinding, ArmOutcome, ArmTiming, ENV_NAME_LITERAL_MARKER, EnvironmentLedgerKind,
     FindingDetail, JavascriptUnusedStatus, LOCAL_PATH_MARKER, PACKAGED_ENV_PROFILE,
-    PACKAGED_JAVASCRIPT_EXEMPTIONS, PACKAGED_TASTE_WORDS, PACKAGED_TEST_PATHS, SourceLocus,
-    TASTE_EXTENSIONS, ToolchainDeclaration, column_of, environment,
+    PACKAGED_TASTE_WORDS, PACKAGED_TEST_PATHS, SourceLocus, TASTE_EXTENSIONS, ToolchainDeclaration,
+    column_of, environment,
 };
 use crate::GateId;
 use crate::jurisdiction::{Ignore, Jurisdiction};

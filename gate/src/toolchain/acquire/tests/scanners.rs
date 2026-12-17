@@ -2,7 +2,7 @@ use super::{Fixture, admitted, column};
 use crate::GateId;
 use crate::toolchain::{
     ArmFinding, ArmOutcome, CsharpUnusedStatus, FindingDetail, JavascriptUnusedStatus,
-    LOCAL_PATH_MARKER, PACKAGED_JAVASCRIPT_EXEMPTIONS, PACKAGED_TASTE_WORDS,
+    LOCAL_PATH_MARKER, PACKAGED_TASTE_WORDS,
 };
 
 const SOURCE: &str = "src/main.rs";
@@ -146,20 +146,13 @@ fn the_compiled_scanners_report_each_occurrence_at_its_own_column() {
 }
 
 #[test]
-fn javascript_unused_reports_candidate_and_test_only_but_suppresses_the_exact_exemption() {
-    let &(exempt_path, exempt_symbol, _) = PACKAGED_JAVASCRIPT_EXEMPTIONS
-        .first()
-        .expect("the packaged exemption fixture exists");
+fn javascript_unused_reports_candidate_and_test_only_declarations() {
     let mut fixture = Fixture::new("gate-javascript-unused");
     fixture.write(
         "web/exports.mjs",
-        &format!(
-            concat!(
-                "export function unusedExport() {{}}\n",
-                "export const testOnlyExport = 1;\n",
-                "export function {}() {{}}\n",
-            ),
-            exempt_symbol,
+        concat!(
+            "export function unusedExport() {}\n",
+            "export const testOnlyExport = 1;\n",
         ),
     );
     fixture.write(
@@ -169,10 +162,6 @@ fn javascript_unused_reports_candidate_and_test_only_but_suppresses_the_exact_ex
             "console.log(testOnlyExport);\n",
         ),
     );
-    fixture.write(
-        exempt_path,
-        &format!("export function {exempt_symbol}() {{ return true; }}\n"),
-    );
 
     let measurement = admitted(&fixture.source(&[]), GateId::JavascriptUnused, &[]);
     assert_eq!(measurement.outcome, ArmOutcome::Findings);
@@ -181,7 +170,6 @@ fn javascript_unused_reports_candidate_and_test_only_but_suppresses_the_exact_ex
         [
             javascript_unused("web/exports.mjs", 1, "unusedExport", "function", 0),
             javascript_unused("web/exports.mjs", 2, "testOnlyExport", "constant", 2),
-            javascript_unused("web/exports.mjs", 3, exempt_symbol, "function", 0),
         ]
     );
 }

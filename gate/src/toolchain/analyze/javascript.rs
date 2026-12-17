@@ -40,9 +40,6 @@ pub(in crate::toolchain) fn javascript_unused(
 
     let mut findings = Vec::new();
     for declared in inventory.declarations {
-        if javascript_exempt(&declared.path, &declared.symbol) {
-            continue;
-        }
         let (production, tests) = inventory
             .references
             .get(&declared.symbol)
@@ -199,12 +196,6 @@ fn javascript_sources(
             Ok((path, source, in_test))
         })
         .collect()
-}
-
-fn javascript_exempt(path: &str, symbol: &str) -> bool {
-    PACKAGED_JAVASCRIPT_EXEMPTIONS
-        .iter()
-        .any(|(exempt_path, exempt_symbol, _)| path == *exempt_path && symbol == *exempt_symbol)
 }
 
 pub(super) fn source_line(source: &str, start_byte: usize) -> Option<u32> {

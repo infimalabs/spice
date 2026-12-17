@@ -201,11 +201,10 @@ pub use toolchain::{
     ArmFinding, ArmMeasurement, ArmObservation, ArmOutcome, ArmTiming, ConfigurationSource,
     CsharpUnusedStatus, ENV_NAME_LITERAL_MARKER, EnvironmentLedgerKind, FindingDetail,
     JavascriptUnusedStatus, LOCAL_PATH_MARKER, MeasurementEngine, PACKAGED_ENV_INCLUDES,
-    PACKAGED_ENV_PROFILE, PACKAGED_JAVASCRIPT_EXEMPTIONS, PACKAGED_SCANNER_EXCLUDES,
-    PACKAGED_TASTE_WORDS, PACKAGED_TEST_PATHS, PackagedEnvironmentProfile, ProbeFailure,
-    SourceLocus, TOOLCHAIN_ARMS, TOOLCHAIN_REPORT_VERSION, ToolEvidence, ToolRequirement,
-    ToolSelection, ToolchainDeclaration, ToolchainError, ToolchainReport, TreeInput,
-    TreeJurisdiction, measure_toolchain,
+    PACKAGED_ENV_PROFILE, PACKAGED_SCANNER_EXCLUDES, PACKAGED_TASTE_WORDS, PACKAGED_TEST_PATHS,
+    PackagedEnvironmentProfile, ProbeFailure, SourceLocus, TOOLCHAIN_ARMS,
+    TOOLCHAIN_REPORT_VERSION, ToolEvidence, ToolRequirement, ToolSelection, ToolchainDeclaration,
+    ToolchainError, ToolchainReport, TreeInput, TreeJurisdiction, measure_toolchain,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use toolchain::{

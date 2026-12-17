@@ -156,15 +156,6 @@ pub const PACKAGED_TASTE_WORDS: &[(&str, &str)] = &[
     ("blacklisted", "blocklisted"),
     ("blacklisting", "blocklisting"),
 ];
-/// Release-packaged JavaScript declaration exemptions retained by current policy.
-pub const PACKAGED_JAVASCRIPT_EXEMPTIONS: &[(&str, &str, &str)] = &[(
-    "spice/serve/static/app.mosaic-event-log.js",
-    "mosaicReplayEventLog",
-    concat!(
-        "shared browser replay oracle that exercises the production event-log ",
-        "branch implementation without duplicating that algorithm into tests"
-    ),
-)];
 /// Release-packaged JavaScript test root used for test-only classification.
 pub const PACKAGED_TEST_PATHS: &[&str] = &["tests"];
 const FORMATTER_TOOLS: &[ToolRequirement] = &[ToolRequirement {
@@ -328,10 +319,7 @@ pub const TOOLCHAIN_ARMS: [ToolchainDeclaration; 10] = [
         },
         configuration: ConfigurationSource {
             source: "gate crate",
-            field: concat!(
-                "gate::toolchain::PACKAGED_JAVASCRIPT_EXEMPTIONS + ",
-                "PACKAGED_TEST_PATHS + PACKAGED_SCANNER_EXCLUDES"
-            ),
+            field: "PACKAGED_TEST_PATHS + PACKAGED_SCANNER_EXCLUDES",
         },
         tools: &[],
         analysis: &["supplied JavaScript declaration/reference normalization"],
