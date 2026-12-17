@@ -1,16 +1,30 @@
-//! Handoff failures outlive the claim heads the journal prunes on a new win.
+//! Handoff captures outlive the claim heads the journal prunes on a new win.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use journal::crossing::body::{ClaimLapsed, TaskCaptureSource};
+use journal::crossing::body::{ClaimLapsed, TaskCaptureSource, TaskParkedCommits};
 use journal::crossing::intent::TaskCapture;
 use journal::crossing::{Actor, CanonicalUuid, Seq, TaskStamp};
 
 use super::{Indexes, TaskFacts};
 
+pub(super) type ParkedCaptures = HashMap<TaskStamp, Vec<(Seq, TaskParkedCommits)>>;
+
 impl Indexes {
     pub(super) fn record_capture(&mut self, lapse: Seq, actor: &Actor, ended: ClaimLapsed) {
+        // Older successful lapses used the last claim head as their receipt.
+        // Indexing those facts again could resurrect already replayed work.
+        if ended.capture_source.is_some()
+            && let Some(parked) = ended.parked
+        {
+            Arc::make_mut(&mut self.parked_captures)
+                .entry(ended.task)
+                .or_default()
+                .push((lapse, parked));
+            return;
+        }
         let Some(failure) = ended.capture_failure else {
             return;
         };
@@ -41,6 +55,17 @@ impl Indexes {
     }
 
     pub(super) fn consume_capture(&mut self, task: &TaskStamp, lapse: Seq) {
+        if let Some(row) = self.parked_captures.get(task)
+            && let Some(index) = row.iter().position(|(parked, _)| *parked == lapse)
+        {
+            let parked = Arc::make_mut(&mut self.parked_captures);
+            let row = parked.get_mut(task).expect("observed parked row");
+            row.remove(index);
+            if row.is_empty() {
+                parked.remove(task);
+            }
+            return;
+        }
         let Some(index) = self
             .capture_failures
             .get(task)
@@ -59,6 +84,15 @@ impl Indexes {
 }
 
 impl TaskFacts {
+    /// Successful captures awaiting a durable replay receipt.
+    #[must_use]
+    pub fn parked_captures(&self, task: &TaskStamp) -> &[(Seq, TaskParkedCommits)] {
+        self.indexes
+            .parked_captures
+            .get(task)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Failed captures not yet consumed by an exact successor win.
     #[must_use]
     pub fn capture_failures(&self, task: &TaskStamp) -> &[TaskCapture] {

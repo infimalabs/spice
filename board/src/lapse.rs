@@ -400,10 +400,11 @@ fn build_write(
         Ok(parked) => (parked, None),
         Err(failure) => (None, Some(failure)),
     };
-    let capture_source = capture_failure.as_ref().map(|_| body::TaskCaptureSource {
-        claimed: observed.claim.body().claimed,
-        lane,
-    });
+    let capture_source =
+        (parked.is_some() || capture_failure.is_some()).then(|| body::TaskCaptureSource {
+            claimed: observed.claim.body().claimed,
+            lane,
+        });
     let fact = write
         .fact(
             body::ClaimLapsed {

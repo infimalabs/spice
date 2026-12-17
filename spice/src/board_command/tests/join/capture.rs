@@ -87,6 +87,70 @@ fn capture_recovery_follows_the_outgoing_claim_not_the_newest_claim() {
     clean(&root, bus);
 }
 
+#[test]
+fn parked_work_from_an_older_lapse_waits_for_its_exact_replay() {
+    let (root, bus, epoch, seats) = fixture("parallel-parked", 3);
+    let task = add(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "JOIN-parked01",
+        "Replay the outgoing participant's snapshot",
+        Some("todo"),
+    );
+    assert_committed(set_target(
+        &bus,
+        epoch,
+        &Actor::TEST_PRINCIPAL,
+        &task,
+        ("todo", 2),
+    ));
+    let oldest = Actor::Lane(seats[0].lane);
+    claim_task(&bus, epoch, &seats[0], &oldest, &task);
+    assert_committed(direct_join(&bus, epoch, &seats[1], &task));
+    let parked = body::TaskParkedCommits {
+        baseline: "1".repeat(40),
+        head: "2".repeat(40),
+        commits: vec!["2".repeat(40)],
+        snapshot: Some("3".repeat(40)),
+    };
+    lapse_claim_carrying(&bus, epoch, &seats[0], &task, Some(parked.clone()));
+    let view = validated_snapshot(&bus, None, Actor::Spice).expect("board reads parked work");
+    let row = at(&view.answer, &task);
+    assert!(row.held_by(&Actor::Lane(seats[1].lane)).is_some());
+    let entry = view
+        .entries
+        .iter()
+        .find(|entry| entry.born() == &row.statement.body.born)
+        .unwrap();
+    let (lapse, selected) = holder_work::parked_for_claim(&view, entry)
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected, parked);
+    assert_eq!(row.parked_commits.as_ref(), Some(&parked));
+    let lapse = lapse.expect("restoration requires an exact receipt");
+
+    let mut other = parked;
+    other.snapshot = Some("4".repeat(40));
+    lapse_claim_carrying(&bus, epoch, &seats[1], &task, Some(other.clone()));
+    let view = validated_snapshot(&bus, None, Actor::Spice).expect("board reads both captures");
+    let row = at(&view.answer, &task);
+    let entry = view
+        .entries
+        .iter()
+        .find(|entry| entry.born() == &row.statement.body.born)
+        .unwrap();
+    assert!(matches!(holder_work::parked_for_claim(&view, entry),
+        Err(Outcome::Refusal(refusal)) if refusal.reason() == "git::handoff-ambiguous"
+    ));
+    record_claim(&bus, epoch, &seats[2], row, Some(lapse));
+    assert_eq!(
+        at(&board(&bus, epoch, oldest), &task).parked_commits,
+        Some(other)
+    );
+    clean(&root, bus);
+}
+
 fn record_claim(
     bus: &Bus,
     epoch: CanonicalUuid,
