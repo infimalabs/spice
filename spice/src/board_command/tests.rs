@@ -753,7 +753,7 @@ fn exact_recovery_names_one_ready_task_and_journals_its_transaction() {
         ],
         &ClaimWin {
             rule,
-            recovery: Some(transaction.clone()),
+            recovery: Some(ClaimRecovery::Sealed(transaction.clone())),
         },
     ));
 
@@ -796,7 +796,7 @@ fn recovery_identity_is_admitted_only_by_the_recover_rule() {
         ],
         &ClaimWin {
             rule,
-            recovery: Some("a".repeat(40)),
+            recovery: Some(ClaimRecovery::Sealed("a".repeat(40))),
         },
     );
     assert!(
@@ -828,7 +828,7 @@ fn recovery_identity_is_admitted_only_by_the_recover_rule() {
                 ],
                 &ClaimWin {
                     rule: recover.clone(),
-                    recovery: identity,
+                    recovery: identity.map(ClaimRecovery::Sealed),
                 },
             );
             assert!(
@@ -890,7 +890,7 @@ fn recovery_restart_classifies_only_its_exact_claim_as_postclaim() {
         ],
         &ClaimWin {
             rule,
-            recovery: Some(transaction.clone()),
+            recovery: Some(ClaimRecovery::Sealed(transaction.clone())),
         },
     ));
     let claimed = board(&bus, epoch, lane);

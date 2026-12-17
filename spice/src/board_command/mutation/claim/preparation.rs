@@ -46,7 +46,7 @@ impl Preparation {
 }
 
 /// A steal refuses rather than dropping work it cannot capture.
-pub(super) fn displaced_holder(
+fn displaced_holder(
     resident: Host<'_>,
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
@@ -65,4 +65,61 @@ pub(super) fn displaced_holder(
             .map_err(holder_work::handoff_refusal)
         })
         .transpose()
+}
+
+pub(super) fn prepare_named_work(
+    resident: Host<'_>,
+    snapshot: &ValidatedSnapshot,
+    selected: &Entry,
+    possession: Possession,
+    retry: Option<holder_work::Source>,
+    parked: Option<&body::TaskParkedCommits>,
+    planning_capture: bool,
+) -> Result<Preparation, Outcome<CommandAnswer>> {
+    Ok(match possession {
+        Possession::Steal => match displaced_holder(resident, snapshot, selected)? {
+            Some(source) => {
+                if retry.is_some() || parked.is_some() {
+                    return Err(holder_work::ambiguous_handoff(format!(
+                        "{} has retained work as well as an active outgoing claim",
+                        selected.handle(),
+                    )));
+                }
+                Preparation::Carry {
+                    source,
+                    adopt_if_clean: true,
+                }
+            }
+            None => match retry {
+                Some(source) => Preparation::Carry {
+                    source,
+                    adopt_if_clean: false,
+                },
+                None if parked.is_some() => Preparation::Task(parked.cloned()),
+                None => Preparation::Adopt,
+            },
+        },
+        _ => match retry {
+            Some(source) => Preparation::Carry {
+                source,
+                adopt_if_clean: false,
+            },
+            None if possession == Possession::Capture && parked.is_none() && !planning_capture => {
+                Preparation::Adopt
+            }
+            None => Preparation::Task(parked.cloned()),
+        },
+    })
+}
+
+pub(super) fn rollback_claim(
+    prepared: Option<spice::task_git::ClaimPreparation>,
+    outcome: Outcome<CommandAnswer>,
+) -> Outcome<CommandAnswer> {
+    if let Some(prepared) = prepared
+        && let Err(error) = prepared.rollback()
+    {
+        return task_git_outcome(error);
+    }
+    outcome
 }

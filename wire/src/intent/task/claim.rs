@@ -320,21 +320,44 @@ pub struct ClaimWarning {
     pub surface: Vec<String>,
 }
 
+/// Which exact source a capture must recover instead of selecting work implicitly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ClaimRecovery {
+    /// The sealed transaction already in the receiving lane.
+    Sealed(String),
+    /// The durable lapse that reserved the outgoing lane's worktree.
+    Handoff {
+        /// Position of the unresolved lapse fact.
+        lapse: crate::Seq,
+    },
+}
+
 /// Run the named eligibility rule and atomically win its claim.
 ///
-/// Ordinary allocation rules select from board state. Explicit recovery binds
-/// the exact task through its sealed transaction and matching witnesses, so the
-/// recovery identity is the sole additional selector carried by this intent.
+/// A named capture binds its destination with witnesses and may select an
+/// exact recovery source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimWin {
     /// Named eligibility rule the query runs.
     pub rule: Name,
-    /// Exact dirty-handoff transaction, present only for explicit recovery.
+    /// Explicit recovery source, if any.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::optional::present"
     )]
-    pub recovery: Option<String>,
+    pub recovery: Option<ClaimRecovery>,
+}
+
+impl ClaimWin {
+    /// The ID a sealed adoption records on its durable claim.
+    #[must_use]
+    pub fn sealed_recovery(&self) -> Option<&str> {
+        match self.recovery.as_ref()? {
+            ClaimRecovery::Sealed(transaction) => Some(transaction),
+            ClaimRecovery::Handoff { .. } => None,
+        }
+    }
 }

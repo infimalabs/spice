@@ -120,16 +120,8 @@ flowchart LR
 - `task free`, self-deferral and plan completion park work. Peer deferral changes
   scheduling, never possession; deferring another holder's open Design
   [asks it to free](invariants/identity.md#work-deferral-stops-an-open-design).
-- An involuntary release copies the holder's work and never modifies its lane:
-  a lease lapse records the copy on its lapse fact as parked work for the next
-  claim, and a steal replays it onto the stealer before its claim commits.
-  If capture fails, a steal leaves the original claim in place. A lapse ends
-  the lease but keeps that claim's capture failure visible in
-  `spice task show HANDLE`, even after another participant joins or leaves.
-  Leave the outgoing worktree intact, repair the capture failure, and retry
-  with `spice task capture HANDLE` from a different clean lane. A failed or
-  ambiguous transfer consumes nothing; an admitted retry clears only the
-  capture it copied.
+- [Handoffs after lapse or steal](model/boundaries.md#claim-handoff-recovery)
+  preserve the outgoing lane and keep a failed capture independently recoverable.
 - A refused guarded write restores claim and lane, including staged/worktree
   separation.
 - Existing-task capture, new-task capture, and `--steal` acquire work through

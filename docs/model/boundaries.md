@@ -38,6 +38,24 @@ names no branch, is a fault. A lane that declares no pairing integrates into
 `origin`'s HEAD branch. A declared remote the repository does not define is a
 fault; `origin` never stands in for it.
 
+## Claim handoff recovery
+
+An involuntary release copies work without modifying the outgoing lane. A
+lease lapse records the copy for the next claim; a steal replays the copy
+before its claim commits. If copying fails, a steal leaves the old claim
+in place. A lapse still ends the lease, but keeps the failed capture
+visible and the outgoing worktree reserved, even after another participant
+joins or leaves.
+
+Leave the outgoing worktree intact and repair the capture failure. From a
+different clean lane, `spice task capture HANDLE` retries a single failed
+handoff to the original task if it is still ready for execution. To select
+one of several captures, or recover from a settled task, take the lapse code
+from `spice task show SOURCE --full` and run
+`spice task capture DEST --from-handoff LAPSE`. The destination must be a
+ready execution task with no work from another transfer. Only an admitted
+claim clears the selected reservation; a refusal clears none.
+
 ## Landing refusals
 
 A landing may touch only the task's footprint: paths touched by its own

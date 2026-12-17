@@ -8,8 +8,8 @@ use spice::ambient::Ambient;
 use spice::repository::Repository;
 use wire::body::GitBoundary;
 use wire::intent::{
-    BoardAnswer, BoardClaim, BoardGraph, BoardHandout, BoardRead, BoardTask, ClaimWin,
-    CommandAnswer, DocLedger, NextWorkCounts, NextWorkState, NextWorkTask, Positioned,
+    BoardAnswer, BoardClaim, BoardGraph, BoardHandout, BoardRead, BoardTask, ClaimRecovery,
+    ClaimWin, CommandAnswer, DocLedger, NextWorkCounts, NextWorkState, NextWorkTask, Positioned,
     ReviewFollowup, TASK_HISTORY_PAGE_LIMIT_MAX, TASK_HISTORY_QUERY_BYTES_MAX, TaskAdd, TaskClose,
     TaskConclude, TaskDefer, TaskDelete, TaskDepends, TaskDone, TaskEdit, TaskFile,
     TaskHistoryCursor, TaskHistoryPage, TaskJoin, TaskNote, TaskOopsAdd, TaskRef, TaskReview,

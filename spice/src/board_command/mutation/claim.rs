@@ -1,6 +1,6 @@
 use super::*;
 mod preparation;
-use preparation::{Preparation, displaced_holder};
+use preparation::{prepare_named_work, rollback_claim};
 
 /// One decided claim and the board snapshot it was decided against.
 ///
@@ -43,7 +43,7 @@ pub(in crate::board_command) fn claim_win(
         .transpose()
     {
         Ok(reservation) => reservation,
-        Err(outcome) => return outcome,
+        Err(outcome) => return rollback_claim(plan.grant.prepared_git, outcome),
     };
     let outcome = commit_claim(bus, command, win, plan);
     if matches!(outcome, Outcome::Reply(_))
@@ -116,7 +116,10 @@ fn claim_plan_with_resources<'a>(
     };
     // Named capture may possess a planning deliverable, but a recovery-bound
     // capture adopts implementation, so it refuses planning before Git work.
-    if matches!(possession, Possession::Recover | Possession::RecoverSteal) {
+    if matches!(
+        possession,
+        Possession::Recover | Possession::RecoverSteal | Possession::Handoff(_)
+    ) {
         planning::admit_capture(&selected)?;
     }
     refuse_if_actor_already_claims(&snapshot.entries, command.actor())?;
@@ -203,8 +206,8 @@ pub(in crate::board_command) fn claim_grant<'a>(
 ) -> Result<ClaimGrant, Outcome<CommandAnswer>> {
     let (lane, occupant) = claim_residency(command)?;
     let (at, expiry, maximum) = claim_deadlines()?;
-    let git = claim_git_boundary(repository, snapshot, command, selected, possession)?;
     let source = claim_source_boundary(bus, &lane)?;
+    let git = claim_git_boundary(repository, snapshot, command, selected, possession)?;
     Ok(ClaimGrant {
         lane,
         occupant,
@@ -664,14 +667,13 @@ pub(in crate::board_command) fn commit_claim(
         source,
         prepared_git,
     } = grant;
-    let task = selected.handle().clone();
     let born = selected.born().clone();
     let origin = match task_origin(&born) {
         Ok(origin) => origin,
-        Err(outcome) => return outcome,
+        Err(outcome) => return rollback_claim(prepared_git, outcome),
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
-    guard_claim(&mut write, &snapshot, command, possession, &task);
+    guard_claim(&mut write, &snapshot, command, possession);
     snapshot.guard_ownership(&mut write);
     let stealing = matches!(possession, Possession::Steal | Possession::RecoverSteal);
     let displaced = stealing
@@ -697,7 +699,7 @@ pub(in crate::board_command) fn commit_claim(
                     expiry,
                     maximum,
                     git,
-                    recovery: win.recovery.clone(),
+                    recovery: win.sealed_recovery().map(str::to_owned),
                     recovered_capture,
                     source,
                     cause: submitted,
@@ -705,26 +707,12 @@ pub(in crate::board_command) fn commit_claim(
             )
         }) {
         Ok(won) => won,
-        Err(outcome) => {
-            if let Some(prepared) = prepared_git
-                && let Err(error) = prepared.rollback()
-            {
-                return task_git_outcome(error);
-            }
-            return outcome;
-        }
+        Err(outcome) => return rollback_claim(prepared_git, outcome),
     };
     end_displaced(&mut write, &born, won, displaced);
     let origin_context = match task_steering_origin_output(bus, &snapshot.facts, &selected) {
         Ok(context) => context,
-        Err(outcome) => {
-            if let Some(prepared) = prepared_git
-                && let Err(error) = prepared.rollback()
-            {
-                return task_git_outcome(error);
-            }
-            return outcome;
-        }
+        Err(outcome) => return rollback_claim(prepared_git, outcome),
     };
     let answer = claim_answer(
         command,
@@ -743,12 +731,10 @@ pub(in crate::board_command) fn commit_claim(
         command.epoch(),
         answer.clone(),
     ) {
-        if let Some(prepared) = prepared_git
-            && let Err(rollback) = prepared.rollback()
-        {
-            return task_git_outcome(rollback);
-        }
-        return store_fault("claim::win-receipt", error.to_string());
+        return rollback_claim(
+            prepared_git,
+            store_fault("claim::win-receipt", error.to_string()),
+        );
     }
     let body = CommandAnswer::Claim(Box::new(answer));
     if let Some(prepared) = prepared_git {
@@ -835,6 +821,8 @@ pub(in crate::board_command) enum Possession {
     Recover,
     /// The caller replaces a current holder with a sealed dirty adoption.
     RecoverSteal,
+    /// The caller brings a particular outgoing handoff into this task.
+    Handoff(Seq),
 }
 impl Possession {
     /// Whether the caller names the exact task rather than running allocation.
@@ -844,11 +832,12 @@ impl Possession {
 }
 
 fn possession_rule(win: &ClaimWin) -> Result<Possession, Outcome<CommandAnswer>> {
-    match (win.rule.as_str(), win.recovery.as_deref()) {
+    match (win.rule.as_str(), win.recovery.as_ref()) {
         ("next", None) => Ok(Possession::Next),
         ("capture", None) => Ok(Possession::Capture),
+        ("capture", Some(ClaimRecovery::Handoff { lapse })) => Ok(Possession::Handoff(*lapse)),
         ("steal", None) => Ok(Possession::Steal),
-        (rule @ ("recover" | RECOVER_STEAL_RULE), Some(transaction))
+        (rule @ ("recover" | RECOVER_STEAL_RULE), Some(ClaimRecovery::Sealed(transaction)))
             if spice::task_git::Recovery::is_transaction(transaction) =>
         {
             Ok(if rule == RECOVER_STEAL_RULE {
@@ -862,15 +851,20 @@ fn possession_rule(win: &ClaimWin) -> Result<Possession, Outcome<CommandAnswer>>
             None,
             "start sealed adoption through `spice task capture HANDLE`",
         )),
-        ("recover" | RECOVER_STEAL_RULE, Some(transaction)) => Err(refusal(
+        ("recover" | RECOVER_STEAL_RULE, Some(ClaimRecovery::Sealed(transaction))) => Err(refusal(
             "git::recovery-transaction-invalid",
             Some(transaction.to_owned()),
             "use the content-addressed transaction sealed by task capture",
         )),
-        ("next" | "capture" | "steal", Some(transaction)) => Err(refusal(
+        ("next" | "capture" | "steal", Some(ClaimRecovery::Sealed(transaction))) => Err(refusal(
             "git::recovery-rule-mismatch",
             Some(transaction.to_owned()),
             "use recovery identity only with a sealed capture possession rule",
+        )),
+        (_, Some(ClaimRecovery::Handoff { lapse })) => Err(refusal(
+            "git::handoff-capture-shape",
+            Some(lapse.to_string()),
+            "use an exact handoff only with named capture, not steal or ordinary allocation",
         )),
         _ => Err(refusal(
             "board::allocator-rule",
@@ -996,6 +990,13 @@ fn named_claim_selection(
                 "capture into one current pending task",
             )
         })?;
+    if matches!(possession, Possession::Handoff(_)) && entry.workflow().phase != wire::Phase::Todo {
+        return Err(refusal(
+            "task::handoff-needs-execution",
+            Some(entry.handle().to_string()),
+            "select a ready execution task for the recovered work",
+        ));
+    }
     let submitted = if entry.is_draft() && !entry.is_submitted_draft() {
         if !own_draft_capture(snapshot, entry, possession)? {
             return Err(refusal(
@@ -1022,7 +1023,7 @@ fn named_claim_selection(
             board::stealable_entry(&satisfied, entry, command.actor(), environment),
             true,
         ),
-        Possession::Recover | Possession::Capture => (
+        Possession::Recover | Possession::Capture | Possession::Handoff(_) => (
             board::capturable_entry(&satisfied, entry, command.actor(), environment),
             false,
         ),
@@ -1196,7 +1197,9 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     possession: Possession,
 ) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
     let Some(resident) = repository else {
-        if !holder_work::task_captures(snapshot, selected).is_empty() {
+        if matches!(possession, Possession::Handoff(_))
+            || !holder_work::task_captures(snapshot, selected).is_empty()
+        {
             return Err(holder_work::handoff_refusal(
                 "no repository is available to retry the outgoing lane's capture".to_owned(),
             ));
@@ -1206,7 +1209,13 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     let lane = task_repository(snapshot, command, &resident)?;
     let (destination, _) = claim_residency(command)?;
     holder_work::guard_destination(snapshot, destination, lane.worktree_root())?;
-    let retry = holder_work::retry_source(resident, snapshot, selected)?;
+    let retry = match possession {
+        Possession::Handoff(lapse) => Some((
+            lapse,
+            holder_work::explicit_source(resident, snapshot, selected, lapse)?,
+        )),
+        _ => holder_work::retry_source(resident, snapshot, selected)?,
+    };
     let recovered_capture = retry.as_ref().map(|(lapse, _)| *lapse);
     let parked = task_parked_commits(snapshot, selected.born());
     // Capture adopts loose commits only into implementation; a planning
@@ -1215,50 +1224,28 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
         && parked.is_none()
         && retry.is_none()
         && planning::planning_deliverable(selected);
-    let preparation = match possession {
-        Possession::Steal => match displaced_holder(resident, snapshot, selected)? {
-            Some(source) => {
-                if retry.is_some() || parked.is_some() {
-                    return Err(holder_work::ambiguous_handoff(format!(
-                        "{} has retained work as well as an active outgoing claim",
-                        selected.handle(),
-                    )));
-                }
-                Preparation::Carry {
-                    source,
-                    adopt_if_clean: true,
-                }
-            }
-            None => match retry {
-                Some((_, source)) => Preparation::Carry {
-                    source,
-                    adopt_if_clean: false,
-                },
-                None if parked.is_some() => Preparation::Task(parked.cloned()),
-                None => Preparation::Adopt,
-            },
-        },
-        Possession::Next | Possession::Capture | Possession::Join => match retry {
-            Some((_, source)) => Preparation::Carry {
-                source,
-                adopt_if_clean: false,
-            },
-            None if possession == Possession::Capture && parked.is_none() && !planning_capture => {
-                Preparation::Adopt
-            }
-            None => Preparation::Task(parked.cloned()),
-        },
-        Possession::Recover | Possession::RecoverSteal => {
-            return recovered_claim_git(
-                Host::new(&lane, resident.ambient),
-                command,
-                selected,
-                possession,
-                retry.is_some(),
-            );
-        }
-    };
-    let key = format!("{:?}", (lane.worktree_root(), &preparation));
+    if matches!(possession, Possession::Recover | Possession::RecoverSteal) {
+        return recovered_claim_git(
+            Host::new(&lane, resident.ambient),
+            command,
+            selected,
+            possession,
+            retry.is_some(),
+        );
+    }
+    let preparation = prepare_named_work(
+        resident,
+        snapshot,
+        selected,
+        possession,
+        retry.map(|(_, source)| source),
+        parked,
+        planning_capture,
+    )?;
+    let key = format!(
+        "{:?}",
+        (lane.worktree_root(), &preparation, recovered_capture)
+    );
     let ambient = resident.ambient.clone();
     match remote_step::step(resident.remote, key, None, move || {
         preparation.run(&lane, &ambient)
@@ -1320,7 +1307,7 @@ fn recovery_git_boundary(
             )
         })?;
     let transaction = match command.body() {
-        wire::intent::Intent::ClaimWin(win) => win.recovery.as_deref(),
+        wire::intent::Intent::ClaimWin(win) => win.sealed_recovery(),
         _ => None,
     }
     .expect("recover possession admission requires a transaction");
@@ -1465,10 +1452,11 @@ fn guard_claim(
     snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     possession: Possession,
-    _task: &TaskHandle,
 ) {
     let expected = command.expected().to_vec();
     if possession.named() {
+        // The cursor also guards the selected lapse and its source lane,
+        // even when the source task has settled.
         guard_capture(write, expected, snapshot.cursor, command.actor().clone());
     } else {
         guard_allocation(

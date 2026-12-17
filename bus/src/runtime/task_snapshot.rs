@@ -702,7 +702,7 @@ impl Indexes {
             }
         } else if let Some(won) = row.fact.read::<journal::crossing::body::ClaimWon>() {
             if let Some(lapse) = won.recovered_capture {
-                self.consume_capture(&won.task, lapse);
+                self.consume_capture(lapse);
             }
             self.review_authors
                 .claim(won.task.clone(), won.lane, won.occupant);

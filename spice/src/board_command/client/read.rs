@@ -961,7 +961,8 @@ fn handoff_failure_lines(task: &BoardTask) -> Vec<String> {
         .iter()
         .map(|capture| {
             format!(
-                "handoff capture failed on claim {} (lane {}, {}): {}",
+                "handoff {}: capture failed on claim {} (lane {}, {}): {}",
+                capture.lapse,
                 capture.claimed,
                 capture.lane,
                 capture
@@ -973,13 +974,14 @@ fn handoff_failure_lines(task: &BoardTask) -> Vec<String> {
             )
         })
         .collect::<Vec<_>>();
-    if lines.len() == 1 && task.parked_commits.is_none() {
+    if lines.len() == 1 && task.parked_commits.is_none() && task.workflow.body.status.is_pending() {
         lines.push(format!(
             "handoff retry from a different clean lane after repairing the source: {}",
             crate::board_command::parked_restore(&task.statement.body.handle)
         ));
-    } else if !lines.is_empty() {
-        lines.push("handoff is ambiguous; leave the outgoing worktrees intact".to_owned());
+    }
+    if !lines.is_empty() {
+        lines.push("recover a chosen handoff from a different clean lane: spice task capture DEST --from-handoff LAPSE".to_owned());
     }
     lines
 }

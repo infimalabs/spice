@@ -40,20 +40,28 @@ impl Indexes {
         }
     }
 
-    pub(super) fn consume_capture(&mut self, task: &TaskStamp, lapse: Seq) {
-        let Some(index) = self
-            .capture_failures
-            .get(task)
-            .and_then(|captures| captures.iter().position(|capture| capture.lapse == lapse))
+    fn locate_capture(&self, lapse: Seq) -> Option<(&TaskStamp, usize)> {
+        self.capture_failures.iter().find_map(|(task, captures)| {
+            captures
+                .iter()
+                .position(|capture| capture.lapse == lapse)
+                .map(|index| (task, index))
+        })
+    }
+
+    pub(super) fn consume_capture(&mut self, lapse: Seq) {
+        let Some((task, index)) = self
+            .locate_capture(lapse)
+            .map(|(task, index)| (task.clone(), index))
         else {
             return;
         };
         let row = Arc::make_mut(&mut self.capture_failures)
-            .get_mut(task)
+            .get_mut(&task)
             .expect("capture is in the observed task row");
         row.remove(index);
         if row.is_empty() {
-            Arc::make_mut(&mut self.capture_failures).remove(task);
+            Arc::make_mut(&mut self.capture_failures).remove(&task);
         }
     }
 }
@@ -66,6 +74,13 @@ impl TaskFacts {
             .capture_failures
             .get(task)
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// Identify an unresolved capture by its repository-wide lapse position.
+    #[must_use]
+    pub fn capture_by_lapse(&self, lapse: Seq) -> Option<(&TaskStamp, &TaskCapture)> {
+        let (task, index) = self.indexes.locate_capture(lapse)?;
+        Some((task, &self.capture_failures(task)[index]))
     }
 
     /// The oldest unresolved capture reserving this lane or worktree.
