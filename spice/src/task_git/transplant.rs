@@ -22,6 +22,7 @@ const CONFLICT_REMEDY: &str = concat!(
 pub(super) struct Replayed {
     pub(super) head: String,
     pub(super) report: ClaimTransplant,
+    pub(super) replay_index: Option<snapshot::ReplayIndex>,
 }
 
 /// Replay `commits` onto `onto`, stopping in the worktree at the first conflict.
@@ -74,7 +75,11 @@ pub(super) fn replay(
                 )
                 .into();
             }
-            return Ok(Replayed { head, report });
+            return Ok(Replayed {
+                head,
+                report,
+                replay_index: None,
+            });
         }
         let tree = required_read(
             root,
@@ -93,14 +98,27 @@ pub(super) fn replay(
         head = created;
     }
     advance(root, &head, onto)?;
-    if let Some(snapshot) = snapshot {
-        report.conflict = snapshot::apply(root, snapshot)?;
-    }
-    Ok(Replayed { head, report })
+    let replay_index = if let Some(snapshot) = snapshot {
+        let (conflict, replay_index) = snapshot::apply(root, snapshot, true)?;
+        report.conflict = conflict;
+        replay_index
+    } else {
+        None
+    };
+    Ok(Replayed {
+        head,
+        report,
+        replay_index,
+    })
 }
 
 /// Drop any paused replay and return the lane to `before`.
-pub(super) fn abandon(root: Worktree<'_>, before: &str, action: &str) -> Result<(), Error> {
+pub(super) fn abandon(
+    root: Worktree<'_>,
+    before: &str,
+    replay_index: Option<snapshot::ReplayIndex>,
+    action: &str,
+) -> Result<(), Error> {
     let marker = transaction_path(root)?;
     let deferred = match fs::read(&marker) {
         Ok(bytes) => {
@@ -143,6 +161,9 @@ pub(super) fn abandon(root: Worktree<'_>, before: &str, action: &str) -> Result<
     }
     if deferred {
         remove_marker(&marker)?;
+    }
+    if let Some(replay_index) = replay_index {
+        replay_index.reindex_for_rollback(root, before)?;
     }
     let current = required_read(root, &["rev-parse", "HEAD"], "read replayed lane HEAD")?;
     if current != before {

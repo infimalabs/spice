@@ -559,15 +559,6 @@ impl Runtime {
             ));
         }
         let at = current_instant()?;
-        let mut request = board::lapse::Request {
-            command: new_uuid(),
-            occupant: armed.authority.occupant,
-            epoch: armed.authority.epoch,
-            expiry: armed.authority.expiry,
-            at,
-            intent: intent::TaskRef { task: task.clone() },
-            parked: None,
-        };
         let observed = bus
             .task_snapshot()
             .map_err(|error| store_fault("bus::timer-policy-read", &error.to_string()))?;
@@ -587,15 +578,21 @@ impl Runtime {
             return Ok(Fired::ClaimLapse(None));
         };
         let topic = heads.statement().body().topic.clone();
-        let uncarried = match host.map(|host| lapsed_work(host, &observed, claimed)) {
-            Some(Ok(parked)) => {
-                request.parked = parked;
-                None
-            }
-            Some(Err(reason)) => Some(reason),
-            None => None,
+        let Some(claim_head) = active_lapse_head(heads, claimed, armed.authority.occupant) else {
+            return Ok(Fired::ClaimLapse(None));
         };
-        let parked = request.parked.is_some();
+        let capture = lapsed_work(host, &observed, &stamp, armed.authority.lane, claimed);
+        let parked = capture.as_ref().is_ok_and(Option::is_some);
+        let uncarried = capture.as_ref().err().map(|failure| failure.reason.clone());
+        let request = board::lapse::Request {
+            command: new_uuid(),
+            occupant: armed.authority.occupant,
+            epoch: armed.authority.epoch,
+            expiry: armed.authority.expiry,
+            at,
+            intent: intent::TaskRef { task: task.clone() },
+            capture,
+        };
         let authority = journal::JournalGuard::new(move |read| {
             policy.require_current()?;
             if !read
@@ -603,6 +600,16 @@ impl Runtime {
                 .is_some_and(|head| head.position() == residency)
             {
                 return Err(journal::GuardError::refused("team::membership-moved"));
+            }
+            if !read.task_heads_for(&stamp)?.is_some_and(|heads| {
+                heads
+                    .claims()
+                    .iter()
+                    .any(|claim| claim.claim().position() == claim_head)
+            }) {
+                return Err(journal::GuardError::refused(
+                    "claim::capture-authority-moved",
+                ));
             }
             if let Some(path) = &topic.path
                 && read.topic_node(path)?.map(|node| node.id)
@@ -730,30 +737,56 @@ impl Runtime {
     }
 }
 
-/// The lapsing holder's work, copied from its lane for the task's next claim;
-/// `Err` names why none could be carried.
-fn lapsed_work(
-    host: crate::command_client::Host<'_>,
-    observed: &bus::TaskSnapshot,
+fn active_lapse_head(
+    heads: &journal::TaskHeads,
     claimed: wire::Seq,
-) -> Result<Option<wire::body::TaskParkedCommits>, String> {
-    let Some(won) = observed
-        .facts()
-        .at(claimed)
-        .and_then(|envelope| envelope.fact.read::<wire::body::ClaimWon>())
-    else {
-        return Ok(None);
+    occupant: CanonicalUuid,
+) -> Option<wire::Seq> {
+    heads
+        .claims()
+        .iter()
+        .map(journal::ClaimHeads::claim)
+        .find(|head| {
+            head.body().claimed == claimed
+                && head.body().is_active()
+                && head.body().occupant == occupant
+        })
+        .map(|head| head.position())
+}
+
+/// Copy the exact lapsing holder's work. Missing authority is not a clean tree.
+fn lapsed_work(
+    host: Option<crate::command_client::Host<'_>>,
+    observed: &bus::TaskSnapshot,
+    task: &wire::TaskStamp,
+    lane: CanonicalUuid,
+    claimed: wire::Seq,
+) -> Result<Option<wire::body::TaskParkedCommits>, wire::body::TaskCaptureFailure> {
+    let row = observed
+        .residency()
+        .and_then(|residency| residency.body().lanes.iter().find(|row| row.lane == lane));
+    let capture = || {
+        let host = host.ok_or("the resident has no repository for the outgoing claim")?;
+        let row = row.ok_or("the outgoing lane has no recorded worktree")?;
+        let source = crate::board_command::holder_work::Source::resolve(
+            host,
+            observed.facts(),
+            row,
+            task,
+            claimed,
+        )?;
+        source
+            .capture(host.ambient)
+            .map_err(|error| error.to_string())
     };
-    let Some(row) = observed.residency().and_then(|residency| {
-        residency
-            .body()
-            .lanes
-            .iter()
-            .find(|row| row.lane == won.lane)
-    }) else {
-        return Ok(None);
-    };
-    crate::board_command::copy_holder_work(host, &row.worktree, won.git.as_ref())
+    capture().map_err(|mut reason: String| {
+        const CAPTURE_REASON_LIMIT: usize = 1024;
+        reason.truncate(reason.floor_char_boundary(CAPTURE_REASON_LIMIT));
+        wire::body::TaskCaptureFailure {
+            worktree: row.map(|row| row.worktree.clone()),
+            reason,
+        }
+    })
 }
 
 /// The task a claim lapse, claim renewal, or deferral wake moves, named by the

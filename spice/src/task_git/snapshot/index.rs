@@ -117,6 +117,86 @@ pub(super) fn restore(root: Worktree<'_>, commit: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The exact applied tree and its staged partition before claim admission.
+#[derive(Debug)]
+pub(in crate::task_git) struct ReplayIndex {
+    applied: String,
+    staged: String,
+}
+
+pub(super) fn restore_for_rollback(root: Worktree<'_>, commit: &str) -> Result<ReplayIndex, Error> {
+    let applied = write_tree(root)?;
+    let staged = restore(root, commit).and_then(|()| write_tree(root));
+    match staged {
+        Ok(staged) => Ok(ReplayIndex { applied, staged }),
+        Err(error) => {
+            checked(
+                run(root, &["read-tree", &applied])?,
+                "retain ownership of applied paths",
+            )?;
+            Err(error)
+        }
+    }
+}
+
+impl ReplayIndex {
+    /// Make the discarded replay's untracked additions visible to read-tree.
+    /// Validate in a scratch index first so independent edits are not undone.
+    pub(in crate::task_git) fn reindex_for_rollback(
+        self,
+        root: Worktree<'_>,
+        before: &str,
+    ) -> Result<(), Error> {
+        if write_tree(root)? != self.staged {
+            return Err(rollback_refusal("the lane's staged changes moved"));
+        }
+        let path = scratch_index(root)?;
+        let spelling = transaction::git_index_spelling(&path, "git::snapshot-index-path")?;
+        let environment = [("GIT_INDEX_FILE", spelling.as_ref())];
+        let preflight = (|| {
+            checked(
+                run_with_environment(root, &["read-tree", &self.applied], &environment)?,
+                "load the applied snapshot",
+            )?;
+            let refresh = run_with_environment(root, &["update-index", "--refresh"], &environment)?;
+            if !refresh.success() {
+                return Err(rollback_refusal(
+                    &refresh.detail("verify the applied snapshot"),
+                ));
+            }
+            let reset = run_with_environment(
+                root,
+                &["read-tree", "-n", "-m", "-u", &self.applied, before],
+                &environment,
+            )?;
+            if !reset.success() {
+                return Err(rollback_refusal(&reset.detail("check the pre-claim tree")));
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_file(path.with_extension("lock"));
+        let _ = fs::remove_file(path);
+        preflight?;
+        checked(
+            run(root, &["read-tree", &self.applied])?,
+            "index discarded snapshot paths",
+        )?;
+        Ok(())
+    }
+}
+
+fn write_tree(root: Worktree<'_>) -> Result<String, Error> {
+    required_read(root, &["write-tree"], "read the replay index tree")
+}
+
+fn rollback_refusal(detail: &str) -> Error {
+    Error::refusal(
+        "git::snapshot-rollback-moved",
+        detail,
+        "retain and reconcile the lane's changes before retrying the task",
+    )
+}
+
 fn raw(root: Worktree<'_>, args: &[&str], action: &str) -> Result<String, Error> {
     let output = run(root, args)?;
     if output.success() {

@@ -32,8 +32,8 @@ pub struct Request {
     pub at: Instant,
     /// Exact task named by the lapse command.
     pub intent: intent::TaskRef,
-    /// The holder's work copied for the next claim, when it had any.
-    pub parked: Option<body::TaskParkedCommits>,
+    /// The holder's copied work, a proved clean handoff, or a retained failure.
+    pub capture: Result<Option<body::TaskParkedCommits>, body::TaskCaptureFailure>,
 }
 
 /// The lapsed task and its one-fact committed range.
@@ -396,13 +396,18 @@ fn build_write(
         .expect("task stamp forms an origin");
     let mut write = JournalWrite::new(holder.clone(), origin, request.at, Producer::BusTimer);
     write.guard(change_guard(request.clone(), observed.clone()));
+    let (parked, capture_failure) = match request.capture.clone() {
+        Ok(parked) => (parked, None),
+        Err(failure) => (None, Some(failure)),
+    };
     let fact = write
         .fact(
             body::ClaimLapsed {
                 task: stamp.clone(),
                 occupant: request.occupant,
                 expiry: request.expiry,
-                parked: request.parked.clone(),
+                parked,
+                capture_failure,
             },
             FactCause::Root,
         )
@@ -457,7 +462,10 @@ fn build_write(
                 nothing_stolen: false,
                 transplant: None,
                 parked: None,
-                uncarried: None,
+                uncarried: request
+                    .capture
+                    .err()
+                    .map(|failure| failure.reason.into_boxed_str()),
             },
         )
         .map_err(LapseError::Build)?;
@@ -570,7 +578,7 @@ mod tests {
             expiry: instant(20),
             at: instant(20),
             intent: intent::TaskRef { task: task() },
-            parked: None,
+            capture: Ok(None),
         }
     }
 

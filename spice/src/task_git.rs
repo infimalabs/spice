@@ -127,6 +127,15 @@ impl Error {
         }
     }
 
+    /// Refuse transfer without granting possession or touching the destination.
+    pub fn handoff_capture(worktree: &Path, claimed: wire::Seq, failure: &Self) -> Self {
+        Self::refusal(
+            "git::handoff-capture-failed",
+            format!("claim {claimed} in {}: {failure}", worktree.display()),
+            "leave the outgoing worktree intact, repair the capture failure, and retry",
+        )
+    }
+
     #[must_use]
     pub const fn class(&self) -> ErrorClass {
         self.class
@@ -422,29 +431,6 @@ pub fn prepare_planning_free(
     prepare_free(repository, ambient, opening)
 }
 
-fn published_reference(
-    root: Worktree<'_>,
-    opening: Option<&GitBoundary>,
-) -> Result<Option<String>, Error> {
-    let Some(target) = resolve_target(root)? else {
-        return Ok(opening.map(|opening| opening.head.clone()));
-    };
-    Ok(Some(required_read(
-        root,
-        &["rev-parse", &target.baseline],
-        "read published upstream",
-    )?))
-}
-
-fn rev_list(root: Worktree<'_>, baseline: &str, head: &str) -> Result<Vec<String>, Error> {
-    let listed = required_read(
-        root,
-        &["rev-list", "--reverse", &format!("{baseline}..{head}")],
-        "list task commits",
-    )?;
-    Ok(listed.lines().map(str::to_owned).collect())
-}
-
 /// Safely advance a clean lane before allocator possession is minted.
 pub fn prepare_claim(repository: &Repository, ambient: &Ambient) -> Result<GitBoundary, Error> {
     prepare_claim_observed(
@@ -478,8 +464,6 @@ pub fn prepare_explicit_claim(
 pub struct ClaimPreparation {
     pub boundary: GitBoundary,
     restore: Option<ParkedRestore>,
-    /// Why a steal could not copy the displaced holder's work onto this lane.
-    pub uncarried: Option<String>,
 }
 
 #[derive(Debug)]
@@ -489,6 +473,7 @@ struct ParkedRestore {
     before: String,
     restored: String,
     report: wire::intent::ClaimTransplant,
+    replay_index: Option<Box<snapshot::ReplayIndex>>,
 }
 
 impl ClaimPreparation {
@@ -499,7 +484,6 @@ impl ClaimPreparation {
         Self {
             boundary,
             restore: None,
-            uncarried: None,
         }
     }
 
@@ -528,6 +512,7 @@ impl ClaimPreparation {
         transplant::abandon(
             root,
             &restore.before,
+            restore.replay_index.map(|index| *index),
             "restore lane after refused parked claim",
         )
     }
@@ -562,7 +547,6 @@ pub fn prepare_task_claim(
         return Ok(ClaimPreparation {
             boundary,
             restore: None,
-            uncarried: None,
         });
     };
     let replayed = match transplant::replay(
@@ -573,9 +557,12 @@ pub fn prepare_task_claim(
     ) {
         Ok(replayed) => replayed,
         Err(error) => {
-            if let Err(mut rollback) =
-                transplant::abandon(root, &before, "restore lane after failed parked claim")
-            {
+            if let Err(mut rollback) = transplant::abandon(
+                root,
+                &before,
+                None,
+                "restore lane after failed parked claim",
+            ) {
                 rollback.detail = format!("{error}; {}", rollback.detail);
                 return Err(rollback);
             }
@@ -593,8 +580,8 @@ pub fn prepare_task_claim(
             before,
             restored: replayed.head,
             report: replayed.report,
+            replay_index: replayed.replay_index.map(Box::new),
         }),
-        uncarried: None,
     })
 }
 

@@ -158,10 +158,16 @@ pub(in crate::board_command) fn stage_automatic(
     let actor = Actor::Lane(seat.lane);
     let source = claim_source_boundary(bus, &seat.lane)?;
     let lane_repository = lane_repository(repository, &row.worktree)?;
+    holder_work::guard_destination(snapshot, seat.lane, lane_repository.worktree_root())?;
+    let retry = holder_work::retry_source(repository, snapshot, selected)?;
     let parked = task_parked_commits(snapshot, selected.born()).cloned();
-    let key = format!("{:?}", (lane_repository.worktree_root(), &parked));
+    let key = format!("{:?}", (lane_repository.worktree_root(), &parked, &retry));
     let ambient = repository.ambient.clone();
     let git = remote_step::step(repository.remote, key, None, move || {
+        let parked = match retry {
+            Some(source) => source.capture(&ambient)?,
+            None => parked,
+        };
         spice::task_git::prepare_task_claim(&lane_repository, &ambient, parked.as_ref())
     })?
     .map_err(task_git_outcome)?;

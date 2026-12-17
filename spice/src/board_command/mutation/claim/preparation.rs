@@ -2,6 +2,7 @@
 //! hand to its remote worker.
 
 use super::*;
+use crate::board_command::holder_work;
 
 /// The Git preparation an explicit claim runs on its lane, owning every input
 /// it reads so a resident can run it as a remote step.
@@ -11,9 +12,11 @@ pub(super) enum Preparation {
     Adopt,
     /// Restore the task's parked work, or advance a clean lane.
     Task(Option<wire::body::TaskParkedCommits>),
-    /// Carry the displaced holder's work, read from its lane; `Err` names why
-    /// none can be carried.
-    Steal(Result<Option<(Repository, Option<GitBoundary>)>, String>),
+    /// Retry work from the outgoing lane rather than treating a failed copy as empty.
+    Carry {
+        source: holder_work::Source,
+        adopt_if_clean: bool,
+    },
 }
 
 impl Preparation {
@@ -27,63 +30,39 @@ impl Preparation {
             Self::Task(parked) => {
                 spice::task_git::prepare_task_claim(lane, ambient, parked.as_ref())
             }
-            Self::Steal(holder) => {
-                let carried = holder.and_then(|holder| {
-                    holder
-                        .map(|(holder, opening)| {
-                            crate::board_command::holder_work::copy_lane_work(
-                                &holder,
-                                ambient,
-                                opening.as_ref(),
-                            )
-                        })
-                        .transpose()
-                        .map(Option::flatten)
-                });
-                match carried {
-                    Ok(Some(work)) => {
-                        spice::task_git::prepare_task_claim(lane, ambient, Some(&work))
-                    }
-                    Ok(None) => spice::task_git::prepare_explicit_claim(lane, ambient),
-                    Err(reason) => spice::task_git::prepare_explicit_claim(lane, ambient).map(
-                        |mut prepared| {
-                            prepared.uncarried = Some(reason);
-                            prepared
-                        },
-                    ),
+            Self::Carry {
+                source,
+                adopt_if_clean,
+            } => {
+                let parked = source.capture(ambient)?;
+                if adopt_if_clean && parked.is_none() {
+                    spice::task_git::prepare_explicit_claim(lane, ambient)
+                } else {
+                    spice::task_git::prepare_task_claim(lane, ambient, parked.as_ref())
                 }
             }
         }
     }
 }
 
-/// The displaced holder's lane and opening boundary, whose unpublished
-/// commits and dirty work a steal copies; `Err` names why none can be carried.
+/// A steal refuses rather than dropping work it cannot capture.
 pub(super) fn displaced_holder(
     resident: Host<'_>,
     snapshot: &ValidatedSnapshot,
     selected: &Entry,
-) -> Result<Option<(Repository, Option<GitBoundary>)>, String> {
-    let Some(victim) = selected.displaced_by_steal() else {
-        return Ok(None);
-    };
-    let Some(won) = snapshot
-        .facts
-        .at(victim.claimed())
-        .and_then(|envelope| envelope.fact.read::<body::ClaimWon>())
-    else {
-        return Ok(None);
-    };
-    let Some(row) = snapshot
-        .answer
-        .residency
-        .body
-        .lanes
-        .iter()
-        .find(|row| row.lane == won.lane)
-    else {
-        return Ok(None);
-    };
-    crate::board_command::holder_work::holder_lane(resident, &row.worktree)
-        .map(|lane| Some((lane, won.git)))
+) -> Result<Option<holder_work::Source>, Outcome<CommandAnswer>> {
+    selected
+        .displaced_by_steal()
+        .map(|victim| {
+            holder_work::find_source(
+                resident,
+                snapshot,
+                selected.born(),
+                victim.claim().lane,
+                victim.claimed(),
+                None,
+            )
+            .map_err(holder_work::handoff_refusal)
+        })
+        .transpose()
 }

@@ -70,6 +70,7 @@ pub(crate) fn task(value: i64, topic: &str) -> BoardTask {
         claim_context: None,
         git_context: None,
         parked_commits: None,
+        capture_failure: None,
         design_coverage: None,
     }
 }

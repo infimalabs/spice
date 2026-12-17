@@ -620,9 +620,7 @@ fn claim_answer(
             .and_then(spice::task_git::ClaimPreparation::transplant)
             .cloned(),
         parked: None,
-        uncarried: prepared
-            .and_then(|prepared| prepared.uncarried.as_deref())
-            .map(Box::from),
+        uncarried: None,
     }
 }
 
@@ -1192,29 +1190,57 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
     possession: Possession,
 ) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
     let Some(resident) = repository else {
+        if holder_work::failed_capture(snapshot, selected).is_some() {
+            return Err(holder_work::handoff_refusal(
+                "no repository is available to retry the outgoing lane's capture".to_owned(),
+            ));
+        }
         return Ok(None);
     };
     let lane = task_repository(snapshot, command, &resident)?;
+    let (destination, _) = claim_residency(command)?;
+    holder_work::guard_destination(snapshot, destination, lane.worktree_root())?;
+    let retry = holder_work::retry_source(resident, snapshot, selected)?;
     let parked = task_parked_commits(snapshot, selected.born());
     // Capture adopts loose commits only into implementation; a planning
     // deliverable takes the allocator's clean boundary instead.
     let planning_capture = possession == Possession::Capture
         && parked.is_none()
+        && retry.is_none()
         && planning::planning_deliverable(selected);
     let preparation = match possession {
-        Possession::Capture if parked.is_none() && !planning_capture => Preparation::Adopt,
-        Possession::Steal => Preparation::Steal(displaced_holder(resident, snapshot, selected)),
-        Possession::Next | Possession::Capture | Possession::Join => {
-            Preparation::Task(parked.cloned())
-        }
+        Possession::Steal => match displaced_holder(resident, snapshot, selected)? {
+            Some(source) => Preparation::Carry {
+                source,
+                adopt_if_clean: true,
+            },
+            None => match retry {
+                Some(source) => Preparation::Carry {
+                    source,
+                    adopt_if_clean: false,
+                },
+                None if parked.is_some() => Preparation::Task(parked.cloned()),
+                None => Preparation::Adopt,
+            },
+        },
+        Possession::Next | Possession::Capture | Possession::Join => match retry {
+            Some(source) => Preparation::Carry {
+                source,
+                adopt_if_clean: false,
+            },
+            None if possession == Possession::Capture && parked.is_none() && !planning_capture => {
+                Preparation::Adopt
+            }
+            None => Preparation::Task(parked.cloned()),
+        },
         Possession::Recover | Possession::RecoverSteal => {
-            let lane = Host::new(&lane, resident.ambient);
-            return recovery_git_boundary(lane, command, selected).map(|boundary| {
-                Some(ClaimGit {
-                    boundary,
-                    prepared: None,
-                })
-            });
+            return recovered_claim_git(
+                Host::new(&lane, resident.ambient),
+                command,
+                selected,
+                possession,
+                retry.is_some(),
+            );
         }
     };
     let key = format!("{:?}", (lane.worktree_root(), &preparation));
@@ -1235,6 +1261,31 @@ pub(in crate::board_command) fn claim_git_boundary<'a>(
             })
             .map_err(task_git_outcome),
     }
+}
+
+fn recovered_claim_git(
+    lane: Host<'_>,
+    command: &wire::AdmittedCommand,
+    selected: &Entry,
+    possession: Possession,
+    retry_capture: bool,
+) -> Result<Option<ClaimGit>, Outcome<CommandAnswer>> {
+    if retry_capture {
+        return Err(holder_work::handoff_refusal(
+            "the task has an unresolved capture from its former lane".to_owned(),
+        ));
+    }
+    if possession == Possession::RecoverSteal && selected.displaced_by_steal().is_some() {
+        return Err(holder_work::handoff_refusal(
+            "a dirty destination cannot take over another lane's active work".to_owned(),
+        ));
+    }
+    recovery_git_boundary(lane, command, selected).map(|boundary| {
+        Some(ClaimGit {
+            boundary,
+            prepared: None,
+        })
+    })
 }
 
 fn recovery_git_boundary(

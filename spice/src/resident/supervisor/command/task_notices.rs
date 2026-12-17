@@ -520,8 +520,8 @@ impl<W: Write + Send + 'static> Driver<W> {
                     .to_owned()
             } else if let Some(reason) = &notice.uncarried {
                 format!(
-                    "Its work could not be copied onto the task ({reason}); commits made for it \
-                     and not yet published stay loose here and cannot complete it."
+                    "Its work could not be copied onto the task ({reason}). Leave this worktree \
+                     intact; the task's next claim must retry that copy."
                 )
             } else {
                 "Commits made for it and not yet published are loose and cannot complete it."
