@@ -688,7 +688,7 @@ fn plan_reviews_rank_by_their_release_work_without_offering_controlled_drafts() 
         let terminal = admitted(terminal.statement().clone(), terminal_workflow, None, None)
             .expect("closed draft");
 
-        let entries = [
+        let mut entries = vec![
             competitor,
             competitor_output,
             plan,
@@ -727,6 +727,34 @@ fn plan_reviews_rank_by_their_release_work_without_offering_controlled_drafts() 
                 .map(|offer| offer.entry().born())
                 .collect::<Vec<_>>(),
             [&stamp("BOARD-z1"), &stamp("BOARD-a1")],
+        );
+
+        let mut submitted = workflow("draft");
+        submitted.submitted = true;
+        entries
+            .push(admitted(statement("BOARD-z9"), submitted, None, None).expect("submitted Draft"));
+        let index = board::SelectionIndex::new(&entries);
+        let selected = board::select_with_index_at(
+            &entries,
+            board::next::Claimant {
+                actor: &Actor::Spice,
+                subscription: &subscription,
+                environment: &environment,
+                match_score: None,
+            },
+            board::NextConfig::default(),
+            &index,
+            instant("2026-08-01T06:05:00.000Z"),
+        )
+        .expect("automatic selection with a submitted Draft");
+        let offers = board::offer_order(&entries, &Actor::Spice, &subscription, &environment);
+        assert_eq!(selected.entry().born(), &stamp("BOARD-z9"));
+        assert_eq!(
+            offers
+                .iter()
+                .map(|offer| offer.entry().born())
+                .collect::<Vec<_>>(),
+            [&stamp("BOARD-z9"), &stamp("BOARD-z1"), &stamp("BOARD-a1")],
         );
     }
 }

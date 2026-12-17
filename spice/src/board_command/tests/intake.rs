@@ -288,11 +288,11 @@ fn held_and_controlled_drafts_are_never_offered_beside_submitted_triage() {
     );
 
     let submitted = crude_intake(&bus, epoch, seat, "intake-submitted");
-    claim_task(&bus, epoch, seat, &lane, &plan);
     assert_eq!(
         allocated(&bus, epoch, &lane).map(|(handle, _)| handle),
         Some(submitted.to_string()),
-        "a submitted uncontrolled draft is the only draft the allocator offers"
+        "the submitted Draft ranks ahead of the eligible Plan"
     );
+    claim_task(&bus, epoch, seat, &lane, &submitted);
     clean(&root, bus);
 }
