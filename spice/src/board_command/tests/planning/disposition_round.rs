@@ -4,8 +4,20 @@ use wire::Phase;
 
 #[test]
 fn constructive_plan_arrival_keeps_the_declared_flow_and_releases_its_drafts() {
-    let (root, bus, epoch, seats) = fixture("mixed-plan-round", 2);
-    let (plan, outputs) = arrive_mixed(&bus, epoch, &seats, "plan,todo,review", 2);
+    let (root, bus, epoch, seats) = fixture("mixed-plan-round", 3);
+    let (plan, outputs) = arrive_mixed(
+        &bus,
+        epoch,
+        &seats,
+        "plan,todo,review",
+        3,
+        [
+            body::PlanDisposition::NoWork {},
+            body::PlanDisposition::Duplicate {
+                cover: body::DispositionCover::Commit("a".repeat(40)),
+            },
+        ],
+    );
     let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert_eq!(at(&view, &plan).workflow.body.phase, Phase::Todo);
     assert_committed(done(&bus, epoch, &seats[0], &plan));
@@ -16,7 +28,14 @@ fn constructive_plan_arrival_keeps_the_declared_flow_and_releases_its_drafts() {
 #[test]
 fn a_retained_mixed_barrier_cannot_block_review_releasing_its_original_drafts() {
     let (root, bus, epoch, seats) = fixture("retained-mixed-plan-round", 2);
-    let (plan, outputs) = arrive_mixed(&bus, epoch, &seats, "plan,review", 3);
+    let (plan, outputs) = arrive_mixed(
+        &bus,
+        epoch,
+        &seats,
+        "plan,review",
+        3,
+        [body::PlanDisposition::NoWork {}],
+    );
     append_legacy_barrier(&bus, epoch, &plan);
     review_and_assert_release(&bus, epoch, &seats[1], &plan, &outputs);
     clean(&root, bus);
@@ -28,6 +47,7 @@ fn arrive_mixed(
     seats: &[Seat],
     flow: &str,
     target: u32,
+    dispositions: impl IntoIterator<Item = body::PlanDisposition>,
 ) -> (TaskHandle, [TaskHandle; 2]) {
     let plan = add_planning(
         bus,
@@ -46,14 +66,10 @@ fn arrive_mixed(
     for seat in seats {
         claim_task(bus, epoch, seat, &Actor::Lane(seat.lane), &plan);
     }
-    assert_committed(dispose(
-        bus,
-        epoch,
-        &seats[0],
-        &plan,
-        body::PlanDisposition::NoWork {},
-        None,
-    ));
+    let (constructive, prior) = seats.split_last().expect("a constructive participant");
+    for (seat, disposition) in prior.iter().zip(dispositions) {
+        assert_committed(dispose(bus, epoch, seat, &plan, disposition, None));
+    }
     let prerequisite = add_associated(
         bus,
         epoch,
@@ -71,7 +87,7 @@ fn arrive_mixed(
         None,
     );
     connect_child(bus, epoch, &dependent, &prerequisite);
-    assert_committed(complete(bus, epoch, &seats[1], &plan));
+    assert_committed(complete(bus, epoch, constructive, &plan));
     (plan, [prerequisite, dependent])
 }
 

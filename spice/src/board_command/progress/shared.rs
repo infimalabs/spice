@@ -155,7 +155,7 @@ fn closing_round(
             source: arrival.source.clone(),
         },
         arrival.disposition.clone(),
-    )?;
+    );
     Closure::new(entry, evidence, at)
 }
 

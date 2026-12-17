@@ -20,8 +20,15 @@ use crate::{Entry, PhaseRefusal, Transition, TransitionKind};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RoundEvidence {
     participants: Vec<body::RoundParticipant>,
-    disposition: Option<body::PlanDisposition>,
-    has_undisposed_arrival: bool,
+    disposition: RoundDisposition,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum RoundDisposition {
+    Empty,
+    Agreed(body::PlanDisposition),
+    Conflicting,
+    Constructive,
 }
 
 impl RoundEvidence {
@@ -31,9 +38,8 @@ impl RoundEvidence {
     /// # Errors
     ///
     /// Refuses an arrival whose fact is absent, is not `task::arrived`, or
-    /// names another task, round, claim, or lane than its completion head, and
-    /// arrivals that record conflicting Plan dispositions. A failing `fact`
-    /// answers [`RoundError::Read`].
+    /// names another task, round, claim, or lane than its completion head.
+    /// A failing `fact` answers [`RoundError::Read`].
     pub fn read<B, E>(
         entry: &Entry,
         mut fact: impl FnMut(Seq) -> Result<Option<B>, E>,
@@ -44,8 +50,7 @@ impl RoundEvidence {
         let completion = entry.completion();
         let mut evidence = Self {
             participants: Vec::with_capacity(completion.arrivals.len() + 1),
-            disposition: None,
-            has_undisposed_arrival: false,
+            disposition: RoundDisposition::Empty,
         };
         for arrival in &completion.arrivals {
             let found = fact(arrival.fact)
@@ -73,36 +78,29 @@ impl RoundEvidence {
                     source: arrived.source,
                 },
                 arrived.disposition,
-            )?;
+            );
         }
         Ok(evidence)
     }
 
-    /// Add a participant arriving in the same write, merging its disposition.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a disposition that conflicts with one an earlier arrival
-    /// recorded.
-    pub fn arrive<E>(
+    /// Add a participant arriving in the same write. Construction takes
+    /// precedence even when earlier participants disagreed.
+    pub fn arrive(
         &mut self,
         participant: body::RoundParticipant,
         disposition: Option<body::PlanDisposition>,
-    ) -> Result<(), RoundError<E>> {
-        if let Some(current) = disposition {
-            if self
-                .disposition
-                .as_ref()
-                .is_some_and(|prior| *prior != current)
-            {
-                return Err(RoundError::DispositionConflict);
+    ) {
+        match (&self.disposition, disposition) {
+            (_, None) => self.disposition = RoundDisposition::Constructive,
+            (RoundDisposition::Empty, Some(current)) => {
+                self.disposition = RoundDisposition::Agreed(current);
             }
-            self.disposition = Some(current);
-        } else {
-            self.has_undisposed_arrival = true;
+            (RoundDisposition::Agreed(prior), Some(current)) if *prior != current => {
+                self.disposition = RoundDisposition::Conflicting;
+            }
+            _ => {}
         }
         self.participants.push(participant);
-        Ok(())
     }
 }
 
@@ -113,7 +111,8 @@ pub struct Closure {
     task: TaskStamp,
     phase: Phase,
     round: Seq,
-    evidence: RoundEvidence,
+    participants: Vec<body::RoundParticipant>,
+    disposition: Option<body::PlanDisposition>,
     transition: Transition,
     completion: wire::CompletionHead,
 }
@@ -125,8 +124,7 @@ impl Closure {
     ///
     /// # Errors
     ///
-    /// Refuses as [`RoundEvidence::read`] does, and when the workflow cannot
-    /// leave the completed round.
+    /// Refuses as [`RoundEvidence::read`] and [`Self::new`] do.
     pub fn owed<B, E>(
         post: &Entry,
         at: Instant,
@@ -147,22 +145,26 @@ impl Closure {
     ///
     /// # Errors
     ///
-    /// Refuses when the workflow cannot leave the completed round.
+    /// Refuses conflicting dispositions in a round without construction, or
+    /// when the workflow cannot leave the completed round.
     pub fn new<E>(
         entry: &Entry,
-        mut evidence: RoundEvidence,
+        evidence: RoundEvidence,
         at: Instant,
     ) -> Result<Self, RoundError<E>> {
-        if evidence.has_undisposed_arrival {
-            evidence.disposition = None;
-        }
-        let transition = Transition::after_round(entry, at, evidence.disposition.is_some())
-            .map_err(RoundError::Phase)?;
+        let disposition = match evidence.disposition {
+            RoundDisposition::Agreed(disposition) => Some(disposition),
+            RoundDisposition::Conflicting => return Err(RoundError::DispositionConflict),
+            RoundDisposition::Empty | RoundDisposition::Constructive => None,
+        };
+        let transition =
+            Transition::after_round(entry, at, disposition.is_some()).map_err(RoundError::Phase)?;
         Ok(Self {
             task: entry.born().clone(),
             phase: entry.workflow().phase,
             round: entry.completion().round,
-            evidence,
+            participants: evidence.participants,
+            disposition,
             transition,
             completion: entry.completion().clone(),
         })
@@ -198,10 +200,10 @@ impl Closure {
                 task: self.task.clone(),
                 phase: self.phase,
                 round: self.round,
-                participants: self.evidence.participants,
+                participants: self.participants,
                 status,
                 next,
-                disposition: self.evidence.disposition,
+                disposition: self.disposition,
             },
             cause,
         )?;
@@ -300,7 +302,7 @@ pub enum RoundError<E> {
     /// An arrival fact names another task, round, claim, or lane than its
     /// completion head.
     Disagrees(Seq),
-    /// Two arrivals of one round record different Plan dispositions.
+    /// A round without construction records different Plan dispositions.
     DispositionConflict,
     /// The workflow cannot leave the completed round.
     Phase(PhaseRefusal),
