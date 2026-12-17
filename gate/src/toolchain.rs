@@ -1209,6 +1209,28 @@ fn validate_external_tool_outcome(
     outcome: &ArmOutcome,
     evidence: &[ToolEvidence],
 ) -> Result<(), ToolchainError> {
+    // Discovery can refuse before Trunk is an applicable dependency.
+    if gate == GateId::AppWebTypecheck && evidence.len() < declared.len() {
+        let cargo = evidence.first();
+        match outcome {
+            ArmOutcome::ParseFailure
+                if cargo.is_none_or(|e| {
+                    identified_version_matches(e, &declared[0])
+                        && matches!(e, ToolEvidence::Identified { .. })
+                }) =>
+            {
+                return Ok(());
+            }
+            ArmOutcome::ToolUnavailable
+                if cargo.is_some_and(|e| {
+                    e.name() == declared[0].name && !matches!(e, ToolEvidence::Identified { .. })
+                }) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
     match outcome {
         ArmOutcome::NotApplicable | ArmOutcome::Excluded => {
             if evidence.is_empty() {

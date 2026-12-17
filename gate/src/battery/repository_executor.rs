@@ -256,7 +256,7 @@ impl<'trace> RepositoryExecutor<'trace> {
         let rim = source_capture.rim.clone();
         let hygiene = source_capture.hygiene.clone();
         let reached_paths = path_local_reach(selected, selection)?;
-        let rim = if selected.is_some() {
+        let rim = if selected.is_some() && selected != Some(GateId::AppWebTypecheck) {
             reached_paths
                 .as_ref()
                 .map_or(rim.clone(), |paths| rim.clone().with_changes(paths.clone()))

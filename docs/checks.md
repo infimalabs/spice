@@ -19,6 +19,13 @@ absent from the staged tree is a removal: beyond the arms every selection runs,
 it owes only the local path arm and, in a Rust workspace, the compile arms that
 prove no surviving source still includes it.
 
+The packaged web check finds tracked Trunk entries anywhere in a Cargo
+workspace. It follows the entry's assets and local Rust dependencies, including
+removed inputs from the captured base. It checks the affected Cargo targets for
+WASM and builds the affected entries with Trunk. Plain HTML does not require
+Trunk. A Trunk configuration that runs hooks or installs Node packages needs a
+separately trusted verifier; the packaged web check does not run those commands.
+
 The battery manifest's canonical order owns report order. Independent arms may
 run concurrently; scheduling never changes evidence identity or order. A
 compiler failure without parsed findings keeps its bounded captured output in

@@ -479,7 +479,6 @@ pub(super) fn cargo_check_selections(
                 .get(package.id.as_str())
                 .map(|targets| CargoCheckSelection {
                     name: package.name.clone(),
-                    root: package.root.clone(),
                     targets: targets.iter().cloned().collect(),
                 })
         })

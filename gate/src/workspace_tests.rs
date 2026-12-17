@@ -28,6 +28,7 @@ mod prebuild;
 mod proof;
 mod selection;
 mod source_reach;
+mod web;
 
 use compile_time::{CompileTimeSourceAnalysis, compile_time_authorities};
 use coordinator::{
@@ -45,6 +46,7 @@ pub use proof::{
 };
 use selection::{package_inventory, selection_plan};
 use source_reach::{FileMacroCrateContext, declared_path_sources};
+pub(crate) use web::{WebCheck, web_checks_at};
 
 /// Whether the compiled Cargo workspace engine applies to this selected tree.
 ///

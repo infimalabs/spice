@@ -410,6 +410,13 @@ pub(crate) fn acquire_toolchain_arm_tools(
     contract: &Contract,
     gate_id: GateId,
 ) -> Result<Vec<ToolEvidence>, ToolchainError> {
+    if gate_id == GateId::AppWebTypecheck {
+        let declaration = TOOLCHAIN_ARMS
+            .into_iter()
+            .find(|arm| arm.id == gate_id)
+            .expect("app toolchain declaration");
+        return Ok(app_plan(declaration, source, contract.bounds()).0);
+    }
     let mut tools: Vec<ToolEvidence> = TOOLCHAIN_ARMS
         .into_iter()
         .find(|declaration| declaration.id == gate_id)
@@ -442,6 +449,9 @@ pub(crate) fn toolchain_executable_authority(
         .into_iter()
         .flat_map(|declaration| declaration.tools)
         .collect::<Vec<_>>();
+    if !crate::trunk::discover(source.root(), source.paths).is_ok_and(|apps| !apps.is_empty()) {
+        requirements.retain(|requirement| requirement.program != "trunk");
+    }
     requirements.sort_unstable_by_key(|requirement| (requirement.name, requirement.program));
     requirements.dedup_by_key(|requirement| (requirement.name, requirement.program));
     let records = requirements
@@ -462,7 +472,8 @@ pub(crate) fn toolchain_executable_authority(
         .collect::<Result<Vec<_>, String>>()?;
     let git =
         crate::git::executable_authority(source.rim().directory(), source.rim().search_path())?;
-    let bytes = wire::encode(&(records, git))
+    let analyses = TOOLCHAIN_ARMS.map(|arm| (arm.id.as_str(), arm.analysis));
+    let bytes = wire::encode(&(records, git, analyses))
         .map_err(|error| format!("encode proof tool authority: {error}"))?;
     Ok(Digest::compute(Domain::GateTool, &bytes))
 }
@@ -607,6 +618,24 @@ fn observe(
     bounds: &Bounds,
     environment_names: &[String],
 ) -> ArmObservation {
+    if declaration.id == GateId::AppWebTypecheck {
+        let (tools, plan) = app_plan(declaration, source, bounds);
+        let analysis = match plan {
+            Ok(checks) => {
+                let programs = resolved_programs(declaration, &tools);
+                analyze::app_web_typecheck(
+                    declaration,
+                    source.root(),
+                    source.repository,
+                    bounds,
+                    analyze::CompilerResources::new(&programs, source.compiler_environment()),
+                    &checks,
+                )
+            }
+            Err(analysis) => analysis,
+        };
+        return observation(declaration, analysis, tools);
+    }
     if let Some(analysis) = analyze::before_tools(
         declaration,
         source.root(),
@@ -630,6 +659,102 @@ fn observe(
         tools
     };
     observation(declaration, analysis, tools)
+}
+
+fn app_plan(
+    declaration: ToolchainDeclaration,
+    source: &ToolchainSource<'_>,
+    bounds: &Bounds,
+) -> (
+    Vec<ToolEvidence>,
+    Result<Vec<crate::workspace_tests::WebCheck>, Analysis>,
+) {
+    let apps = match crate::trunk::discover(source.root(), source.paths) {
+        Ok(apps) if apps.is_empty() => {
+            return (Vec::new(), Err(Analysis::not_applicable(declaration)));
+        }
+        Ok(apps) => apps,
+        Err(reason) => {
+            return (
+                Vec::new(),
+                Err(Analysis::terminal(ArmOutcome::ParseFailure, reason)),
+            );
+        }
+    };
+    let [cargo, trunk] = declaration.tools else {
+        unreachable!("app tool order is Cargo, Trunk")
+    };
+    let mut tools = vec![probe(cargo, source, bounds)];
+    if let Some(mut analysis) = rust_toolchain_refusal(declaration, source, bounds, &tools)
+        .or_else(|| refusal_for(declaration.id, std::slice::from_ref(cargo), &tools))
+    {
+        analysis.reason = format!("Trunk entry {:?}: {}", apps[0].entry, analysis.reason);
+        return (tools, Err(analysis));
+    }
+    let programs = resolved_programs(declaration, &tools);
+    let cargo = programs["cargo"];
+    match app_checks(source, &apps, cargo) {
+        Ok(checks) if checks.is_empty() => (Vec::new(), Err(Analysis::not_applicable(declaration))),
+        Err(reason) => (
+            tools,
+            Err(Analysis::terminal(ArmOutcome::ParseFailure, reason)),
+        ),
+        Ok(checks) => {
+            tools.push(probe(trunk, source, bounds));
+            let result = match refusal(declaration, &tools) {
+                Some(mut analysis) => {
+                    analysis.reason =
+                        format!("Trunk entry {:?}: {}", checks[0].entry, analysis.reason);
+                    Err(analysis)
+                }
+                None => Ok(checks),
+            };
+            (tools, result)
+        }
+    }
+}
+
+fn app_checks(
+    source: &ToolchainSource<'_>,
+    apps: &[crate::trunk::App],
+    cargo: &str,
+) -> Result<Vec<crate::workspace_tests::WebCheck>, String> {
+    let environment = analyze::tool_environment_with(
+        "Trunk Cargo metadata",
+        &[cargo],
+        source.compiler_environment(),
+    )?;
+    let base = if source
+        .changes()
+        .iter()
+        .any(|path| !source.paths.contains(path))
+    {
+        source
+            .tree
+            .map(SelectedTree::materialize_staged_base)
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .flatten()
+    } else {
+        None
+    };
+    let base_apps = base
+        .as_ref()
+        .map(|tree| crate::trunk::discover_base(tree.root(), tree.paths()))
+        .transpose()?;
+    let base = base
+        .as_ref()
+        .zip(base_apps.as_deref())
+        .map(|(tree, apps)| (tree.root(), apps));
+    crate::workspace_tests::web_checks_at(
+        source.root(),
+        base,
+        apps,
+        source.changes(),
+        &environment,
+        std::ffi::OsStr::new(cargo),
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn observation(
@@ -665,7 +790,7 @@ fn examine(
     if let Some(refusal) = rust_toolchain_refusal(declaration, source, bounds, tools) {
         return refusal;
     }
-    if let Some(refusal) = analyzer_refusal(declaration, tools) {
+    if let Some(refusal) = refusal(declaration, tools) {
         return refusal;
     }
     let Some(owed) = owed_analyzer(declaration.id) else {
@@ -693,25 +818,7 @@ fn examine(
                     analyze::CompilerResources::new(&programs, source.compiler_environment()),
                 )
             }
-            GateId::AppWebTypecheck => {
-                let programs = resolved_programs(declaration, tools);
-                let base = match cargo_base(source) {
-                    Ok(base) => base,
-                    Err(reason) => return Analysis::terminal(ArmOutcome::ParseFailure, reason),
-                };
-                analyze::app_web_typecheck(
-                    declaration,
-                    analyze::CargoSelection::new(
-                        source.root,
-                        base.as_ref().map(SelectedTree::root),
-                        source.changes(),
-                    ),
-                    source.repository,
-                    bounds,
-                    analyze::CompilerResources::new(&programs, source.compiler_environment()),
-                    refusal(declaration, tools),
-                )
-            }
+            GateId::AppWebTypecheck => unreachable!("app discovery selects tools before analysis"),
             GateId::LocalPaths => {
                 let changes = source.chargeable_changes();
                 analyze::local_paths(declaration, source.root, &changes)
@@ -792,25 +899,6 @@ fn cargo_base(source: &ToolchainSource<'_>) -> Result<Option<SelectedTree>, Stri
 /// correct.
 fn refusal(declaration: ToolchainDeclaration, tools: &[ToolEvidence]) -> Option<Analysis> {
     refusal_for(declaration.id, declaration.tools, tools)
-}
-
-/// The app may decide from exact Cargo metadata that Trunk is outside the
-/// selected closure. Every other analyzer requires all declared programs
-/// before it can establish applicability.
-fn analyzer_refusal(declaration: ToolchainDeclaration, tools: &[ToolEvidence]) -> Option<Analysis> {
-    if declaration.id != GateId::AppWebTypecheck {
-        return refusal(declaration, tools);
-    }
-    let cargo = declaration
-        .tools
-        .iter()
-        .position(|requirement| requirement.program == "cargo")
-        .expect("app declaration retains its Cargo metadata authority");
-    refusal_for(
-        declaration.id,
-        std::slice::from_ref(&declaration.tools[cargo]),
-        std::slice::from_ref(&tools[cargo]),
-    )
 }
 
 fn refusal_for(

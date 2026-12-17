@@ -18,12 +18,13 @@ pub(super) fn prepare(
     let declaration = declaration(manifest, gate_id)?;
     let reuse = gate::gate_action_reuse_class(gate_id)
         .expect("requested actions are classified as reusable");
-    let baseline = resolve_baseline(gate_id, reuse, baseline)?;
-    let (tools, action_tool_evidence, tool_authority) = tools::prepare(&arm, &context)?;
+    let admitted_baseline = resolve_baseline(gate_id, reuse, baseline)?;
     // The app typecheck resolves the staged `Cargo.lock`; the command rim's
     // home may be a seat pinned to an older generation, so the arm borrows the
     // home admitted for that exact lock, as the Cargo shards do.
-    let cargo_home = if gate_id == GateId::AppWebTypecheck {
+    let cargo_home = if gate_id == GateId::AppWebTypecheck
+        && arm.root().join("Cargo.lock").is_file()
+    {
         let authority = cargo::authority(arm.root(), arm.compiler_environment())?;
         let (source, _) =
             cargo::source_authority(writable_root, arm.root(), &authority.execution_environment)?;
@@ -32,6 +33,17 @@ pub(super) fn prepare(
     } else {
         None
     };
+    let (tools, action_tool_evidence, tool_authority) = tools::prepare(&arm, &context)?;
+    let app_base = (gate_id == GateId::AppWebTypecheck)
+        .then(|| {
+            staged
+                .anchor()
+                .changes()
+                .iter()
+                .any(|path| !arm.paths().contains(path))
+        })
+        .filter(|has_removals| *has_removals)
+        .and(baseline);
     let action_environment = normalized_action_environment(arm.compiler_environment());
     let (environment_names, environment) = environment(&action_environment)?;
     let reach = staged
@@ -45,7 +57,10 @@ pub(super) fn prepare(
         &context,
         &tool_authority,
         &environment,
-        baseline.as_ref(),
+        InputBaselines {
+            committed: admitted_baseline.as_ref(),
+            trunk_removals: app_base,
+        },
     )?;
     let input_manifest = match arm
         .compile_action_input(staged.selection(), gate_id, inventory)
@@ -84,7 +99,7 @@ pub(super) fn prepare(
             gate_set: gate_set.clone(),
             tools: tool_authority,
             environment,
-            baseline,
+            baseline: admitted_baseline,
         },
     )
     .map_err(ProveFailure::action_input)?;
@@ -115,6 +130,11 @@ fn argv(gate_id: GateId) -> Vec<String> {
         .collect()
 }
 
+struct InputBaselines<'a> {
+    committed: Option<&'a Digest>,
+    trunk_removals: Option<&'a str>,
+}
+
 fn inventory(
     reach: &gate::ChangeArmReach,
     declaration: &str,
@@ -122,7 +142,7 @@ fn inventory(
     context: &gate::BatteryContext,
     tools: &Digest,
     environment: &Digest,
-    baseline: Option<&Digest>,
+    baselines: InputBaselines<'_>,
 ) -> Result<ActionInputInventory, ProveFailure> {
     let configuration = digest_encoded(Domain::GateConfiguration, &context.configuration())?;
     let inventory = digest_encoded(Domain::GateInventory, reach)?;
@@ -164,11 +184,18 @@ fn inventory(
             context.state().clone(),
         )?,
     ];
-    if let Some(identity) = baseline {
+    if let Some(identity) = baselines.committed {
         non_files.push(non_file(
             ActionNonFileKind::Baseline,
             "committed-baseline",
             identity.clone(),
+        )?);
+    }
+    if let Some(identity) = baselines.trunk_removals {
+        non_files.push(non_file(
+            ActionNonFileKind::Inventory,
+            "trunk-removal-base",
+            Digest::compute(Domain::GateBaseline, identity.as_bytes()),
         )?);
     }
     ActionInputInventory::complete(Vec::new(), non_files).map_err(ProveFailure::action_input)

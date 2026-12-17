@@ -723,17 +723,20 @@ fn select_changes(
     let (selection, test_execution) = match surface {
         SelectionSurface::Packaged => {
             let policy = packaged_policy(anchor.root(), anchor.paths(), environment)?;
+            let policy_selection = policy
+                .selection
+                .with_trunk_inputs(anchor.root(), anchor.changes());
             let selection = gate::select_change_gates(
                 anchor.source().clone(),
                 anchor.changes(),
-                &policy.selection,
+                &policy_selection,
             )
             .and_then(|selection| {
                 gate::compile_language_reach(
                     anchor.root(),
                     anchor.paths(),
-                    policy.selection.package_roots(),
-                    policy.selection.test_paths(),
+                    policy_selection.package_roots(),
+                    policy_selection.test_paths(),
                     selection,
                 )
             });

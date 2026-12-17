@@ -290,12 +290,13 @@ pub const TOOLCHAIN_ARMS: [ToolchainDeclaration; 10] = [
                 "Cargo.lock",
                 "**/Cargo.toml",
                 "**/src/**/*.rs",
-                "app/Cargo.toml",
-                "app/index.html",
-                "app/**/*.css",
+                "**/*.html",
+                "**/Trunk.*",
+                "**/.trunk.*",
+                "tracked assets named by the selected Trunk entry",
             ],
             excludes: CURRENT_BUILD_EXCLUDES,
-            applicability: "workspace Cargo.toml and app/index.html are selected",
+            applicability: "a tracked Trunk entry is reached in the selected Cargo workspace",
         },
         configuration: ConfigurationSource {
             source: "rust-toolchain.toml",
@@ -303,8 +304,8 @@ pub const TOOLCHAIN_ARMS: [ToolchainDeclaration; 10] = [
         },
         tools: APP_TOOLS,
         analysis: &[
-            "cargo clippy --locked --package app --target wasm32-unknown-unknown -- -D warnings",
-            "trunk build index.html --locked --filehash=false (development bundle: no --release, no wasm-opt)",
+            "cargo clippy --locked --package <entry package> <entry target and Cargo options> --target=wasm32-unknown-unknown -- -D warnings",
+            "trunk build <selected entry> --locked --release=false --filehash=false --dist <owned output> --html-output index.html",
         ],
     },
     ToolchainDeclaration {

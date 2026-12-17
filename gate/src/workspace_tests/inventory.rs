@@ -3,7 +3,6 @@ use super::*;
 /// Exact workspace packages reached through canonical retained Cargo metadata.
 pub(crate) struct WorkspacePackageReach {
     pub(super) checks: Vec<CargoCheckSelection>,
-    pub(super) roots: Vec<PathBuf>,
 }
 
 /// One package-and-target-addressed native Rust compilation unit.
@@ -37,11 +36,6 @@ impl WorkspacePackageReach {
         }
         units
     }
-
-    pub(crate) fn reaches_root(&self, root: &Path) -> bool {
-        let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        self.roots.contains(&root)
-    }
 }
 
 pub(crate) fn workspace_package_reach_at(
@@ -62,16 +56,12 @@ pub(crate) fn workspace_package_reach_at(
         inventory.retain_removed_target_ownership(root, &base_inventory, base, changed_sources)?;
     }
     let checks = selection::cargo_check_selections(&inventory, root, changed_sources)?;
-    Ok(WorkspacePackageReach {
-        roots: checks.iter().map(|check| check.root.clone()).collect(),
-        checks,
-    })
+    Ok(WorkspacePackageReach { checks })
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct CargoCheckSelection {
     pub(super) name: String,
-    pub(super) root: PathBuf,
     pub(super) targets: Vec<CargoTargetSelection>,
 }
 
