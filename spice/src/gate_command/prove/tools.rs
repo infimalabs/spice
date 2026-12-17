@@ -44,23 +44,18 @@ pub(super) fn execute(
     Ok(Digest::compute(Domain::GateFocusedReport, &encoded))
 }
 
-/// A regressed action's reason, its complete typed report retained by digest,
-/// and the command that renders every finding.
-fn regression(
+/// A regressed action's bounded reason and the complete report from that run.
+pub(super) fn regression(
     report: &gate::FocusedArmReport,
     encoded: &[u8],
     captures: &super::output::Captures,
 ) -> String {
-    let retained = match super::output::retain(captures, encoded) {
-        Ok(export) => format!("complete report: {} ({} bytes)", export.path, export.bytes),
-        Err(error) => format!("complete report was not retained: {error}"),
-    };
+    let reason = super::output::bounded(captures, report.result().reason());
+    let retained = super::output::complete_report(captures, encoded);
     format!(
-        "action={} state={}\n{}\n{retained}\nfull-evidence: spice dev xtask -- gate --report {}",
+        "action={} state={}\n{reason}\n{retained}",
         report.gate_id(),
         report.result().state().as_str(),
-        super::output::bounded(captures, report.result().reason()),
-        report.gate_id(),
     )
 }
 

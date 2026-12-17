@@ -11,8 +11,7 @@ use gate::{
     ActionKeyAuthority, ActionNonFileInput, ActionNonFileKind, ActionPolicyAuthority,
     ActionReuseClass, ActionSpec, ActionSpecFields, ArmDisposition, BatteryManifest,
     CargoExternalSourceAuthority, CargoGateShard, CargoGateShardKind, CargoGateShardPlanning,
-    EvidenceProducerRecord, EvidenceStore, FocusedArmReport, GateId, PassReceipt,
-    PassReceiptFields,
+    EvidenceProducerRecord, EvidenceStore, GateId, PassReceipt, PassReceiptFields,
 };
 use serde::Serialize;
 use sill::Environment;
@@ -186,6 +185,7 @@ impl AdmissionLookup {
 
     pub(super) fn execute_live_checks(
         &self,
+        captures: &output::Captures,
     ) -> Result<Vec<gate::AdmissionLiveCheck>, ProveFailure> {
         [GateId::PlanningPhase, GateId::Staging]
             .into_iter()
@@ -194,7 +194,7 @@ impl AdmissionLookup {
                     .anchor
                     .derive_live_arm(gate_id)
                     .map_err(ProveFailure::run)?;
-                execute_live_arm(arm, gate_id)
+                execute_live_arm(arm, gate_id, captures)
             })
             .collect()
     }
@@ -298,6 +298,7 @@ impl AdmissionPreparation {
 
     pub(super) fn execute_live_checks(
         &self,
+        captures: &output::Captures,
     ) -> Result<Vec<gate::AdmissionLiveCheck>, ProveFailure> {
         let mut checks = Vec::new();
         for gate_id in self.staged.selection().gate_ids().iter().copied() {
@@ -309,7 +310,7 @@ impl AdmissionPreparation {
                 .anchor()
                 .derive_reached_arm(self.staged.selection(), gate_id)
                 .map_err(ProveFailure::run)?;
-            checks.push(execute_live_arm(arm, gate_id)?);
+            checks.push(execute_live_arm(arm, gate_id, captures)?);
         }
         checks.sort_by(|left, right| left.action().cmp(right.action()));
         Ok(checks)
@@ -382,20 +383,19 @@ fn refresh_staged_source(
 fn execute_live_arm(
     mut arm: spice::gate::PreparedArm<'static>,
     gate_id: GateId,
+    captures: &output::Captures,
 ) -> Result<gate::AdmissionLiveCheck, ProveFailure> {
     let report = arm.execute().map_err(ProveFailure::run)?;
+    let encoded = report
+        .encode()
+        .map_err(|error| ProveFailure::fault("gate::pre-commit-live-result-unencodable", error))?;
     if !report.admits() {
         return Err(ProveFailure::refusal(
             "gate::pre-commit-live-check-regressed",
-            refusal_detail(&report),
+            tools::regression(&report, &encoded, captures),
         ));
     }
-    let result = Digest::compute(
-        Domain::GateFocusedReport,
-        &report.encode().map_err(|error| {
-            ProveFailure::fault("gate::pre-commit-live-result-unencodable", error)
-        })?,
-    );
+    let result = Digest::compute(Domain::GateFocusedReport, &encoded);
     gate::AdmissionLiveCheck::new(gate_id.to_string(), result).map_err(ProveFailure::store)
 }
 
@@ -1247,15 +1247,6 @@ fn proof_action_position(action: &str) -> usize {
 fn now() -> Result<wire::Instant, ProveFailure> {
     wire::Instant::new(jiff::Timestamp::now())
         .map_err(|error| ProveFailure::fault("gate::prove-clock-invalid", error))
-}
-
-fn refusal_detail(report: &FocusedArmReport) -> String {
-    format!(
-        "action={} state={} reason={}",
-        report.gate_id(),
-        report.result().state().as_str(),
-        report.result().reason(),
-    )
 }
 
 fn refusal<B>(reason: &str, detail: impl Into<String>) -> Outcome<B> {

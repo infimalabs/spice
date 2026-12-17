@@ -24,6 +24,12 @@ run concurrently; scheduling never changes evidence identity or order. A
 compiler failure without parsed findings keeps its bounded captured output in
 the refusal reason rather than inventing findings.
 
+When `spice gate prove` or the installed commit hook produces a refusing
+report, open the report file named in its diagnostic for the evidence from
+that run. The inline findings are bounded. If the report could not be saved,
+the diagnostic says so. A current-source developer report is a separate run
+against the staged selection at the time of that invocation.
+
 At run start the complete staged rename map transfers every prior latch and
 live claim, and an ambiguous rename destination refuses.
 

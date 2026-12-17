@@ -60,10 +60,11 @@ pub(super) fn run(
     let lookup = super::super::prove::prepare_admission_from_anchor(repository, anchor)
         .map_err(prove_failure)?;
     profile.tool_authority(tool_started.elapsed());
+    let captures = super::super::output::captures(repository.common_dir());
     let early_live_checks = if receipt_first {
         None
     } else {
-        match lookup.execute_live_checks() {
+        match lookup.execute_live_checks(&captures) {
             Ok(checks) => Some(checks),
             Err(error) => {
                 let _ = lookup.reject_state();
@@ -103,6 +104,7 @@ pub(super) fn run(
         repository,
         ambient,
         &claim,
+        &captures,
         early_live_checks,
     ) {
         Ok(checks) => checks,
@@ -148,12 +150,13 @@ fn settle_admission_state(
     repository: &Repository,
     ambient: &Ambient,
     claim: &gate::ClaimCapture,
+    captures: &super::super::output::Captures,
     mut early_live_checks: Option<Vec<gate::AdmissionLiveCheck>>,
 ) -> Result<Vec<gate::AdmissionLiveCheck>, super::super::prove::ProveFailure> {
     for _ in 0..ADMISSION_STABILITY_ATTEMPTS {
         let live_checks = match early_live_checks.take() {
             Some(checks) => checks,
-            None => preparation.execute_live_checks()?,
+            None => preparation.execute_live_checks(captures)?,
         };
         if preparation.verify_current(repository, ambient, claim)? {
             continue;
