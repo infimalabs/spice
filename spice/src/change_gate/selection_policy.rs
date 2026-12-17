@@ -30,10 +30,9 @@ pub(super) fn packaged_policy(
     let resolved = crate::config::resolve(crate::config::Inputs::new(document, None, &[]))
         .map_err(|error| ChangeGateError::refusal("change-selection-policy-refused", error))?;
     let policy = resolved.root().policy();
-    let declared_rust_sources = gate::cargo_declared_compile_time_sources_at(root, environment)
-        .map_err(|error| {
-            ChangeGateError::refusal("change-selection-cargo-source-refused", error)
-        })?;
+    let cargo = gate::cargo_selection_inputs_at(root, environment).map_err(|error| {
+        ChangeGateError::refusal("change-selection-cargo-source-refused", error)
+    })?;
     let rules = compile_rule_policy(tracked.as_deref())?;
     let selection = gate::ChangeSelectionPolicy::new(gate::ChangeSelectionPolicyInputs {
         tracked_sources,
@@ -44,7 +43,8 @@ pub(super) fn packaged_policy(
         complexity_suffixes: policy.languages().complexity(),
         magic_suffixes: policy.languages().magic(),
         package_roots: policy.package_roots(),
-        declared_rust_sources: &declared_rust_sources,
+        cargo_member_manifests: &cargo.member_manifests,
+        declared_rust_sources: &cargo.compile_time_sources,
         generated_paths: policy.generated_paths(),
         test_paths: policy.test_paths(),
     })

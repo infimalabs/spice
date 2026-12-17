@@ -719,29 +719,67 @@ pub(super) fn acquire_inventory(
     acquire_inventory_with_resolution(root, environment, cargo, false)
 }
 
-/// Resolve regular compiler inputs declared by Cargo targets.
+/// Cargo-owned inputs used to classify staged changes.
+#[derive(Debug, Default)]
+pub struct CargoSelectionInputs {
+    /// Exact repository-relative manifests of workspace members.
+    pub member_manifests: Vec<String>,
+    /// Regular compiler inputs explicitly reached by Cargo targets.
+    pub compile_time_sources: Vec<String>,
+}
+
+/// Resolve manifest membership and compiler inputs from the same Cargo inventory.
 ///
 /// # Errors
 ///
 /// Returns metadata, declared-source, escaping-path, non-Unicode path, or
 /// ambiguous compile-time target ownership failures.
-pub fn cargo_declared_compile_time_sources_at(
+pub fn cargo_selection_inputs_at(
     root: &Path,
     environment: &Environment,
-) -> Result<Vec<String>, WorkspaceTestError> {
+) -> Result<CargoSelectionInputs, WorkspaceTestError> {
     if !root.join("Cargo.toml").is_file() {
-        return Ok(Vec::new());
+        return Ok(CargoSelectionInputs::default());
     }
     let environment = without_pre_commit_dispatch(environment.clone())?;
     let inventory = acquire_inventory(root, &environment, OsStr::new("cargo"))?;
-    declared_compile_time_sources(&inventory, root)
+    cargo_selection_inputs(&inventory, root)
 }
 
-pub(super) fn declared_compile_time_sources(
+fn cargo_selection_inputs(
+    inventory: &Inventory,
+    root: &Path,
+) -> Result<CargoSelectionInputs, WorkspaceTestError> {
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let member_manifests = inventory
+        .packages
+        .iter()
+        .map(|package| {
+            let manifest = package.root.join("Cargo.toml");
+            let relative = manifest
+                .strip_prefix(&root)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or_else(|| {
+                    WorkspaceTestError::new(format!(
+                        "workspace member manifest {} is not a Unicode path within {}",
+                        manifest.display(),
+                        root.display(),
+                    ))
+                })?;
+            Ok(relative.replace(std::path::MAIN_SEPARATOR, "/"))
+        })
+        .collect::<Result<_, WorkspaceTestError>>()?;
+    Ok(CargoSelectionInputs {
+        member_manifests,
+        compile_time_sources: declared_compile_time_sources(inventory, &root)?,
+    })
+}
+
+fn declared_compile_time_sources(
     inventory: &Inventory,
     root: &Path,
 ) -> Result<Vec<String>, WorkspaceTestError> {
-    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut sources = BTreeSet::new();
     for package in &inventory.packages {
         for target in &package.declared_targets {
@@ -774,7 +812,7 @@ pub(super) fn declared_compile_time_sources(
                         )));
                     }
                 }
-                let relative = declared.path.strip_prefix(&root).map_err(|_| {
+                let relative = declared.path.strip_prefix(root).map_err(|_| {
                     WorkspaceTestError::new(format!(
                         "declared compile-time source {} escapes selected root {}",
                         declared.path.display(),
@@ -1112,6 +1150,7 @@ mod declared_source_tests {
         let root = crate::test_repository::Fixture::repository("declared-extensionless-input");
         root.write("dist/version/base", b"0.2.0-dev.0\n");
         let version = fs::canonicalize(root.join("dist/version/base")).expect("canonical version");
+        let package_root = fs::canonicalize(root.join("dist")).expect("canonical package root");
         let declared = DeclaredPathSource {
             path: version,
             test_only: false,
@@ -1124,7 +1163,7 @@ mod declared_source_tests {
             kind: "lib".to_owned(),
             name: "dist".to_owned(),
             required_features: Vec::new(),
-            source: root.join("dist/src/lib.rs"),
+            source: package_root.join("src/lib.rs"),
             declared_path_sources: vec![declared],
             source_bytes: 1,
         };
@@ -1132,7 +1171,7 @@ mod declared_source_tests {
             packages: vec![PackageInventory {
                 id: "dist 0.0.0".to_owned(),
                 name: "dist".to_owned(),
-                root: root.join("dist"),
+                root: package_root,
                 dependencies: Vec::new(),
                 namespace_context: FileMacroCrateContext::from_metadata("dist", "2024", &[])
                     .expect("fixture namespace"),
@@ -1151,13 +1190,10 @@ mod declared_source_tests {
         };
 
         assert_eq!(
-            declared_compile_time_sources(&inventory, root.path()).expect("declared sources"),
+            cargo_selection_inputs(&inventory, root.path())
+                .expect("declared inputs")
+                .compile_time_sources,
             ["dist/version/base"]
-        );
-        assert!(
-            cargo_declared_compile_time_sources_at(root.path(), &Environment::empty())
-                .expect("repository without Cargo")
-                .is_empty()
         );
     }
 

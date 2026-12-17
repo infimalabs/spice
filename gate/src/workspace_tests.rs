@@ -35,8 +35,8 @@ use coordinator::{
     Coordinator, RunPolicy, captured_excerpt, completion_name, output_error, process_spec,
     target_arguments,
 };
-pub use inventory::cargo_declared_compile_time_sources_at;
 use inventory::*;
+pub use inventory::{CargoSelectionInputs, cargo_selection_inputs_at};
 pub(crate) use inventory::{RustCheckUnit, workspace_package_reach_at};
 use prebuild::*;
 pub use proof::{

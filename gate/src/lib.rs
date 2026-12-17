@@ -222,8 +222,8 @@ pub use verdict::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use workspace_tests::{
     CargoExternalSourceAuthority, CargoGatePrebuild, CargoGateShard, CargoGateShardKind,
-    CargoGateShardPlan, CargoGateShardPlanning, CargoGateShardResult, WorkspaceTestBudget,
-    WorkspaceTestError, WorkspaceTestRoots, cargo_declared_compile_time_sources_at,
+    CargoGateShardPlan, CargoGateShardPlanning, CargoGateShardResult, CargoSelectionInputs,
+    WorkspaceTestBudget, WorkspaceTestError, WorkspaceTestRoots, cargo_selection_inputs_at,
     cargo_workspace_base_inventory_required, cargo_workspace_tests_applicable,
     plan_cargo_gate_shards_at, run_cargo_gate_shard_at,
     run_selected_with_budget_at as run_selected_workspace_tests_with_budget_at,
