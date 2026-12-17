@@ -854,6 +854,7 @@ mod partition_tests {
                 targets,
                 data_roots: Vec::new(),
             }],
+            durable_sources: Vec::new(),
             moved_package_roots: BTreeMap::new(),
             resolution: CargoResolution::default(),
             binary_outputs: Vec::new(),

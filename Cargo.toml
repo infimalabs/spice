@@ -33,6 +33,30 @@ members = [
 ]
 resolver = "3"
 
+[[workspace.metadata.spice.test-reach]]
+source = "steer/src/ack/keys.rs"
+package = "steer"
+library = "steer"
+supplemental = [{ kind = "test", name = "suite" }]
+
+[[workspace.metadata.spice.test-reach]]
+source = "wire/src/fact.rs"
+package = "wire"
+library = "wire"
+supplemental = [{ kind = "test", name = "suite" }]
+
+[[workspace.metadata.spice.test-reach]]
+source = "wire/src/environment.rs"
+package = "wire"
+library = "wire"
+supplemental = [{ kind = "test", name = "suite" }]
+
+[[workspace.metadata.spice.test-reach]]
+source = "wire/src/witness.rs"
+package = "wire"
+library = "wire"
+supplemental = [{ kind = "test", name = "suite" }]
+
 [workspace.package]
 edition = "2024"
 rust-version = "1.97.1"

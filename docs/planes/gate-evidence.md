@@ -196,3 +196,19 @@ A declaration covering source a target compiles refuses. Any other changed Rust
 path no target claims refuses, because an unclaimed path is also what a module
 the scanner failed to follow looks like. A deleted path that no target claims in
 the current or base inventory is treated as data without a declaration.
+
+Cargo workspaces can add tests for a public library module beyond ordinary Cargo
+target reach. Declare each rule in the workspace root:
+
+```toml
+[[workspace.metadata.spice.test-reach]]
+source = "wire/src/fact.rs"   # workspace-relative module path
+package = "wire"             # owning workspace member
+library = "wire"             # library target name
+supplemental = [{ kind = "test", name = "suite" }]
+```
+
+Every rule must name one public module owned by its test-enabled library, and
+all supplemental targets must be test-enabled targets of that same package.
+An invalid rule refuses test selection even when its source did not change.
+A workspace with no rules uses ordinary Cargo reach only.

@@ -8,65 +8,38 @@ use super::*;
 /// effect cannot be narrowed, so it runs under the exhaustive verifier.
 pub(super) const ROUTINE_TEST_TARGET_LIMIT: usize = 32;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct DeclaredTestTarget {
-    package: &'static str,
-    kind: &'static str,
-    name: &'static str,
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+struct SupplementalTarget {
+    kind: String,
+    name: String,
 }
 
-impl DeclaredTestTarget {
-    const fn new(package: &'static str, kind: &'static str, name: &'static str) -> Self {
-        Self {
-            package,
-            kind,
-            name,
-        }
-    }
-
-    fn display(self) -> String {
-        format!("{}::{}:{}", self.package, self.kind, self.name)
-    }
+/// Adds local semantic proof targets to ordinary Cargo-derived reach.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DurableSourceSelection {
+    source: String,
+    package: String,
+    library: String,
+    supplemental: Vec<SupplementalTarget>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct DurableSourceSelection {
-    source: &'static str,
-    owner: DeclaredTestTarget,
-    supplemental: &'static [DeclaredTestTarget],
+pub(super) fn durable_source_registry(
+    metadata: &serde_json::Value,
+) -> Result<Vec<DurableSourceSelection>, WorkspaceTestError> {
+    let Some(declared) = metadata
+        .get("spice")
+        .and_then(|spice| spice.get("test-reach"))
+    else {
+        return Ok(Vec::new());
+    };
+    Deserialize::deserialize(declared).map_err(|error| {
+        WorkspaceTestError::new(format!(
+            "invalid workspace.metadata.spice.test-reach: {error}"
+        ))
+    })
 }
-
-const WIRE_PROOFS: &[DeclaredTestTarget] = &[DeclaredTestTarget::new("wire", "test", "suite")];
-const STEER_PROOFS: &[DeclaredTestTarget] = &[DeclaredTestTarget::new("steer", "test", "suite")];
-
-/// Durable source declarations add semantic proof targets to ordinary Cargo
-/// reach. Their owner and every named target are checked against the selected
-/// tree before any selection is published, so this table cannot go stale in
-/// silence. Downstream contracts remain derived from public module provenance;
-/// declarations may name only local proof targets, and a declaration must
-/// name at least one.
-const DURABLE_SOURCE_SELECTIONS: &[DurableSourceSelection] = &[
-    DurableSourceSelection {
-        source: "steer/src/ack/keys.rs",
-        owner: DeclaredTestTarget::new("steer", "lib", "steer"),
-        supplemental: STEER_PROOFS,
-    },
-    DurableSourceSelection {
-        source: "wire/src/fact.rs",
-        owner: DeclaredTestTarget::new("wire", "lib", "wire"),
-        supplemental: WIRE_PROOFS,
-    },
-    DurableSourceSelection {
-        source: "wire/src/environment.rs",
-        owner: DeclaredTestTarget::new("wire", "lib", "wire"),
-        supplemental: WIRE_PROOFS,
-    },
-    DurableSourceSelection {
-        source: "wire/src/witness.rs",
-        owner: DeclaredTestTarget::new("wire", "lib", "wire"),
-        supplemental: WIRE_PROOFS,
-    },
-];
 
 #[derive(Debug)]
 pub(super) struct SelectionPlan {
@@ -332,7 +305,7 @@ pub(super) fn selection_plan(
     changed_sources: &[String],
 ) -> Result<SelectionPlan, WorkspaceTestError> {
     let selected_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    validate_durable_source_registry(inventory, &selected_root, DURABLE_SOURCE_SELECTIONS)?;
+    validate_durable_source_registry(inventory, &selected_root)?;
     let mut build_sources = changed_sources
         .iter()
         .filter(|path| test_relevant_source(path))
@@ -658,11 +631,10 @@ fn contract_test_targets(package: &PackageInventory) -> Vec<&TargetIdentity> {
 fn validate_durable_source_registry(
     inventory: &Inventory,
     root: &Path,
-    registry: &[DurableSourceSelection],
 ) -> Result<(), WorkspaceTestError> {
     let mut sources = BTreeSet::new();
-    for declaration in registry {
-        if !sources.insert(declaration.source) {
+    for declaration in &inventory.durable_sources {
+        if !sources.insert(&declaration.source) {
             return Err(WorkspaceTestError::new(format!(
                 "durable source {:?} is declared more than once",
                 declaration.source,
@@ -678,8 +650,10 @@ fn validate_durable_source_declaration(
     root: &Path,
     declaration: &DurableSourceSelection,
 ) -> Result<(), WorkspaceTestError> {
-    let source = Path::new(declaration.source);
-    if source.is_absolute()
+    let source = Path::new(&declaration.source);
+    if !crate::change_selection::valid_repository_path(&declaration.source)
+        || declaration.source.contains('\\')
+        || declaration.source.split('/').any(|part| part == ".")
         || source
             .components()
             .any(|component| !matches!(component, std::path::Component::Normal(_)))
@@ -695,18 +669,28 @@ fn validate_durable_source_declaration(
             declaration.source,
         )));
     }
-    validate_durable_source_owner(inventory, root, declaration)?;
-    validate_supplemental_targets(inventory, declaration)
+    let package = declared_package(inventory, &declaration.package)?;
+    validate_durable_source_owner(inventory, root, declaration, package)?;
+    validate_supplemental_targets(package, declaration)
 }
 
 fn validate_durable_source_owner(
     inventory: &Inventory,
     root: &Path,
     declaration: &DurableSourceSelection,
+    owner_package: &PackageInventory,
 ) -> Result<(), WorkspaceTestError> {
-    let owner_package = declared_package(inventory, declaration.owner.package)?;
-    let owner = declared_target(owner_package, declaration.owner)?;
-    let absolute = root.join(declaration.source);
+    let owner = owner_package
+        .declared_targets
+        .iter()
+        .find(|target| target_is_library(target) && target.name == declaration.library)
+        .ok_or_else(|| {
+            WorkspaceTestError::new(format!(
+                "durable source registry names unknown Cargo library {}::{}",
+                owner_package.name, declaration.library
+            ))
+        })?;
+    let absolute = root.join(&declaration.source);
     validate_durable_owner_claim(inventory, declaration, owner_package, owner, &absolute)?;
     validate_durable_owner_provenance(declaration, owner_package, owner, &absolute)
 }
@@ -718,7 +702,7 @@ fn validate_durable_owner_claim(
     owner: &TargetIdentity,
     absolute: &Path,
 ) -> Result<(), WorkspaceTestError> {
-    let claims = source_claims(inventory, declaration.source, absolute);
+    let claims = source_claims(inventory, &declaration.source, absolute);
     let [claim] = claims.as_slice() else {
         return Err(WorkspaceTestError::new(format!(
             "durable source {:?} must have exactly one Cargo source-provenance owner, found {}",
@@ -734,9 +718,10 @@ fn validate_durable_owner_claim(
         return Ok(());
     }
     Err(WorkspaceTestError::new(format!(
-        "durable source {:?} is not owned exclusively by declared target {}",
+        "durable source {:?} is not owned exclusively by declared target {}::{}",
         declaration.source,
-        declaration.owner.display(),
+        owner_package.name,
+        owner.display()
     )))
 }
 
@@ -752,9 +737,10 @@ fn validate_durable_owner_provenance(
         .find(|declared| declared.path == absolute)
     else {
         return Err(WorkspaceTestError::new(format!(
-            "durable source {:?} has no declared module provenance in {}",
+            "durable source {:?} has no declared module provenance in {}::{}",
             declaration.source,
-            declaration.owner.display(),
+            owner_package.name,
+            owner.display()
         )));
     };
     let public_module = !provenance.test_only
@@ -762,43 +748,36 @@ fn validate_durable_owner_provenance(
         && provenance
             .origins
             .contains(&DeclaredPathSourceOrigin::Module);
-    if target_is_library(owner) && owner_package.targets.contains(owner) && public_module {
+    if owner_package.targets.contains(owner) && public_module {
         return Ok(());
     }
     Err(WorkspaceTestError::new(format!(
-        "durable source {:?} must be a non-test-only public module of test-enabled library target {}",
+        "durable source {:?} must be a non-test-only public module of test-enabled library target {}::{}",
         declaration.source,
-        declaration.owner.display(),
+        owner_package.name,
+        owner.display()
     )))
 }
 
 fn validate_supplemental_targets(
-    inventory: &Inventory,
+    package: &PackageInventory,
     declaration: &DurableSourceSelection,
 ) -> Result<(), WorkspaceTestError> {
     let mut supplemental = BTreeSet::new();
-    for target in declaration.supplemental {
-        if target.package != declaration.owner.package {
+    for target in &declaration.supplemental {
+        if !supplemental.insert(target) {
             return Err(WorkspaceTestError::new(format!(
-                "durable source {:?} supplemental target {} is outside its owner package; downstream contracts must come from public source provenance",
-                declaration.source,
-                target.display(),
+                "durable source {:?} repeats supplemental target {}::{}:{}",
+                declaration.source, package.name, target.kind, target.name
             )));
         }
-        if !supplemental.insert(*target) {
-            return Err(WorkspaceTestError::new(format!(
-                "durable source {:?} repeats supplemental target {}",
-                declaration.source,
-                target.display(),
-            )));
-        }
-        let package = declared_package(inventory, target.package)?;
-        let resolved = declared_target(package, *target)?;
+        let resolved = declared_target(package, &target.kind, &target.name)?;
         if !package.targets.contains(resolved) {
             return Err(WorkspaceTestError::new(format!(
-                "durable source {:?} supplemental target {} is not test-enabled",
+                "durable source {:?} supplemental target {}::{} is not test-enabled",
                 declaration.source,
-                target.display(),
+                package.name,
+                resolved.display()
             )));
         }
     }
@@ -826,18 +805,19 @@ fn declared_package<'a>(
     Ok(package)
 }
 
-fn declared_target(
-    package: &PackageInventory,
-    declaration: DeclaredTestTarget,
-) -> Result<&TargetIdentity, WorkspaceTestError> {
+fn declared_target<'a>(
+    package: &'a PackageInventory,
+    kind: &str,
+    name: &str,
+) -> Result<&'a TargetIdentity, WorkspaceTestError> {
     package
         .declared_targets
         .iter()
-        .find(|target| target.kind == declaration.kind && target.name == declaration.name)
+        .find(|target| target.kind == kind && target.name == name)
         .ok_or_else(|| {
             WorkspaceTestError::new(format!(
-                "durable source registry names unknown Cargo target {}",
-                declaration.display(),
+                "durable source registry names unknown Cargo target {}::{kind}:{name}",
+                package.name
             ))
         })
 }
@@ -848,17 +828,18 @@ fn select_durable_source_proofs(
     tests: &mut BTreeSet<String>,
     edges: &mut BTreeSet<crate::TestSelectionEdge>,
 ) -> Result<(), WorkspaceTestError> {
-    let Some(declaration) = DURABLE_SOURCE_SELECTIONS
+    let Some(declaration) = inventory
+        .durable_sources
         .iter()
         .find(|declaration| declaration.source == changed)
     else {
         return Ok(());
     };
-    let package = declared_package(inventory, declaration.owner.package)?;
+    let package = declared_package(inventory, &declaration.package)?;
     let targets = declaration
         .supplemental
         .iter()
-        .map(|target| declared_target(package, *target))
+        .map(|target| declared_target(package, &target.kind, &target.name))
         .collect::<Result<Vec<_>, _>>()?;
     select_targets(package, targets, changed, tests, edges)
 }

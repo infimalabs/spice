@@ -170,6 +170,8 @@ pub(super) struct Metadata {
     pub(super) workspace_members: Vec<String>,
     pub(super) resolve: Option<MetadataResolve>,
     #[serde(default)]
+    metadata: serde_json::Value,
+    #[serde(default)]
     pub(super) target_directory: PathBuf,
     #[serde(default)]
     pub(super) build_directory: PathBuf,
@@ -320,6 +322,7 @@ pub(super) struct ResolvedCompileTimeTarget {
 #[derive(Clone, Debug)]
 pub(super) struct Inventory {
     pub(super) packages: Vec<PackageInventory>,
+    pub(super) durable_sources: Vec<super::selection::DurableSourceSelection>,
     pub(super) moved_package_roots: BTreeMap<PathBuf, String>,
     pub(super) resolution: CargoResolution,
     pub(super) binary_outputs: Vec<BinaryOutput>,
@@ -676,6 +679,7 @@ impl Inventory {
             .collect();
         Ok(Self {
             packages,
+            durable_sources: Vec::new(),
             resolution: self.resolution.clone(),
             binary_outputs,
             moved_package_roots: self.moved_package_roots.clone(),
@@ -901,6 +905,7 @@ pub(super) fn inventory_from_metadata(
     validate_workspace_dependencies(&packages, root)?;
     Ok(Inventory {
         packages,
+        durable_sources: super::selection::durable_source_registry(&metadata.metadata)?,
         resolution,
         binary_outputs,
         moved_package_roots: BTreeMap::new(),
@@ -1147,6 +1152,7 @@ mod declared_source_tests {
                 targets: vec![target],
                 data_roots: Vec::new(),
             }],
+            durable_sources: Vec::new(),
             moved_package_roots: BTreeMap::new(),
             resolution: CargoResolution::default(),
             binary_outputs: Vec::new(),
@@ -1199,6 +1205,7 @@ mod declared_source_tests {
     fn inventory(root: &Path, packages: Vec<PackageInventory>) -> Inventory {
         Inventory {
             packages,
+            durable_sources: Vec::new(),
             resolution: CargoResolution::default(),
             moved_package_roots: BTreeMap::new(),
             binary_outputs: Vec::new(),
