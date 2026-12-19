@@ -24,33 +24,6 @@ use wire::CanonicalUuid;
 /// a browser carrying hundreds of voices still yields one readable sentence.
 const MAX_OFFERED_VOICES: usize = 8;
 
-const LOCALE_PREFERENCES_STORAGE: &str = "spice:speech-locales:v1";
-
-fn locale_storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
-
-pub(crate) fn locale_preferences() -> String {
-    locale_storage()
-        .and_then(|storage| storage.get_item(LOCALE_PREFERENCES_STORAGE).ok().flatten())
-        .unwrap_or_default()
-}
-
-pub(crate) fn save_locale_preferences(value: &str) -> Result<(), &'static str> {
-    let value = value.trim();
-    if !voice_spread::valid_locale_preferences(value) {
-        return Err("Use comma-separated locales, for example en-US, en-GB, en-AU.");
-    }
-    let storage =
-        locale_storage().ok_or("This browser does not allow saving speech preferences.")?;
-    let result = if value.is_empty() {
-        storage.remove_item(LOCALE_PREFERENCES_STORAGE)
-    } else {
-        storage.set_item(LOCALE_PREFERENCES_STORAGE, value)
-    };
-    result.map_err(|_| "The browser could not save speech preferences.")
-}
-
 /// What the browser did with one system-speech request.
 pub enum SystemStart {
     /// The shell utterance or browser utterance chain is queued. `notice` is
@@ -257,10 +230,9 @@ impl Controller {
     /// A [`VoiceRequest::Listed`] request speaks with the first candidate this
     /// page publishes, which stays the agent's voice for the rest of the
     /// page. A [`VoiceRequest::Spread`] request speaks with the member's slot
-    /// among the published voices sharing the chosen language, premium first,
-    /// so desktop teammates sound different; the first step down from premium
-    /// on a page is reported as the start's notice. Apple mobile callers and
-    /// [`VoiceRequest::Default`] speak with the device's default voice.
+    /// among the published voices sharing the chosen language, so teammates
+    /// sound different. A premium shortage on a Mac is reported once. Apple
+    /// mobile callers and [`VoiceRequest::Default`] use the device default.
     ///
     /// A synthesizer publishes its voice list asynchronously: on a fresh page
     /// the list is empty until the engine has enumerated the installed voices
@@ -437,9 +409,8 @@ impl Drop for Controller {
     }
 }
 
-/// The member's slot among the published voices sharing the chosen language,
-/// premium first, with the gap when the pool sits below premium. A language
-/// with no published voice yields `None`: the device default speaks.
+/// The member's slot among the published voices sharing the chosen language.
+/// A language with no published voice yields `None`: the device default speaks.
 fn spread_voice(
     offered: &[Voice],
     teams: &[(CanonicalUuid, Vec<CanonicalUuid>)],
@@ -458,7 +429,6 @@ fn spread_voice(
         language.as_deref(),
         premium_expected,
         largest_team,
-        &locale_preferences(),
     );
     let voice = voice_spread::voice_slot(teams, member, spread.pool.len())
         .map(|slot| offered[spread.pool[slot]].clone());
