@@ -18,56 +18,6 @@ pub(super) struct Context<'a> {
     pub(super) team_controls: &'a UseReducerHandle<TeamControls>,
 }
 
-#[function_component]
-pub(super) fn SpeechSettings() -> Html {
-    let locales = use_state(crate::speech::locale_preferences);
-    let status = use_state(|| "");
-    let oninput = {
-        let locales = locales.clone();
-        let status = status.clone();
-        Callback::from(move |event: InputEvent| {
-            locales.set(
-                event
-                    .target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
-            status.set("");
-        })
-    };
-    let onsubmit = {
-        let locales = locales.clone();
-        let status = status.clone();
-        Callback::from(move |event: SubmitEvent| {
-            event.prevent_default();
-            status.set(
-                crate::speech::save_locale_preferences(&locales)
-                    .map_or_else(|error| error, |()| "Saved for this browser."),
-            );
-        })
-    };
-    html! {
-        <section class="app-sheet-section" aria-labelledby="spice-speech-heading">
-            <div class="section-heading">
-                <h2 id="spice-speech-heading">{"Speech"}</h2>
-            </div>
-            <form {onsubmit}>
-                <label for="spice-speech-locales">{"Preferred voice locales, in order"}</label>
-                <div class="app-control-rail">
-                    <input id="spice-speech-locales" type="text" {oninput}
-                        value={(*locales).clone()} maxlength={crate::voice_spread::LOCALE_PREFERENCES_LIMIT.to_string()}
-                        placeholder="en-US, en-GB, en-AU" aria-describedby="spice-speech-hint"
-                        autocapitalize="off" spellcheck="false" />
-                    <button type="submit">{"Save speech preferences"}</button>
-                </div>
-                <p id="spice-speech-hint" class="section-count">
-                    {"Leave blank for automatic order. Other locales can still give teammates distinct voices."}
-                </p>
-                <output class="section-count" role="status">{*status}</output>
-            </form>
-        </section>
-    }
-}
-
 /// The team roster: each team a card named for its member zero, its agents as
 /// full-width status slots, then Unassigned Agents.
 pub(super) fn render_arrangement(
