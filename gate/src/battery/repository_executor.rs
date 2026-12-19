@@ -1020,19 +1020,37 @@ mod tests {
     #[test]
     fn magic_numbers_charge_edits_and_copies_but_not_inherited_move_literals() {
         use crate::metrics::EvidenceState;
-        use crate::test_repository::{Fixture, commit, stage_all};
+        use crate::test_repository::{
+            Fixture, commit, create_linked_worktree, remove_linked_worktree, stage_all,
+        };
 
         let fixture = Fixture::repository("magic-numbers-rename");
         let exact = "fn length(value: u32) -> bool { value > 12001 }\n";
         let edited = "fn range(value: u32) -> bool {\n    value > 24001\n}\n";
         let copied = "fn width(value: u32) -> bool { value > 36001 }\n";
+        let merged = "fn limit(value: u32) -> bool {\n    let limit = value;\n    let checked = limit;\n    checked.is_power_of_two()\n        && checked > 60001\n}\n";
+        let parent_destination = merged.replace(
+            "checked > 60001",
+            "checked > 60001\n        && checked < 60002",
+        );
         fixture.write("before/length.rs", exact);
         fixture.write("before/range", edited);
         fixture.write("before/width.rs", copied);
+        fixture.write("before/limit.rs", merged);
         stage_all(fixture.path());
         commit(fixture.path(), "pre-existing comparisons");
+        let other = fixture.join("other");
+        create_linked_worktree(fixture.path(), &other, "other");
+        std::fs::remove_file(other.join("before/limit.rs")).expect("move on the other parent");
+        std::fs::create_dir(other.join("after")).expect("create the other parent's destination");
+        std::fs::write(other.join("after/limit.rs"), &parent_destination)
+            .expect("write the other parent's destination");
+        stage_all(&other);
+        let parent = commit(&other, "move and narrow the limit");
+        remove_linked_worktree(fixture.path(), &other);
+        fixture.write(".git/MERGE_HEAD", format!("{parent}\n"));
 
-        for path in ["before/length.rs", "before/range"] {
+        for path in ["before/length.rs", "before/limit.rs", "before/range"] {
             std::fs::remove_file(fixture.join(path)).expect("move the source");
         }
         fixture.write("after/length.rs", exact);
@@ -1040,12 +1058,23 @@ mod tests {
             "after/range.rs",
             edited.replace("value > 24001", "value > 24001\n        && value < 48001"),
         );
+        fixture.write(
+            "after/limit.rs",
+            parent_destination.replace(
+                "checked < 60002",
+                "checked < 60002\n        && checked != 60003",
+            ),
+        );
         fixture.write("after/width.rs", copied);
         stage_all(fixture.path());
 
         let selected =
             RepositorySelection::capture(fixture.path(), &Selector::staged(), InputMode::Generic)
                 .expect("select staged moves");
+        assert_eq!(
+            selected.tree.renames().destination("before/limit.rs"),
+            "after/limit.rs"
+        );
         let rim = RimCapture::new(fixture.path(), None, []).expect("capture the rim");
         let baselines = capture_baselines(&selected.tree, &selected.contract, &rim, None);
         let latches = JudgedLatches::default();
@@ -1073,6 +1102,7 @@ mod tests {
             measured,
             [
                 (&Path("after/length.rs".into()), 0),
+                (&Path("after/limit.rs".into()), 1),
                 (&Path("after/range.rs".into()), 1),
                 (&Path("after/width.rs".into()), 1),
                 (&Path("before/width.rs".into()), 0),
