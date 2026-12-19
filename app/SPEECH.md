@@ -24,19 +24,18 @@ worktree. The first published name wins and stays selected for the page. If
 none is published, playback refuses and names available voices.
 
 Without names, Apple mobile browsers and speakers outside the roster use the
-device default. Other browsers spread roster agents across the published
-default's language, or the browser's language when there is no single marked
-default. If there is no eligible voice for that language, the device default
-speaks.
+device default. Other browsers use a sole published default's language, or
+the browser's language if multiple voices or none are marked as defaults.
+If there is no eligible voice for that language, the device default speaks.
 
-The default gets the first slot when the browser identifies it. For English,
-the pool gives US, UK, and Australian voices one slot each before filling the
-rest. A default from one of those regions already covers that slot. Then more
-voices from those regions come before other English voices. Within a region,
-premium, enhanced, and other local voices precede remote ones. ISO 639-1 and
-ISO 639-3 compare equally: `en-US` and Firefox Android's `eng-US-f000` are
-both US English. Firefox on Android reports locale profiles, not individual
-speakers.
+The first slot goes to an unambiguous default in the chosen language. For
+English, the pool gives US, UK, and Australian voices one slot each before
+filling the rest. A default from one of those regions already covers that
+slot. Then more voices from those regions come before other English voices.
+Within a region, premium, enhanced, and other local voices precede remote
+ones. ISO 639-1 and ISO 639-3 compare equally: `en-US` and Firefox Android's
+`eng-US-f000` are both US English. Firefox on Android reports locale
+profiles, not individual speakers.
 
 Teammates take distinct voices until the pool runs out. macOS novelty voices
 never enter. If macOS publishes too few premium voices, a notice names the
