@@ -7,7 +7,7 @@
 //! the whole family — spends four declared measurements to say one thing about
 //! whichever of them is least ready.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::baseline::{BaselineCapture, CommittedTexts, FileShapeAuthorship, selects};
@@ -24,7 +24,7 @@ use crate::input::Contract;
 use crate::jurisdiction::{Entry, Jurisdiction, Shape};
 use crate::manifest::GateId;
 use crate::policy::{PathPattern, PolicyContext};
-use crate::state::{BoundDecision, JudgedLatches, LatchObservation};
+use crate::state::{BoundDecision, JudgedLatches, LatchObservation, RenameMap};
 use crate::tree::SelectedTree;
 
 mod bounds;
@@ -48,6 +48,7 @@ use bounds::{bounded_row, routine_evidence};
 #[derive(Debug)]
 pub struct MetricSource<'a> {
     root: &'a Path,
+    renames: &'a RenameMap,
     jurisdiction: Jurisdiction,
     contract: &'a Contract,
     baselines: &'a BaselineCapture,
@@ -101,6 +102,7 @@ impl<'a> MetricSource<'a> {
             .map_err(|error| MetricAcquisitionError::Source(format!("metric walk: {error}")))?;
         Ok(Self {
             root: tree.root(),
+            renames: tree.renames(),
             jurisdiction,
             contract,
             baselines,
@@ -680,12 +682,17 @@ fn magic_metrics(
         .document()
         .file_classes()
         .magic();
+    let predecessors: BTreeMap<_, _> = source
+        .renames
+        .pairs()
+        .map(|(old, new)| (new, old))
+        .collect();
     let mut metrics = Vec::new();
     for path in source.measurable() {
         if !selects(path, suffixes) {
             continue;
         }
-        let state = magic_state(source, path, baselines);
+        let state = magic_state(source, path, predecessors.get(path).copied(), baselines);
         let key = MetricKey::path(path).map_err(MetricAcquisitionError::Evidence)?;
         metrics.push(
             MetricEvidence::new(MetricId::MagicNumberRegressions, key, state)
@@ -900,17 +907,20 @@ fn not_applicable_magic() -> Result<Vec<MetricEvidence>, MetricAcquisitionError>
 /// mint skip provenance over it. Of the two, only the class refusal outranks a
 /// measurement.
 ///
-/// A path no parent or pending merge base carries is measured against explicit
-/// empty text. That is the only committed content a newly added file can have
-/// replaced, and it keeps new supported sources inside the same zero-regression
-/// policy as changed sources: a file born without comparison-adjacent literals
-/// passes, while one born with them reports its exact path and count.
+/// A staged rename compares against its captured HEAD predecessor. A genuinely
+/// new path with no parent, merge base, or predecessor uses empty text, so an
+/// added file (including a copy) still owes the zero-regression check.
 ///
 /// The current text is read before the baseline is asked for, because which
 /// parent answers depends on it: a merge is measured against the parent holding
 /// this file verbatim when one does. A file that cannot be read has no current
 /// side either, so it reports that rather than an absence it never established.
-fn magic_state(source: &MetricSource<'_>, path: &str, baselines: &CommittedTexts) -> EvidenceState {
+fn magic_state(
+    source: &MetricSource<'_>,
+    path: &str,
+    predecessor: Option<&str>,
+    baselines: &CommittedTexts,
+) -> EvidenceState {
     if let Err(unreadable) = admit_magic_source(path) {
         return unreadable.into_evidence_state();
     }
@@ -922,7 +932,11 @@ fn magic_state(source: &MetricSource<'_>, path: &str, baselines: &CommittedTexts
             };
         }
     };
-    let baseline = baselines.baseline(path, current.as_bytes()).unwrap_or("");
+    let baseline = match predecessor {
+        Some(old) => baselines.moved_baseline(path, old, current.as_bytes()),
+        None => baselines.baseline(path, current.as_bytes()),
+    }
+    .unwrap_or("");
     let resolved = match resolve_magic_metric(
         source.contract.rule_policy(),
         &PolicyContext::new().with_path(path),

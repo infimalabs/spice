@@ -22,7 +22,7 @@ use crate::hygiene::{
 use crate::input::Contract;
 use crate::metrics::{
     BaselineCapture, MetricSource, STRUCTURAL_ARMS, acquire_metric_arm_with_bounds,
-    acquire_metrics_with_bounds,
+    acquire_metrics_with_bounds, selects,
 };
 use crate::state::{BoundDecision, JudgedLatches, LatchObservation};
 use crate::toolchain::{
@@ -114,7 +114,7 @@ impl RepositorySelection {
             .refresh_staged_seal()
             .map_err(|error| BatteryError::new(error.to_string()))?;
         let baselines = Arc::new(capture_baselines(
-            self.tree.repository(),
+            &self.tree,
             &self.contract,
             rim,
             core.clean_merge_tree(),
@@ -697,7 +697,7 @@ fn capture_core(
 }
 
 fn capture_baselines(
-    repository: &Path,
+    tree: &SelectedTree,
     contract: &Contract,
     rim: &RimCapture,
     clean_merge_tree: Option<(&str, &str, &str, &Path)>,
@@ -714,7 +714,13 @@ fn capture_baselines(
     );
     suffixes.sort();
     suffixes.dedup();
-    BaselineCapture::capture_with_paths(repository, &suffixes, rim.changes(), clean_merge_tree)
+    let predecessors = tree
+        .renames()
+        .pairs()
+        .filter(|(_, new)| selects(new, classes.magic()))
+        .map(|(old, _)| old);
+    let paths = rim.changes().iter().map(String::as_str).chain(predecessors);
+    BaselineCapture::capture_with_paths(tree.repository(), &suffixes, paths, clean_merge_tree)
 }
 
 /// Acquire the complete structural family and retain every bound it decided.
@@ -1010,6 +1016,69 @@ const fn family_index(family: ArmFamily) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn magic_numbers_charge_edits_and_copies_but_not_inherited_move_literals() {
+        use crate::metrics::EvidenceState;
+        use crate::test_repository::{Fixture, commit, stage_all};
+
+        let fixture = Fixture::repository("magic-numbers-rename");
+        let exact = "fn length(value: u32) -> bool { value > 12001 }\n";
+        let edited = "fn range(value: u32) -> bool {\n    value > 24001\n}\n";
+        let copied = "fn width(value: u32) -> bool { value > 36001 }\n";
+        fixture.write("before/length.rs", exact);
+        fixture.write("before/range", edited);
+        fixture.write("before/width.rs", copied);
+        stage_all(fixture.path());
+        commit(fixture.path(), "pre-existing comparisons");
+
+        for path in ["before/length.rs", "before/range"] {
+            std::fs::remove_file(fixture.join(path)).expect("move the source");
+        }
+        fixture.write("after/length.rs", exact);
+        fixture.write(
+            "after/range.rs",
+            edited.replace("value > 24001", "value > 24001\n        && value < 48001"),
+        );
+        fixture.write("after/width.rs", copied);
+        stage_all(fixture.path());
+
+        let selected =
+            RepositorySelection::capture(fixture.path(), &Selector::staged(), InputMode::Generic)
+                .expect("select staged moves");
+        let rim = RimCapture::new(fixture.path(), None, []).expect("capture the rim");
+        let baselines = capture_baselines(&selected.tree, &selected.contract, &rim, None);
+        let latches = JudgedLatches::default();
+        let source = MetricSource::capture(
+            &selected.tree,
+            &selected.contract,
+            &baselines,
+            &ActorCapture::Absent,
+            &latches,
+        )
+        .expect("capture staged metric sources");
+        let (evidence, _, _) =
+            acquire_metric_arm_with_bounds(&source, GateId::MagicNumbers).into_parts();
+        let evidence = evidence.expect("acquire magic-number evidence");
+        let measured: Vec<_> = evidence
+            .metrics()
+            .iter()
+            .map(|metric| match metric.state() {
+                EvidenceState::Measured { measurement } => (metric.key(), measurement.value()),
+                state => panic!("expected a comparison, got {state:?}"),
+            })
+            .collect();
+        use crate::metrics::MetricKey::Path;
+        assert_eq!(
+            measured,
+            [
+                (&Path("after/length.rs".into()), 0),
+                (&Path("after/range.rs".into()), 1),
+                (&Path("after/width.rs".into()), 1),
+                (&Path("before/width.rs".into()), 0),
+            ]
+        );
+    }
 
     #[test]
     fn repository_source_validation_includes_merge_control_authority() {
