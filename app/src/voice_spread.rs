@@ -32,6 +32,13 @@ pub struct OfferedVoice<'a> {
     pub default: bool,
 }
 
+impl OfferedVoice<'_> {
+    /// A browser can reuse a display name or a URI across locale profiles.
+    fn identity(&self) -> (&str, &str) {
+        (self.uri, self.lang)
+    }
+}
+
 /// Browser-level policy for one system-speech request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoicePolicy {
@@ -178,12 +185,12 @@ pub struct Spread {
 
 /// The spread pool over `offered`.
 ///
-/// Choose the published default's language, or the browser's when no single
-/// voice is marked default. In English, give US, UK, and Australian voices
-/// one distinct slot each before filling the remaining slots. Within a
-/// region use premium, enhanced, other local, then remote voices.
+/// Use a sole published default, or select the default within the browser's
+/// language when more than one voice is marked default. In English, give US,
+/// UK, and Australian voices one slot each before filling the remaining
+/// slots. Within a region use premium, enhanced, other local, then remote.
 /// ISO 639-1 and ISO 639-3 primary languages compare canonically. Mac novelty
-/// voices never enter and a name published twice enters once.
+/// voices never enter and the same voice profile enters once.
 #[must_use]
 pub fn pool(
     offered: &[OfferedVoice<'_>],
@@ -191,16 +198,7 @@ pub fn pool(
     premium_expected: bool,
     largest_team: usize,
 ) -> Spread {
-    // Some engines mark many voices as default. They do not identify the
-    // device's actual default, so don't promote an arbitrary one.
-    let mut defaults = offered
-        .iter()
-        .enumerate()
-        .filter(|(_, voice)| voice.default && !is_novelty(voice));
-    let default = defaults
-        .next()
-        .filter(|_| defaults.next().is_none())
-        .map(|(index, _)| index);
+    let default = default_voice(offered, device_language);
     let Some(language) = default
         .map(|index| offered[index].lang)
         .or(device_language)
@@ -231,6 +229,24 @@ pub fn pool(
     Spread { pool, tier, gap }
 }
 
+fn default_voice(offered: &[OfferedVoice<'_>], device_language: Option<&str>) -> Option<usize> {
+    let defaults = offered
+        .iter()
+        .enumerate()
+        .filter(|(_, voice)| voice.default && !is_novelty(voice));
+    let mut all = defaults.clone();
+    let (first, voice) = all.next()?;
+    if all.all(|(_, other)| other.identity() == voice.identity()) {
+        return Some(first);
+    }
+    let language = device_language?;
+    let mut matching = defaults.filter(|(_, voice)| same_primary_language(voice.lang, language));
+    let (index, voice) = matching.next()?;
+    matching
+        .all(|(_, other)| other.identity() == voice.identity())
+        .then_some(index)
+}
+
 fn premium_gap(
     offered: &[OfferedVoice<'_>],
     language: String,
@@ -241,7 +257,7 @@ fn premium_gap(
     let matching = premium
         .clone()
         .filter(|voice| same_primary_language(voice.lang, &language))
-        .map(|voice| voice.name)
+        .map(OfferedVoice::identity)
         .collect::<BTreeSet<_>>();
     (matching.len() < needed).then(|| PremiumGap::NoPremium {
         language,
@@ -281,7 +297,7 @@ fn ranked_pool(
                 region.unwrap_or(ENGLISH_REGIONS.len()),
                 voice_tier(voice),
                 voice.name,
-                voice.uri,
+                voice.identity(),
                 index,
             )
         })
@@ -292,23 +308,28 @@ fn ranked_pool(
         pool.push(default);
     }
     let default_region = default.and_then(|index| english_region(offered[index].lang));
+    let selected = |pool: &[usize], identity| {
+        pool.iter()
+            .any(|&index| offered[index].identity() == identity)
+    };
     if language == "en" {
         for region in (0..ENGLISH_REGIONS.len()).filter(|&region| Some(region) != default_region) {
             if pool.len() == needed {
                 return pool;
             }
-            if let Some(&(_, _, _, _, index)) = ranked.iter().find(|&&(rank, _, name, _, _)| {
-                rank == region && !pool.iter().any(|&selected| offered[selected].name == name)
-            }) {
+            if let Some(&(_, _, _, _, index)) = ranked
+                .iter()
+                .find(|&&(rank, _, _, identity, _)| rank == region && !selected(&pool, identity))
+            {
                 pool.push(index);
             }
         }
     }
-    for (_, _, name, _, index) in ranked {
+    for (_, _, _, identity, index) in ranked {
         if pool.len() == needed {
             break;
         }
-        if !pool.iter().any(|&selected| offered[selected].name == name) {
+        if !selected(&pool, identity) {
             pool.push(index);
         }
     }
@@ -646,23 +667,19 @@ mod tests {
 
     #[test]
     fn a_single_published_default_sets_the_spoken_language() {
+        let daniel = safari(
+            "Daniel",
+            "com.apple.voice.premium.en_GB.Daniel",
+            "en_GB",
+            false,
+        );
         let offered = [
             chromium("Samantha", "en-US", false),
             chromium("Zoe (Premium)", "en-US", true),
             chromium("Ava (Enhanced)", "en-US", false),
             chromium("Kyoko (Premium)", "ja-JP", false),
-            safari(
-                "Daniel",
-                "com.apple.voice.premium.en_GB.Daniel",
-                "en_GB",
-                false,
-            ),
-            safari(
-                "Daniel",
-                "com.apple.voice.premium.en-GB.Daniel",
-                "en-GB",
-                false,
-            ),
+            daniel,
+            daniel,
             safari(
                 "Karen",
                 "com.apple.voice.compact.en-AU.Karen",
@@ -858,21 +875,25 @@ mod tests {
     fn android_default_and_preferred_regions_precede_other_english_voices() {
         let voice = |name, lang| OfferedVoice {
             name,
-            uri: name,
+            uri: lang,
             lang,
             local: false,
             default: false,
         };
         let android = [
-            voice("English United States", "eng-US-f000"),
-            voice("English United Kingdom", "eng-GB-f001"),
+            voice("English", "eng-US-f000"),
+            voice("English", "eng-GB-f001"),
             voice("English Australia", "eng-AU-f002"),
             voice("English India", "eng-IN-f000"),
             OfferedVoice {
                 default: true,
                 ..voice("English Canada", "eng-CA-f000")
             },
-            voice("Deutsch", "deu-DE-f000"),
+            OfferedVoice {
+                default: true,
+                ..voice("Deutsch", "deu-DE-f000")
+            },
+            voice("English", "eng-GB-f001"),
         ];
         assert_eq!(pool(&android, Some("en-US"), false, 4).pool, [4, 0, 1, 2]);
         assert_eq!(
@@ -886,17 +907,17 @@ mod tests {
             .iter()
             .map(|member| {
                 let slot = voice_slot(&teams, *member, spread.pool.len()).expect("voice slot");
-                android[spread.pool[slot]].name
+                android[spread.pool[slot]].lang
             })
             .collect();
         assert_eq!(
             heard[..5],
             [
-                "English Canada",
-                "English United States",
-                "English United Kingdom",
-                "English Australia",
-                "English India",
+                "eng-CA-f000",
+                "eng-US-f000",
+                "eng-GB-f001",
+                "eng-AU-f002",
+                "eng-IN-f000",
             ]
         );
         assert!(heard[..5].contains(&heard[5]));
