@@ -47,8 +47,9 @@ A differential measure fails only on regression: a repository may be
 imperfect, never worse. A binary integrity rule or an explicit zero ceiling
 stays zero; no policy value turns it into an allowance.
 
-The magic-number check compares staged moves with their old paths, applies the
-destination's rules, and still checks new literals. A copy is a new file.
+The magic-number check compares a staged move with its old path unless a merge
+parent already carries the destination. It applies the destination's rules and
+still checks new literals. A copy is a new file.
 
 Repository-document Markdown budgets add one implicit depth tier when any
 directory component is `doc`, `docs`, `document`, `documents`, `documentation`,

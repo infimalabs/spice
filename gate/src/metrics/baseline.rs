@@ -185,39 +185,35 @@ impl CommittedTexts {
     /// happens to hold nothing.
     #[must_use]
     pub fn baseline(&self, path: &str, current: &[u8]) -> Option<&str> {
-        self.baseline_entry(path, current)
+        self.baseline_entry(path, current, None)
             .map(|committed| committed.text.as_str())
     }
 
-    /// A staged rename names a predecessor in HEAD, not in the other parents.
-    /// An exact file already carried by a merge parent still takes precedence.
+    /// Use the staged HEAD predecessor only when no parent carries the destination.
     pub(super) fn moved_baseline(
         &self,
         path: &str,
         predecessor: &str,
         current: &[u8],
     ) -> Option<&str> {
-        let Some(from_head) = self.parents.first().and_then(|head| head.get(predecessor)) else {
-            return self.baseline(path, current);
-        };
-        let baseline = self
-            .parents
-            .iter()
-            .filter_map(|parent| parent.get(path))
-            .find(|text| text.bytes == current)
-            .unwrap_or(from_head);
-        Some(baseline.text.as_str())
+        self.baseline_entry(path, current, Some(predecessor))
+            .map(|committed| committed.text.as_str())
     }
 
     /// The lossless committed bytes selected by the same ancestry rule as
     /// [`Self::baseline`].
     #[must_use]
     fn baseline_bytes(&self, path: &str, current: &[u8]) -> Option<&[u8]> {
-        self.baseline_entry(path, current)
+        self.baseline_entry(path, current, None)
             .map(|committed| committed.bytes.as_slice())
     }
 
-    fn baseline_entry(&self, path: &str, current: &[u8]) -> Option<&CommittedText> {
+    fn baseline_entry(
+        &self,
+        path: &str,
+        current: &[u8],
+        predecessor: Option<&str>,
+    ) -> Option<&CommittedText> {
         let mut nearest = None;
         for texts in &self.parents {
             let Some(committed) = texts.get(path) else {
@@ -228,7 +224,9 @@ impl CommittedTexts {
             }
             nearest = nearest.or(Some(committed));
         }
-        nearest.or_else(|| self.merge_base.as_ref()?.get(path))
+        nearest
+            .or_else(|| self.parents.first()?.get(predecessor?))
+            .or_else(|| self.merge_base.as_ref()?.get(path))
     }
 
     /// The commit these texts were read from, absent on an unborn `HEAD`.

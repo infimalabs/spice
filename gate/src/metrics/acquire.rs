@@ -907,9 +907,9 @@ fn not_applicable_magic() -> Result<Vec<MetricEvidence>, MetricAcquisitionError>
 /// mint skip provenance over it. Of the two, only the class refusal outranks a
 /// measurement.
 ///
-/// A staged rename compares against its captured HEAD predecessor. A genuinely
-/// new path with no parent, merge base, or predecessor uses empty text, so an
-/// added file (including a copy) still owes the zero-regression check.
+/// A staged rename uses its captured HEAD predecessor if no parent carries the
+/// destination. A genuinely new path with no parent, predecessor, or merge base
+/// uses empty text, so an added copy still owes the zero-regression check.
 ///
 /// The current text is read before the baseline is asked for, because which
 /// parent answers depends on it: a merge is measured against the parent holding
