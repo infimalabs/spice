@@ -2,13 +2,12 @@
 //! configured.
 //!
 //! Apple mobile browsers instead use the device default: iOS and iPadOS do not
-//! publish the macOS tier metadata this pool reads. The assignment reads only
-//! the roster and the device's voice list, so every desktop page with the
-//! same roster and voices hears the same agent in the same voice. The pool
-//! prefers voices carrying macOS premium evidence in the chosen language. If
-//! premium voices cannot cover the largest team, it fills the pool with
-//! enhanced, other local, then remote voices until teammates can differ. A
-//! macOS novelty voice never enters. Only when the language has no candidate
+//! publish the macOS tier metadata this pool reads. In the chosen language,
+//! the pool prefers macOS premium voices. Within each quality tier, listener
+//! preferences rank regional and script profiles without excluding voices.
+//! If premium voices cannot cover the largest team, the pool fills with
+//! enhanced, other local, then remote voices until teammates can differ.
+//! A macOS novelty voice never enters. Only when the language has no candidate
 //! does the device default speak. Every step down from premium carries a notice
 //! naming the gap, shown once per page. Teams and their members are visited in
 //! identity order, so reordering a team or the roster changes nothing.
@@ -192,11 +191,12 @@ pub struct Spread {
 /// The spread pool over `offered`.
 ///
 /// The language is that of the default premium voice, then `device_language`.
-/// ISO 639-1 and ISO 639-3 primary language codes compare canonically. Within
-/// that language, premium voices alone form the pool when they cover
-/// `largest_team`; otherwise the pool fills, best tier first, with enhanced,
-/// other local, then remote voices until it covers that team or runs out. A
-/// macOS novelty voice never enters, and a name published twice enters once.
+/// ISO 639-1 and ISO 639-3 primary language codes compare canonically.
+/// Premium voices alone form the pool when they cover `largest_team`;
+/// otherwise the pool fills with enhanced, other local, then remote voices
+/// until it covers that team or runs out. The listener's comma-separated
+/// locale preferences break ties within a quality tier.
+/// A macOS novelty voice never enters, and a name published twice enters once.
 /// With no language known, or no voice in the language, the device default
 /// speaks. A pool below premium carries the gap only when `premium_expected`.
 #[must_use]
@@ -205,6 +205,7 @@ pub fn pool(
     device_language: Option<&str>,
     premium_expected: bool,
     largest_team: usize,
+    locale_preferences: &str,
 ) -> Spread {
     let premium: Vec<usize> = (0..offered.len())
         .filter(|&index| is_premium(&offered[index]))
@@ -242,12 +243,13 @@ pub fn pool(
         };
     };
 
+    let preferences = parse_preferences(locale_preferences).unwrap_or_default();
     let needed = largest_team.max(1);
-    let premium_pool = in_language(offered, &language, is_premium);
+    let premium_pool = in_language(offered, &language, &preferences, is_premium);
     let (pool, tier) = if premium_pool.len() >= needed {
         (premium_pool, Tier::Premium)
     } else {
-        fill_pool(offered, &language, needed)
+        fill_pool(offered, &language, &preferences, needed)
     };
     let gap = (premium_expected && tier != Tier::Premium).then(|| PremiumGap::NoPremium {
         language,
@@ -266,7 +268,12 @@ pub fn pool(
 type TierPredicate = for<'voice> fn(&OfferedVoice<'voice>) -> bool;
 
 /// Fill one team-sized pool in descending quality order.
-fn fill_pool(offered: &[OfferedVoice<'_>], language: &str, needed: usize) -> (Vec<usize>, Tier) {
+fn fill_pool(
+    offered: &[OfferedVoice<'_>],
+    language: &str,
+    preferences: &[Locale<'_>],
+    needed: usize,
+) -> (Vec<usize>, Tier) {
     let tiers: [(Tier, TierPredicate); 4] = [
         (Tier::Premium, is_premium),
         (Tier::Enhanced, is_enhanced),
@@ -276,7 +283,7 @@ fn fill_pool(offered: &[OfferedVoice<'_>], language: &str, needed: usize) -> (Ve
     let mut pool = Vec::with_capacity(needed);
     let mut lowest = Tier::DeviceDefault;
     for (tier, admits) in tiers {
-        let candidates = in_language(offered, language, admits);
+        let candidates = in_language(offered, language, preferences, admits);
         for index in candidates {
             if pool.len() == needed {
                 return (pool, lowest);
@@ -305,10 +312,11 @@ fn is_remote(voice: &OfferedVoice<'_>) -> bool {
     !voice.local && is_candidate(voice)
 }
 
-/// Indices of the voices `admits` accepts that speak `language`, by name.
+/// Eligible voices within one tier, sorted by locale preference then name.
 fn in_language(
     offered: &[OfferedVoice<'_>],
     language: &str,
+    preferences: &[Locale<'_>],
     admits: impl Fn(&OfferedVoice<'_>) -> bool,
 ) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..offered.len())
@@ -316,9 +324,110 @@ fn in_language(
             admits(&offered[index]) && same_primary_language(offered[index].lang, language)
         })
         .collect();
-    indices.sort_by(|&left, &right| offered[left].name.cmp(offered[right].name));
-    indices.dedup_by(|right, left| offered[*left].name == offered[*right].name);
+    if preferences.is_empty() {
+        indices.sort_by_key(|&index| offered[index].name);
+        indices.dedup_by_key(|index| offered[*index].name);
+    } else {
+        indices.sort_by_cached_key(|&index| {
+            let voice = &offered[index];
+            let locale = Locale::from_tag(voice.lang);
+            let rank = preferences
+                .iter()
+                .position(|preference| preference.matches(locale))
+                .unwrap_or(preferences.len());
+            (rank, voice.name)
+        });
+        let mut names = BTreeSet::new();
+        indices.retain(|&index| names.insert(offered[index].name));
+    }
     indices
+}
+
+/// Locale identity, excluding voice-specific variants in browser metadata.
+#[derive(Clone, Copy)]
+struct Locale<'a> {
+    primary: &'a str,
+    script: Option<&'a str>,
+    region: Option<&'a str>,
+}
+
+impl<'a> Locale<'a> {
+    fn from_tag(tag: &'a str) -> Self {
+        let mut subtags = tag.split(['-', '_']).peekable();
+        let primary = subtags.next().unwrap_or_default();
+        let script = subtags.next_if(|value| is_script(value));
+        let region = subtags.next_if(|value| is_region(value));
+        // Firefox Android publishes Java Locale spellings, including a
+        // trailing #Script after the region rather than a leading script.
+        let script = script.or_else(|| {
+            subtags
+                .find_map(|value| value.strip_prefix('#'))
+                .filter(|value| is_script(value))
+        });
+        Self {
+            primary,
+            script,
+            region,
+        }
+    }
+
+    fn matches(self, actual: Self) -> bool {
+        let matches = |wanted: Option<&str>, found: Option<&str>| {
+            wanted
+                .is_none_or(|wanted| found.is_some_and(|found| wanted.eq_ignore_ascii_case(found)))
+        };
+        same_primary_language(self.primary, actual.primary)
+            && matches(self.script, actual.script)
+            && matches(self.region, actual.region)
+    }
+}
+
+fn is_script(value: &str) -> bool {
+    value.len() == 4 && value.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
+fn is_region(value: &str) -> bool {
+    match value.len() {
+        2 => value.bytes().all(|byte| byte.is_ascii_alphabetic()),
+        3 => value.bytes().all(|byte| byte.is_ascii_digit()),
+        _ => false,
+    }
+}
+
+pub(crate) const LOCALE_PREFERENCES_LIMIT: usize = 256;
+
+#[cfg(any(target_arch = "wasm32", rust_analyzer))]
+pub(crate) fn valid_locale_preferences(input: &str) -> bool {
+    parse_preferences(input).is_some()
+}
+
+fn parse_preferences(input: &str) -> Option<Vec<Locale<'_>>> {
+    if input.len() > LOCALE_PREFERENCES_LIMIT {
+        return None;
+    }
+    let input = input.trim();
+    if input.is_empty() {
+        return Some(Vec::new());
+    }
+    input
+        .split(',')
+        .map(|tag| {
+            let mut parts = tag.trim().split('-').peekable();
+            let primary = parts.next()?;
+            if !(2..=8).contains(&primary.len())
+                || !primary.bytes().all(|byte| byte.is_ascii_alphabetic())
+            {
+                return None;
+            }
+            let script = parts.next_if(|value| is_script(value));
+            let region = parts.next_if(|value| is_region(value));
+            parts.next().is_none().then_some(Locale {
+                primary,
+                script,
+                region,
+            })
+        })
+        .collect()
 }
 
 /// Whether two tags name the same canonical primary language.
@@ -331,6 +440,14 @@ fn same_primary_language(left: &str, right: &str) -> bool {
 
 fn iso_language(tag: &str) -> Option<Language> {
     let primary = primary_language_subtag(tag);
+    if !matches!(primary.len(), 2 | 3) {
+        return None;
+    }
+    let mut lower = [0; 3];
+    let slot = &mut lower[..primary.len()];
+    slot.copy_from_slice(primary.as_bytes());
+    slot.make_ascii_lowercase();
+    let primary = std::str::from_utf8(slot).ok()?;
     Language::from_639_1(primary).or_else(|| Language::from_639_3(primary))
 }
 
@@ -533,7 +650,7 @@ mod tests {
             .map(|(_, members)| members.len())
             .max()
             .unwrap();
-        let spread = pool(&offered, Some("en-US"), true, largest);
+        let spread = pool(&offered, Some("en-US"), true, largest, "");
         assert_eq!(spread.tier, Tier::Local);
         let heard = slots(&teams, &members, spread.pool.len())
             .into_iter()
@@ -606,7 +723,7 @@ mod tests {
     }
 
     fn names<'a>(offered: &[OfferedVoice<'a>], language: Option<&str>) -> Vec<&'a str> {
-        let spread = pool(offered, language, true, 1);
+        let spread = pool(offered, language, true, 1, "");
         assert_eq!(spread.tier, Tier::Premium);
         assert_eq!(spread.gap, None, "a premium pool carries no gap");
         spread
@@ -660,7 +777,7 @@ mod tests {
         ];
         assert_eq!(names(&offered, Some("fr")), ["Thomas (Premium)"]);
         assert_eq!(
-            pool(&offered, None, true, 1),
+            pool(&offered, None, true, 1, ""),
             Spread {
                 pool: Vec::new(),
                 tier: Tier::DeviceDefault,
@@ -693,7 +810,7 @@ mod tests {
             substitute,
         };
         assert_eq!(
-            pool(&enhanced, Some("en-US"), true, 2),
+            pool(&enhanced, Some("en-US"), true, 2, ""),
             Spread {
                 pool: vec![2, 1],
                 tier: Tier::Enhanced,
@@ -706,7 +823,7 @@ mod tests {
             chromium("Thomas (Premium)", "fr-FR", false),
         ];
         assert_eq!(
-            pool(&elsewhere, Some("en-US"), true, 2),
+            pool(&elsewhere, Some("en-US"), true, 2, ""),
             Spread {
                 pool: Vec::new(),
                 tier: Tier::DeviceDefault,
@@ -791,7 +908,7 @@ mod tests {
         );
         assert_eq!(system.len(), speaking + 19);
         assert_eq!(
-            pool(&system, Some("en-US"), true, 4),
+            pool(&system, Some("en-US"), true, 4, ""),
             Spread {
                 pool: vec![3, 5, 4, 2],
                 tier: Tier::Local,
@@ -807,7 +924,7 @@ mod tests {
             chromium("Kyoko (Premium)", "ja-JP", false),
         ];
         assert_eq!(
-            pool(&only_novelty, Some("en-US"), true, 4),
+            pool(&only_novelty, Some("en-US"), true, 4, ""),
             Spread {
                 pool: Vec::new(),
                 tier: Tier::DeviceDefault,
@@ -817,42 +934,33 @@ mod tests {
     }
 
     #[test]
-    fn firefox_android_spreads_remote_three_letter_locales() {
+    fn android_spreads_preferred_locales_before_using_other_english_voices() {
+        let voice = |name, lang| OfferedVoice {
+            name,
+            uri: name,
+            lang,
+            local: false,
+            default: false,
+        };
         let android = [
-            OfferedVoice {
-                name: "English United States",
-                uri: "urn:moz-tts:android:eng-us-x-sfg",
-                lang: "eng-US-f000",
-                local: false,
-                default: false,
-            },
-            OfferedVoice {
-                name: "English United Kingdom",
-                uri: "urn:moz-tts:android:eng-gb-x-gba",
-                lang: "eng-GB-f001",
-                local: false,
-                default: false,
-            },
-            OfferedVoice {
-                name: "English Australia",
-                uri: "urn:moz-tts:android:eng-au-x-aub",
-                lang: "eng-AU-f002",
-                local: false,
-                default: false,
-            },
-            OfferedVoice {
-                name: "Deutsch",
-                uri: "urn:moz-tts:android:deu-de-x-nfh",
-                lang: "deu-DE-f000",
-                local: false,
-                default: false,
-            },
+            voice("English United States", "eng-US-f000"),
+            voice("English United Kingdom", "eng-GB-f001"),
+            voice("English Australia", "eng-AU-f002"),
+            voice("English India", "eng-IN-f000"),
+            voice("Deutsch", "deu-DE-f000"),
         ];
-        let spread = pool(&android, Some("en-US"), false, 3);
-        assert_eq!(spread.tier, Tier::Remote);
-        assert_eq!(spread.pool, [2, 1, 0]);
+        let preference = "EN-US, en-GB, en-AU";
+        assert_eq!(
+            pool(&android, Some("en-US"), false, 3, preference).pool,
+            [0, 1, 2]
+        );
+        assert_eq!(
+            pool(&android, Some("en-US"), false, 4, "").pool,
+            [2, 3, 1, 0]
+        );
+        let spread = pool(&android, Some("en-US"), false, 4, preference);
 
-        let members: Vec<_> = (0..3).map(|n| id(700 + n)).collect();
+        let members: Vec<_> = (0..4).map(|n| id(700 + n)).collect();
         let teams = [(id(1), members.clone())];
         let heard: Vec<_> = members
             .iter()
@@ -864,10 +972,28 @@ mod tests {
         assert_eq!(
             heard,
             [
-                "English Australia",
+                "English United States",
                 "English United Kingdom",
-                "English United States"
+                "English Australia",
+                "English India",
             ]
+        );
+    }
+
+    #[test]
+    fn android_java_locale_scripts_match_the_requested_pronunciation() {
+        let voices = [
+            chromium("Chinese, simplified", "zh-TW-#Hans", false),
+            chromium("Chinese, traditional", "zh-TW-#Hant", false),
+            chromium("Chinese, Hong Kong traditional", "zh-Hant-HK", false),
+        ];
+        assert_eq!(
+            pool(&voices, Some("zh-TW"), false, 2, "zh-Hant-TW").pool,
+            [1, 2]
+        );
+        assert_eq!(
+            pool(&voices, Some("zh-TW"), false, 2, "zh-Hans-TW").pool,
+            [0, 2]
         );
     }
 
@@ -905,7 +1031,7 @@ mod tests {
         let members: Vec<_> = (0..3).map(|n| id(700 + n)).collect();
         let teams = [(id(1), members.clone())];
         let heard = |offered: &[OfferedVoice<'_>]| -> Vec<String> {
-            let pool = pool(offered, Some("en-US"), true, members.len()).pool;
+            let pool = pool(offered, Some("en-US"), true, members.len(), "").pool;
             members
                 .iter()
                 .map(|member| {
@@ -930,7 +1056,9 @@ mod tests {
             chromium("Allison (Enhanced)", "en-GB", false),
             chromium("Samantha", "en-US", true),
         ];
-        let spread = pool(&offered, Some("en-US"), true, 3);
+        let ranked = pool(&offered, Some("en-US"), true, 3, "en-US, en-GB");
+        assert_eq!(ranked.pool, [0, 1, 2]);
+        let spread = pool(&offered, Some("en-US"), true, 3, "");
         assert_eq!(spread.pool, [0, 2, 1]);
         assert_eq!(spread.tier, Tier::Enhanced);
 
