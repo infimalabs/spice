@@ -569,6 +569,13 @@ impl RenameMap {
     pub(crate) fn destination<'a>(&'a self, path: &'a str) -> &'a str {
         self.paths.get(path).map_or(path, String::as_str)
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.paths
+            .iter()
+            .map(|(source, destination)| (source.as_str(), destination.as_str()))
+    }
 }
 
 /// One complete current observation used to reconcile a sticky entry.

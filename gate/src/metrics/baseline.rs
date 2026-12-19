@@ -70,7 +70,7 @@ impl BaselineCapture {
     /// Read every class-selected committed text, or retain why none could be read.
     #[must_use]
     pub fn capture(repository: &Path, suffixes: &[String]) -> Self {
-        Self::capture_with_paths(repository, suffixes, &[], None)
+        Self::capture_with_paths(repository, suffixes, [], None)
     }
 
     /// Read every class-selected or explicitly selected committed text.
@@ -83,10 +83,10 @@ impl BaselineCapture {
     /// for an exit-zero two-parent synthesis. All three inputs must come from the
     /// same repository capture instant as the current bytes being compared.
     #[must_use]
-    pub(crate) fn capture_with_paths(
+    pub(crate) fn capture_with_paths<'a>(
         repository: &Path,
         suffixes: &[String],
-        paths: &[String],
+        paths: impl IntoIterator<Item = &'a str>,
         clean_merge_tree: Option<(&str, &str, &str, &Path)>,
     ) -> Self {
         match CommittedTexts::read(repository, suffixes, paths, clean_merge_tree) {
@@ -189,6 +189,26 @@ impl CommittedTexts {
             .map(|committed| committed.text.as_str())
     }
 
+    /// A staged rename names a predecessor in HEAD, not in the other parents.
+    /// An exact file already carried by a merge parent still takes precedence.
+    pub(super) fn moved_baseline(
+        &self,
+        path: &str,
+        predecessor: &str,
+        current: &[u8],
+    ) -> Option<&str> {
+        let Some(from_head) = self.parents.first().and_then(|head| head.get(predecessor)) else {
+            return self.baseline(path, current);
+        };
+        let baseline = self
+            .parents
+            .iter()
+            .filter_map(|parent| parent.get(path))
+            .find(|text| text.bytes == current)
+            .unwrap_or(from_head);
+        Some(baseline.text.as_str())
+    }
+
     /// The lossless committed bytes selected by the same ancestry rule as
     /// [`Self::baseline`].
     #[must_use]
@@ -258,14 +278,14 @@ impl CommittedTexts {
     /// commit rather than refused. An unborn `HEAD` is a real repository state,
     /// and every selected path then honestly has no committed bytes behind it.
     /// An unborn `HEAD` also cannot be mid-merge, so no `MERGE_HEAD` is sought.
-    pub(crate) fn read(
+    pub(crate) fn read<'a>(
         repository: &Path,
         suffixes: &[String],
-        paths: &[String],
+        paths: impl IntoIterator<Item = &'a str>,
         clean_merge_tree: Option<(&str, &str, &str, &Path)>,
     ) -> Result<Self, TreeError> {
         let repo = open_repository(repository)?;
-        let paths = paths.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let paths = paths.into_iter().collect::<BTreeSet<_>>();
         let head = repo.head().map_err(|source| TreeError::Repository {
             path: repository.to_path_buf(),
             evidence: source.to_string(),

@@ -21,6 +21,8 @@ pub use acquire::{MetricAcquisitionError, MetricSource, acquire_metrics};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use acquire::{acquire_metric_arm_with_bounds, acquire_metrics_with_bounds};
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use baseline::selects;
+#[cfg(not(target_arch = "wasm32"))]
 pub use baseline::{BaselineCapture, CommittedTexts};
 pub use declaration::{
     ArmDeclaration, KeyShape, MetricDeclaration, MetricId, MetricUnit, ParserDeclaration, ParserId,
