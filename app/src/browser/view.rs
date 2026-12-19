@@ -259,6 +259,7 @@ fn render_spice_sidebar(render: &AppRender<'_>, runtime: Option<&AppRuntime>) ->
     let body = html! {
         <div class="app-spice-sidebar-content">
             {quota::render_sidebar(runtime)}
+            <spice_sidebar::SpeechSettings />
             {render_spice_topology(render, runtime, standings.as_deref().map(Vec::as_slice))}
             {spice_jobs::render(standings.clone(), render.connection, runtime, render.sender)}
         </div>
