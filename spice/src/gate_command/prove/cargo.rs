@@ -7,7 +7,7 @@ use super::*;
 pub(super) const RUNNER: &str = "spice-cargo-proof-shard";
 pub(super) const RUNNER_VERSION: u64 = 2;
 pub(super) const INPUT_STRATEGY: &str = "cargo-package-closure-v1";
-pub(super) const TEST_SHARD_DECLARATION: &str = "gate::cargo-workspace-tests::proof-shard-v1";
+pub(super) const TEST_SHARD_DECLARATION: &str = "gate::cargo-workspace-tests::proof-shard-v2";
 
 pub(super) struct Execution {
     shard: CargoGateShard,
