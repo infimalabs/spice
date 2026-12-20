@@ -466,6 +466,51 @@ fn selected_test_sources_cannot_embed_the_cargo_checkout() {
 }
 
 #[test]
+fn an_integration_test_checks_its_library_without_a_unit_harness() {
+    let fixture = crate::test_repository::Fixture::repository("cargo-integration-library");
+    write_manifest(&fixture);
+    fixture.write("src/lib.rs", "mod helper;\npub use helper::check;\n");
+    fixture.write("src/main.rs", "fn main() {}\n");
+    fixture.write("build.rs", "fn main() {}\n");
+    fixture.write(
+        "tests/catalog.rs",
+        "#[test]\nfn catalog() { plan_source_analysis::check(); }\n",
+    );
+    fixture.write("src/fixture.txt", r#"env!("CARGO_MANIFEST_DIR")"#);
+    fixture.write(
+        "src/helper.rs",
+        r#"pub fn check() {
+            assert_eq!(std::fs::read_to_string("src/fixture.txt").unwrap(), include_str!("fixture.txt"));
+        }"#,
+    );
+    let root = fs::canonicalize(fixture.path()).expect("canonical fixture root");
+    let mut metadata = fixture_metadata(&root);
+    let targets = metadata["packages"][0]["targets"].as_array_mut().unwrap();
+    targets[0]["test"] = false.into();
+    targets.push(serde_json::json!({
+        "kind": ["test"], "name": "catalog", "test": true,
+        "src_path": root.join("tests/catalog.rs"),
+    }));
+    let select = || {
+        let metadata = serde_json::from_value(metadata.clone()).expect("fixture metadata");
+        let inventory = inventory_from_metadata(metadata, &root, true)?;
+        inventory.selected(&root, &["plan-source-analysis::test:catalog".to_owned()])
+    };
+    let selected = select().expect("the linked library may read relative or included fixtures");
+    assert_eq!(selected.packages[0].targets.len(), 1);
+    assert_eq!(selected.packages[0].targets[0].display(), "test:catalog");
+
+    fixture.write(
+        "src/helper.rs",
+        r#"pub fn check() { let _ = std::fs::read_dir(env!("CARGO_MANIFEST_DIR")); }"#,
+    );
+    let error = select()
+        .expect_err("refuse the unchecked library helper")
+        .to_string();
+    assert!(error.contains("src/helper.rs") && error.contains("CARGO_MANIFEST_DIR"));
+}
+
+#[test]
 fn a_shards_executables_spend_one_execution_deadline() {
     let started = Instant::now();
     let deadline = started + SHARD_DEADLINE;

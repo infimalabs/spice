@@ -14,16 +14,34 @@ pub(super) fn validate(
 ) -> Result<(), WorkspaceTestError> {
     let sources = packages
         .iter()
-        .flat_map(|package| &package.targets)
-        .flat_map(|target| {
+        .flat_map(|package| {
+            // Cargo links the package's library into its other test targets
+            // even when the library's own unit harness is disabled.
+            let linked = package.declared_targets.iter().filter(|target| {
+                target
+                    .kind
+                    .split('+')
+                    .any(|kind| matches!(kind, "lib" | "rlib" | "dylib"))
+            });
+            package
+                .targets
+                .iter()
+                .map(|target| (target, true))
+                .chain(linked.map(|target| (target, false)))
+        })
+        .flat_map(|(target, test_harness)| {
             std::iter::once(target.source.as_path()).chain(
-                target.declared_path_sources.iter().filter_map(|source| {
-                    source
-                        .origins
-                        .iter()
-                        .any(|origin| *origin != DeclaredPathSourceOrigin::FileMacro)
+                target
+                    .declared_path_sources
+                    .iter()
+                    .filter_map(move |source| {
+                        ((test_harness || !source.test_only)
+                            && source
+                                .origins
+                                .iter()
+                                .any(|origin| *origin != DeclaredPathSourceOrigin::FileMacro))
                         .then_some(source.path.as_path())
-                }),
+                    }),
             )
         })
         .collect::<BTreeSet<_>>();
