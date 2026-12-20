@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::path::Path;
@@ -144,6 +145,8 @@ impl RustDocMarkdownCitationScan {
 /// `casefold`; substituting it would change target identity. A tracked Markdown
 /// target whose contents were unavailable to the anchor inventory is likewise
 /// refused rather than treated as a document with no anchors.
+///
+/// EJS output in a Quarto listing template is not a literal link destination.
 pub fn scan_markdown_links(
     source_path: &str,
     text: &str,
@@ -151,15 +154,21 @@ pub fn scan_markdown_links(
     anchors: &MarkdownAnchorInventory,
 ) -> Result<Vec<MarkdownLinkFinding>, ParseError> {
     let source_path = canonical_path(source_path)?;
-    if !source_path.to_ascii_lowercase().ends_with(".md") {
+    let lowercase_path = source_path.to_ascii_lowercase();
+    if !lowercase_path.ends_with(".md") {
         return Err(ParseError::NotApplicable {
             reason: format!("tracked source {source_path:?} is not Markdown"),
         });
     }
     require_ascii_path(&source_path, "tracked Markdown source")?;
     let tracked = tracked_case_map(tracked_paths)?;
+    let input = if lowercase_path.ends_with(".ejs.md") {
+        mask_ejs_outputs(text)
+    } else {
+        Cow::Borrowed(text)
+    };
     let mut findings = Vec::new();
-    for (event, range) in MarkdownParser::new(text).into_offset_iter() {
+    for (event, range) in MarkdownParser::new(&input).into_offset_iter() {
         let destination = match event {
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
                 dest_url.into_string()
@@ -220,6 +229,31 @@ pub fn scan_markdown_links(
     }
     findings.sort();
     Ok(findings)
+}
+
+/// Substitute an opaque URL for EJS output. Keep byte offsets so findings on
+/// literal links still point into the original template. No template code runs.
+fn mask_ejs_outputs(text: &str) -> Cow<'_, str> {
+    static OUTPUT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<%[=-].*?%>").expect("valid EJS output pattern"));
+    const PLACEHOLDER: &str = "<ejs:>";
+    let mut tags = OUTPUT
+        .find_iter(text)
+        .filter(|tag| tag.len() >= PLACEHOLDER.len());
+    let Some(first) = tags.next() else {
+        return Cow::Borrowed(text);
+    };
+    let mut markdown = String::with_capacity(text.len());
+    let mut offset = 0;
+    for tag in std::iter::once(first).chain(tags) {
+        markdown.push_str(&text[offset..tag.start()]);
+        markdown.push_str("<ejs:");
+        markdown.extend(std::iter::repeat_n('x', tag.len() - PLACEHOLDER.len()));
+        markdown.push('>');
+        offset = tag.end();
+    }
+    markdown.push_str(&text[offset..]);
+    Cow::Owned(markdown)
 }
 
 /// Scan Markdown paths named in Rust doc comments against tracked paths.
