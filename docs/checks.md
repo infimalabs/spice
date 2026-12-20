@@ -51,6 +51,9 @@ The magic-number check compares a staged move with its old path unless a merge
 parent already carries the destination. It applies the destination's rules and
 still checks new literals. A copy is a new file.
 
+The Markdown link check checks literal destinations in `.ejs.md` templates.
+It does not run EJS or check the destinations an expression generates.
+
 Repository-document Markdown budgets add one implicit depth tier when any
 directory component is `doc`, `docs`, `document`, `documents`, `documentation`,
 or `documentations`, with either a lowercase or uppercase initial. Past the

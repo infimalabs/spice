@@ -529,6 +529,44 @@ fn magic_delta_matches_supported_comparisons_and_refuses_ast_substitution() {
 }
 
 #[test]
+fn markdown_links_check_literal_destinations_in_quarto_listing_templates() {
+    let template = "listings/_lines.ejs.md";
+    let tracked = vec![template.to_owned(), "guide.md".to_owned()];
+    let source = concat!(
+        "::: {.listing}\n",
+        "<% for (const item of items) { %>- [<%= item.title %>](<%- item.path %>)\n",
+        "<% } %>:::\n\n",
+        "[Escaped output](<%= entry.path %>)\n",
+        "[Guide](../guide.md)\n",
+        "[Missing](../missing.md)\n",
+    );
+    let anchors = MarkdownAnchorInventory::default();
+    let findings = scan_markdown_links(template, source, &tracked, &anchors)
+        .expect("check literal links without resolving computed destinations");
+    let literal_findings: Vec<_> = findings
+        .iter()
+        .map(|finding| (finding.line(), finding.raw_target()))
+        .collect();
+    assert_eq!(literal_findings, [(7, "../missing.md")]);
+
+    for path in [template, "README.md"] {
+        assert!(matches!(
+            scan_markdown_links(path, "[Bad](guide%ZZ.md)", &tracked, &anchors),
+            Err(ParseError::Malformed { input, .. }) if input == "markdown link target"
+        ));
+    }
+    assert!(matches!(
+        scan_markdown_links(
+            "README.md",
+            "[Bad](<%- item.path %>)",
+            &tracked,
+            &anchors
+        ),
+        Err(ParseError::Malformed { input, .. }) if input == "markdown link target"
+    ));
+}
+
+#[test]
 fn markdown_links_use_projected_inventory_and_exact_ascii_case() {
     let tracked = vec![
         "README.md".to_owned(),
