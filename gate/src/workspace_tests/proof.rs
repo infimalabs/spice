@@ -1,5 +1,7 @@
 //! Stable proof actions for canonical Cargo typecheck and test shards.
 
+use wire::{Digest, Domain};
+
 use super::*;
 use crate::execution_diagnostics::{self, ExecutionPhase};
 
@@ -809,6 +811,7 @@ fn canonical_digest(value: &str) -> bool {
 /// that appends rustflags also pins `CARGO_ENCODED_RUSTFLAGS`; any other shard
 /// keeps the retained rustflags untouched.
 fn shard_environment(
+    source_root: &Path,
     writable_root: &Path,
     environment: Environment,
     appended_rustflags: &[String],
@@ -818,17 +821,22 @@ fn shard_environment(
         .iter()
         .cloned()
         .collect::<BTreeMap<OsString, OsString>>();
-    entries.insert(
-        OsString::from(CARGO_TARGET_DIR),
-        writable_root.join("target").into_os_string(),
+    // Cargo can reuse an executable across checkouts even when it embeds
+    // CARGO_MANIFEST_DIR. Keep both output directories under the worktree's
+    // reclamation bound, but give each source root its own Cargo fingerprints.
+    let source = Digest::compute(
+        Domain::GateInventory,
+        source_root.as_os_str().as_encoded_bytes(),
     );
+    let target = writable_root
+        .join("target")
+        .join("spice-gate-proof")
+        .join(source.as_str());
     entries.insert(
         OsString::from(CARGO_BUILD_BUILD_DIR),
-        writable_root
-            .join("target")
-            .join("cargo-build")
-            .into_os_string(),
+        target.join("cargo-build").into_os_string(),
     );
+    entries.insert(OsString::from(CARGO_TARGET_DIR), target.into_os_string());
     entries.insert(OsString::from(RUSTC_WRAPPER), OsString::new());
     entries.insert(OsString::from("RUSTC_WORKSPACE_WRAPPER"), OsString::new());
     entries.insert(OsString::from(CARGO_INCREMENTAL), OsString::from("0"));
@@ -891,7 +899,18 @@ pub fn run_cargo_gate_shard_at(
     prebuild: &CargoGatePrebuild,
     output: &mut impl Write,
 ) -> Result<CargoGateShardResult, WorkspaceTestError> {
-    let environment = shard_environment(writable_root, environment, &shard.appended_rustflags)?;
+    let source_root = fs::canonicalize(root).map_err(|error| {
+        WorkspaceTestError::new(format!(
+            "resolve Cargo proof source {}: {error}",
+            root.display()
+        ))
+    })?;
+    let environment = shard_environment(
+        &source_root,
+        writable_root,
+        environment,
+        &shard.appended_rustflags,
+    )?;
     let runs = if shard.kind == CargoGateShardKind::Test {
         // Only the shard that runs Cargo owns its diagnostics. Other shards
         // consume the same artifacts under their own execution deadlines.
