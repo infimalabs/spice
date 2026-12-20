@@ -758,8 +758,7 @@ fn capture_prebuild(
             writeln!(output).map_err(output_error)?;
         }
     }
-    let capture_failed = outcome.observation_failure().is_some()
-        || !outcome.outputs_drained()
+    let capture_failed = !outcome.outputs_drained()
         || outcome
             .stdout()
             .is_some_and(|captured| captured.truncated())

@@ -40,8 +40,8 @@ against the staged selection at the time of that invocation.
 
 During a staged Cargo proof, progress names the shared prebuild, the latest
 Cargo compile or check, or the test executable being run. Cargo file-lock
-waits appear when Cargo reports them. None of these notices means the proof
-has passed.
+waits appear when Cargo reports them. Under load, progress may omit a notice;
+proof still depends on the child result and bounded capture.
 
 At run start the complete staged rename map transfers every prior latch and
 live claim, and an ambiguous rename destination refuses.

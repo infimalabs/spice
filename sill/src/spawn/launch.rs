@@ -62,7 +62,10 @@ pub(super) fn spawn_inner(
         completion: Mutex::new(ProcessCompletion::default()),
         exited: Condvar::new(),
     });
-    let failure_observer = observation.as_ref().map(Observation::observer);
+    let failure_observer = observation
+        .as_ref()
+        .filter(|observation| observation.is_required())
+        .map(Observation::observer);
     start_exit_watcher(
         pid,
         wakes.exit,
@@ -180,7 +183,9 @@ impl SpawnWakes {
         )
         .then(|| waiter.try_clone())
         .transpose()?;
-        let selected_stream = observation.map(Observation::stream);
+        let selected_stream = observation
+            .filter(|observation| observation.is_required())
+            .map(Observation::stream);
         let observer = selected_stream.map(|_| waiter.try_clone()).transpose()?;
         receiver.set_nonblocking(true)?;
         Ok(Self {

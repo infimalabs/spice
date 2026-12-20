@@ -1,11 +1,11 @@
 use super::frame_queue::{self, FrameReceiver, FrameSender, SendError};
+use super::records::{CaptureFrames, Frame, Framer, Sink};
 use super::{
     CapturedOutput, Completion, PendingAction, WaitError, WaitOutcome, WaitStep, pending_action,
 };
 use crate::group::GroupSignal;
 use crate::observe::{
-    Observation, ObservationFailure, ObservationStall, ObservedRecord, OutputStream,
-    RecordBoundary, RecordObserver,
+    Observation, ObservationFailure, ObservationStall, ObservedRecord, OutputStream, RecordObserver,
 };
 use crate::spec::{ProcessGroup, Spec, StdinPolicy, StreamPolicy};
 use std::fmt;
@@ -293,7 +293,10 @@ pub(super) fn spawn(spec: Spec, observation: Option<Observation>) -> io::Result<
     };
     watch_exit(process, Arc::clone(&failure.wake));
     watch_job(Arc::clone(&job), Arc::clone(&failure.wake));
-    let exit_observer = observation.as_ref().map(Observation::observer);
+    let exit_observer = observation
+        .as_ref()
+        .filter(|observation| observation.is_required())
+        .map(Observation::observer);
     let selected = observation.as_ref().map(Observation::stream);
     let (stdout_observation, stderr_observation) = match observation {
         Some(observation) if selected == Some(OutputStream::Stdout) => (Some(observation), None),
@@ -787,8 +790,11 @@ fn start_capture<R: Read + Send + 'static>(
     failure: Arc<FailureState>,
 ) -> CaptureHandle {
     let (limit, retention, abort_on_limit) = capture_policy(policy);
-    let selected = observation.is_some();
-    let failure_observer = observation.as_ref().map(Observation::observer);
+    let failure_observer = observation
+        .as_ref()
+        .filter(|observation| observation.is_required())
+        .map(Observation::observer);
+    let selected = failure_observer.is_some();
     let state = Arc::new(Mutex::new(CaptureState {
         output: CapturedOutput {
             bytes: Vec::with_capacity(limit.min(READ_BYTES)),
@@ -803,8 +809,9 @@ fn start_capture<R: Read + Send + 'static>(
     let worker_failure = Arc::clone(&failure);
     let worker_job = Arc::clone(&job);
     let worker = thread::spawn(move || {
-        let mut framer = observation.map(|observation| {
-            SelectedFramer::new(
+        let mut frames = CaptureFrames::start(observation, |observation, deadline| {
+            SelectedSink::start(
+                deadline,
                 observation,
                 Arc::clone(&worker_state),
                 Arc::clone(&worker_job),
@@ -815,9 +822,7 @@ fn start_capture<R: Read + Send + 'static>(
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) => {
-                    if let Some(framer) = &mut framer {
-                        framer.finish();
-                    }
+                    frames.finish();
                     if let Ok(mut state) = worker_state.lock() {
                         state.output.complete = true;
                     }
@@ -839,9 +844,7 @@ fn start_capture<R: Read + Send + 'static>(
                         worker_failure.wake.notify();
                         return;
                     }
-                    if let Some(framer) = &mut framer
-                        && !framer.push(&buffer[..read])
-                    {
+                    if !frames.push(&buffer[..read]) {
                         return;
                     }
                 }
@@ -931,39 +934,27 @@ fn retain(output: &mut CapturedOutput, bytes: &[u8], limit: usize, retention: Re
     output.bytes.extend_from_slice(bytes);
 }
 
-#[derive(Debug)]
-enum Frame {
-    Record {
-        bytes: Vec<u8>,
-        boundary: RecordBoundary,
-    },
-    End,
-}
-
-struct SelectedFramer {
+struct SelectedSink {
     stream: OutputStream,
-    limit: usize,
     capacity: usize,
     sink_deadline: Duration,
-    record: Vec<u8>,
-    discarding: bool,
     sender: FrameSender<Frame>,
     observer: Arc<dyn RecordObserver>,
     job: Arc<Job>,
     failure: Arc<FailureState>,
 }
 
-impl SelectedFramer {
-    fn new(
+impl SelectedSink {
+    fn start(
+        sink_deadline: Duration,
         observation: Observation,
         state: Arc<Mutex<CaptureState>>,
         job: Arc<Job>,
         failure: Arc<FailureState>,
-    ) -> Self {
+    ) -> Framer<Self> {
         let stream = observation.stream();
         let limit = observation.frame_limit();
         let capacity = observation.queue_capacity();
-        let sink_deadline = observation.sink_deadline();
         let observer = observation.observer();
         let (sender, receiver) = frame_queue::bounded(capacity);
         start_observer_worker(
@@ -978,69 +969,22 @@ impl SelectedFramer {
                 state,
             },
         );
-        Self {
-            stream,
+        Framer::new(
             limit,
-            capacity,
-            sink_deadline,
-            record: Vec::with_capacity(limit.min(READ_BYTES)),
-            discarding: false,
-            sender,
-            observer,
-            job,
-            failure,
-        }
+            Self {
+                stream,
+                capacity,
+                sink_deadline,
+                sender,
+                observer,
+                job,
+                failure,
+            },
+        )
     }
+}
 
-    fn push(&mut self, bytes: &[u8]) -> bool {
-        let mut rest = bytes;
-        loop {
-            if self.discarding {
-                let Some(index) = rest.iter().position(|byte| *byte == b'\n') else {
-                    return true;
-                };
-                self.discarding = false;
-                rest = &rest[index + 1..];
-            }
-            let Some(index) = rest.iter().position(|byte| *byte == b'\n') else {
-                return self.extend_or_truncate(rest, false);
-            };
-            if !self.extend_or_truncate(&rest[..=index], true) {
-                return false;
-            }
-            rest = &rest[index + 1..];
-        }
-    }
-
-    fn extend_or_truncate(&mut self, segment: &[u8], delimited: bool) -> bool {
-        let available = self.limit.saturating_sub(self.record.len());
-        if segment.len() > available {
-            self.record.extend_from_slice(&segment[..available]);
-            self.discarding = !delimited;
-            return self.send(RecordBoundary::Truncated);
-        }
-        self.record.extend_from_slice(segment);
-        if delimited {
-            return self.send(RecordBoundary::Complete);
-        }
-        true
-    }
-
-    fn finish(&mut self) {
-        if !self.record.is_empty() && !self.send(RecordBoundary::Terminal) {
-            return;
-        }
-        let _accepted = self.submit(Frame::End);
-    }
-
-    fn send(&mut self, boundary: RecordBoundary) -> bool {
-        let frame = Frame::Record {
-            bytes: std::mem::take(&mut self.record),
-            boundary,
-        };
-        self.submit(frame)
-    }
-
+impl Sink for SelectedSink {
     fn submit(&self, frame: Frame) -> bool {
         let started = Instant::now();
         match self.sender.send_by(frame, started, self.sink_deadline) {
@@ -1066,7 +1010,9 @@ impl SelectedFramer {
             }
         }
     }
+}
 
+impl SelectedSink {
     fn fail(&self, failure: ObservationFailure) {
         self.failure
             .fail_observation(&self.job, &self.observer, failure);
