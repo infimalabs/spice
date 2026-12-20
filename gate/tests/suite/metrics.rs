@@ -538,7 +538,7 @@ fn markdown_links_check_literal_destinations_in_quarto_listing_templates() {
         "<% } %>:::\n\n",
         "[Escaped output](<%= entry.path %>)\n",
         "[Guide](../guide.md)\n",
-        "[Missing](../missing.md)\n",
+        "[<%= entry.title %>](../missing.md)\n",
     );
     let anchors = MarkdownAnchorInventory::default();
     let findings = scan_markdown_links(template, source, &tracked, &anchors)
@@ -549,9 +549,12 @@ fn markdown_links_check_literal_destinations_in_quarto_listing_templates() {
         .collect();
     assert_eq!(literal_findings, [(7, "../missing.md")]);
 
-    for path in [template, "README.md"] {
+    for (path, bad_link) in [
+        (template, "[<%= entry.title %>](guide%ZZ.md)"),
+        ("README.md", "[Bad](guide%ZZ.md)"),
+    ] {
         assert!(matches!(
-            scan_markdown_links(path, "[Bad](guide%ZZ.md)", &tracked, &anchors),
+            scan_markdown_links(path, bad_link, &tracked, &anchors),
             Err(ParseError::Malformed { input, .. }) if input == "markdown link target"
         ));
     }

@@ -231,15 +231,13 @@ pub fn scan_markdown_links(
     Ok(findings)
 }
 
-/// Substitute an opaque URL for EJS output. Keep byte offsets so findings on
-/// literal links still point into the original template. No template code runs.
+/// Use a bare scheme so the placeholder is ignored as a destination and doesn't
+/// become a Markdown autolink inside a label. Keep original byte offsets.
 fn mask_ejs_outputs(text: &str) -> Cow<'_, str> {
     static OUTPUT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<%[=-].*?%>").expect("valid EJS output pattern"));
-    const PLACEHOLDER: &str = "<ejs:>";
-    let mut tags = OUTPUT
-        .find_iter(text)
-        .filter(|tag| tag.len() >= PLACEHOLDER.len());
+    const PLACEHOLDER: &str = "ejs:";
+    let mut tags = OUTPUT.find_iter(text);
     let Some(first) = tags.next() else {
         return Cow::Borrowed(text);
     };
@@ -247,9 +245,8 @@ fn mask_ejs_outputs(text: &str) -> Cow<'_, str> {
     let mut offset = 0;
     for tag in std::iter::once(first).chain(tags) {
         markdown.push_str(&text[offset..tag.start()]);
-        markdown.push_str("<ejs:");
+        markdown.push_str(PLACEHOLDER);
         markdown.extend(std::iter::repeat_n('x', tag.len() - PLACEHOLDER.len()));
-        markdown.push('>');
         offset = tag.end();
     }
     markdown.push_str(&text[offset..]);
