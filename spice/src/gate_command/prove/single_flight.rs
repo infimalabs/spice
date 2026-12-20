@@ -124,6 +124,37 @@ struct ExecutionWork {
     queued: Instant,
 }
 
+impl ExecutionWork {
+    fn run_leased(
+        self,
+        lease: Box<LeaseGuard>,
+        run: wire::CanonicalUuid,
+        progress: &Progress,
+        captures: &Captures,
+    ) -> ExecutionResult {
+        let Self {
+            action,
+            step,
+            queued,
+        } = self;
+        progress.line(format_args!("{step} started"));
+        let queued = queued.elapsed();
+        let cargo = matches!(&action.execution, super::PreparedExecution::Cargo(_));
+        let execute = |activity| super::execute(action, captures, run, queued, activity);
+        let (result, elapsed) = if cargo {
+            super::cargo::watch(progress, &step, execute)
+        } else {
+            progress.during(&step, || execute(None))
+        };
+        ExecutionResult::Executed {
+            step,
+            lease,
+            result: Box::new(result),
+            elapsed,
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one proof wave needs its complete authority"
@@ -159,19 +190,7 @@ fn run_wave(
                     ExecutionResult::Present(report)
                 }
                 Err(error) => ExecutionResult::ClaimFailed(error),
-                Ok(Claim::Lease(lease)) => {
-                    progress.line(format_args!("{} started", work.step));
-                    let queued = work.queued.elapsed();
-                    let step = work.step;
-                    let (result, elapsed) = progress
-                        .during(&step, || super::execute(work.action, captures, run, queued));
-                    ExecutionResult::Executed {
-                        step,
-                        lease,
-                        result: Box::new(result),
-                        elapsed,
-                    }
-                }
+                Ok(Claim::Lease(lease)) => work.run_leased(lease, run, progress, captures),
             }
         },
         ExecutionResult::failed,

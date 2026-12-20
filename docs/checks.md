@@ -38,6 +38,11 @@ that run. The inline findings are bounded. If the report could not be saved,
 the diagnostic says so. A current-source developer report is a separate run
 against the staged selection at the time of that invocation.
 
+During a staged Cargo proof, progress names the shared prebuild, the latest
+Cargo compile or check, or the test executable being run. Cargo file-lock
+waits appear when Cargo reports them. None of these notices means the proof
+has passed.
+
 At run start the complete staged rename map transfers every prior latch and
 live claim, and an ambiguous rename destination refuses.
 

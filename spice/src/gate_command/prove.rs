@@ -1004,8 +1004,8 @@ fn windows_path_eq(left: &Path, right: &Path) -> bool {
         .eq_ignore_ascii_case(&right.to_string_lossy())
 }
 
-/// Produce one receipt. Subprocess output is retained under `captures`, never
-/// streamed; a failure carries its bounded tail.
+/// Produce one receipt. Subprocess output is retained under `captures`; a
+/// failure carries its bounded tail. Live Cargo activity is diagnostic only.
 ///
 /// `queued` is the lease wait before execution, recorded beside the execution
 /// time rather than inside it.
@@ -1014,6 +1014,7 @@ fn execute(
     captures: &output::Captures,
     run: wire::CanonicalUuid,
     queued: Duration,
+    activity: Option<gate::CargoGateObserver>,
 ) -> Result<PendingReceipt, ProveFailure> {
     let started_at = now()?;
     let started = MonotonicInstant::now();
@@ -1027,7 +1028,7 @@ fn execute(
             drop(cargo_home);
             Ok((result, None))
         }
-        PreparedExecution::Cargo(execution) => cargo::execute(*execution, captures),
+        PreparedExecution::Cargo(execution) => cargo::execute(*execution, captures, activity),
     });
     let (typed_result, capture) = executed?;
     let duration_millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
