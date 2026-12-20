@@ -36,7 +36,8 @@ const WORKSPACE_PARENT_PREFIX: &str = "spice-gate-workspaces-";
 /// every artifact and rebuilds the entire local graph. The path the tree is
 /// materialized at is not part of that comparison: Cargo records dep-info
 /// paths relative to the package root and does not hash the source path into
-/// unit metadata. Only the timestamps carry the cost.
+/// unit metadata. Proof shards therefore keep Cargo outputs separate for
+/// each source path before relying on its retained timestamps.
 ///
 /// The family is named apart from [`WORKSPACE_PREFIX`] rather than nested
 /// inside it because an older gate build sharing this temporary directory

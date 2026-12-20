@@ -44,6 +44,7 @@ pub(super) fn authority(
             RUNNER_VERSION,
             needs_cargo.then_some((
                 cargo::RUNNER,
+                cargo::RUNNER_VERSION,
                 cargo::INPUT_STRATEGY,
                 cargo::TEST_SHARD_DECLARATION,
             )),
