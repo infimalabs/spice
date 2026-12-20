@@ -659,7 +659,7 @@ fn render<'r>(
     bind_adjacent_task_chip_punctuation(&mut events);
     accent_directive_contexts(&mut events, &outer_quotes);
     let mut html = String::new();
-    pulldown_cmark::html::push_html(&mut html, tables::lay_out_tables(events));
+    pulldown_cmark::html::push_html(&mut html, tables::lay_out_tables(events).map(browser_link));
     RenderedMarkdown {
         html,
         image_only,
@@ -1265,19 +1265,49 @@ fn sanitize_markdown_tag(tag: Tag<'_>) -> Tag<'_> {
     }
 }
 
-fn sanitize_markdown_url(url: CowStr<'_>, image: bool) -> CowStr<'_> {
-    let candidate = url.trim().to_ascii_lowercase();
-    let safe_scheme = candidate.starts_with("https://")
-        || candidate.starts_with("http://")
-        || (!image
-            && (candidate.starts_with("mailto:") || candidate.starts_with("spice://quote/v1/")))
-        || (image && candidate.starts_with("data:image/"));
-    let relative = !candidate.starts_with("//")
-        && !candidate
+fn browser_link(event: MarkdownEvent<'_>) -> MarkdownEvent<'_> {
+    let MarkdownEvent::Start(Tag::Link { ref dest_url, .. }) = event else {
+        return event;
+    };
+    let url = dest_url.trim();
+    if url.is_empty() || url.starts_with('#') || !(http_url(url) || relative_url(url)) {
+        return event;
+    }
+    let mut anchor = String::new();
+    // Let the Markdown writer preserve its URL and title escaping.
+    pulldown_cmark::html::push_html(&mut anchor, std::iter::once(event));
+    anchor.insert_str(
+        anchor.len() - 1,
+        " target=\"_blank\" rel=\"noopener noreferrer\"",
+    );
+    MarkdownEvent::InlineHtml(anchor.into())
+}
+
+fn http_url(url: &str) -> bool {
+    has_url_prefix(url, "https://") || has_url_prefix(url, "http://")
+}
+
+fn has_url_prefix(url: &str, prefix: &str) -> bool {
+    url.get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
+fn relative_url(url: &str) -> bool {
+    !url.starts_with("//")
+        && !url
             .split(['/', '#', '?'])
             .next()
-            .is_some_and(|head| head.contains(':'));
-    if safe_scheme || relative {
+            .is_some_and(|head| head.contains(':'))
+}
+
+fn sanitize_markdown_url(url: CowStr<'_>, image: bool) -> CowStr<'_> {
+    let candidate = url.trim();
+    let safe_scheme = http_url(candidate)
+        || (!image
+            && (has_url_prefix(candidate, "mailto:")
+                || has_url_prefix(candidate, "spice://quote/v1/")))
+        || (image && has_url_prefix(candidate, "data:image/"));
+    if safe_scheme || relative_url(candidate) {
         url
     } else {
         CowStr::Borrowed("")

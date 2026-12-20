@@ -187,17 +187,14 @@ fn link_click(controller: Controller) -> Callback<MouseEvent> {
             return;
         };
         let href = anchor.get_attribute("href").unwrap_or_default();
-        event.prevent_default();
-        event.stop_propagation();
-        if href.starts_with("#docs/") {
-            if let Link::Internal(target) = resolve("", true, &href) {
+        if href.is_empty() || href.starts_with("#docs/") {
+            event.prevent_default();
+            event.stop_propagation();
+            if !href.is_empty()
+                && let Link::Internal(target) = resolve("", true, &href)
+            {
                 controller.load(target, Visit::Push);
             }
-        } else if let Link::External(url) = resolve("", true, &href)
-            && let Some(window) = web_sys::window()
-        {
-            let _ =
-                window.open_with_url_and_target_and_features(&url, "_blank", "noopener,noreferrer");
         }
     })
 }
@@ -206,19 +203,12 @@ fn prepare_links(content: &NodeRef, fragment: &str) {
     let Some(element) = content.cast::<web_sys::Element>() else {
         return;
     };
-    if let Ok(anchors) = element.query_selector_all("a") {
+    if let Ok(anchors) = element.query_selector_all("a[href=\"\"]") {
         for index in 0..anchors.length() {
-            let Some(anchor) = anchors
+            if let Some(anchor) = anchors
                 .item(index)
                 .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
-            else {
-                continue;
-            };
-            let href = anchor.get_attribute("href").unwrap_or_default();
-            if matches!(resolve("", true, &href), Link::External(_)) {
-                let _ = anchor.set_attribute("target", "_blank");
-                let _ = anchor.set_attribute("rel", "noopener noreferrer");
-            } else if !href.starts_with("#docs/") {
+            {
                 let _ = anchor.remove_attribute("href");
             }
         }

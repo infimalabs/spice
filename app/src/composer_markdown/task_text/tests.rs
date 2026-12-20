@@ -49,7 +49,7 @@ fn code_blocks_and_link_text_never_gain_task_navigation() {
     assert!(html.contains(&format!("<code>{UNKNOWN}</code>")), "{html}");
     assert!(
         html.contains(&format!(
-            "<a href=\"https://example.test/a\">{ALSO_KNOWN}</a>"
+            "<a href=\"https://example.test/a\" target=\"_blank\" rel=\"noopener noreferrer\">{ALSO_KNOWN}</a>"
         )),
         "{html}"
     );

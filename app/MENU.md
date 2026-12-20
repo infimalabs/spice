@@ -28,7 +28,8 @@ starts on Help without a read. Documentation lazily reads the resident's linked
 rack: directories, breadcrumbs and its own Back/Forward stack stay inside the
 sheet and never change the app URL or browser history. Relative and
 `spice://docs` links resolve lexically inside the docs root. HTTP/HTTPS links
-open an isolated new tab; other schemes and escaping paths are inert. Markdown
+open an isolated new tab; other schemes and escaping paths are inert. Web
+links in messages and task text also open in a new tab. Markdown
 uses the shared sanitized renderer, diagrams and copy controls; images render
 only from admitted raster replies.
 
