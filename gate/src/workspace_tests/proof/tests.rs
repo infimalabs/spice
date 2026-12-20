@@ -8,8 +8,7 @@ fn a_shard_pins_incremental_off_over_an_inherited_setting() {
     ])
     .expect("fixture environment");
     let environment =
-        shard_environment(Path::new("/source"), Path::new("/writable"), inherited, &[])
-            .expect("shard environment");
+        shard_environment(Path::new("/writable"), inherited, &[]).expect("shard environment");
     let entries = environment
         .entries()
         .iter()
@@ -21,39 +20,6 @@ fn a_shard_pins_incremental_off_over_an_inherited_setting() {
     );
 }
 
-#[test]
-fn different_proof_checkouts_never_share_cargo_outputs() {
-    let outputs = |source| {
-        shard_environment(
-            Path::new(source),
-            Path::new("/worktree"),
-            Environment::new([
-                (CARGO_TARGET_DIR, "/ambient/target"),
-                (CARGO_BUILD_BUILD_DIR, "/ambient/build"),
-            ])
-            .expect("fixture environment"),
-            &[],
-        )
-        .expect("shard environment")
-    };
-    let first = outputs("/proof/one/root");
-    let second = outputs("/proof/two/root");
-    let repeated = outputs("/proof/one/root");
-    for name in [CARGO_TARGET_DIR, CARGO_BUILD_BUILD_DIR] {
-        let directory = |environment: &Environment| {
-            environment
-                .entries()
-                .iter()
-                .find_map(|(key, value)| (key == OsStr::new(name)).then(|| PathBuf::from(value)))
-                .expect("pinned Cargo output")
-        };
-        let first = directory(&first);
-        assert_eq!(first, directory(&repeated));
-        assert_ne!(first, directory(&second));
-        assert!(first.starts_with(Path::new("/worktree").join("target")));
-    }
-}
-
 /// `(CARGO_ENCODED_RUSTFLAGS, RUSTFLAGS)` in the environment of a shard
 /// appending `appended` under the `inherited` compiler environment.
 fn shard_rustflags(
@@ -61,13 +27,8 @@ fn shard_rustflags(
     appended: &[String],
 ) -> (Option<OsString>, Option<OsString>) {
     let inherited = Environment::new(inherited.iter().copied()).expect("fixture environment");
-    let environment = shard_environment(
-        Path::new("/source"),
-        Path::new("/writable"),
-        inherited,
-        appended,
-    )
-    .expect("shard environment");
+    let environment =
+        shard_environment(Path::new("/writable"), inherited, appended).expect("shard environment");
     let entries = environment
         .entries()
         .iter()

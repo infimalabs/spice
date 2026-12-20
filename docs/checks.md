@@ -32,10 +32,6 @@ run concurrently; scheduling never changes evidence identity or order. A
 compiler failure without parsed findings keeps its bounded captured output in
 the refusal reason rather than inventing findings.
 
-Staged Cargo proofs reuse compiled outputs only within the same proof checkout.
-A test that embeds its package path still reads the selected checkout when
-Spice changes workspaces.
-
 When `spice gate prove` or the installed commit hook produces a refusing
 report, open the report file named in its diagnostic for the evidence from
 that run. The inline findings are bounded. If the report could not be saved,
@@ -131,6 +127,7 @@ identity, and its recorded target is compared with the worktree. The seal and
 full object-identity verification run over a refilled tree exactly as over a
 fresh one.
 
+Staged Cargo proofs share the worktree build cache across retained checkouts.
 Selected Rust test targets and their source helpers, including linked package
 libraries without unit tests, may not embed `CARGO_MANIFEST_DIR` or
 `CARGO_MANIFEST_PATH` as runtime values with `env!` or `option_env!`. Read fixtures
