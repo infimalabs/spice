@@ -614,7 +614,11 @@ impl Inventory {
         Environment::new(entries).map_err(|error| WorkspaceTestError::new(error.to_string()))
     }
 
-    pub(super) fn selected(&self, tests: &[String]) -> Result<Self, WorkspaceTestError> {
+    pub(super) fn selected(
+        &self,
+        root: &Path,
+        tests: &[String],
+    ) -> Result<Self, WorkspaceTestError> {
         let selected = tests.iter().cloned().collect::<BTreeSet<_>>();
         let mut packages = self
             .packages
@@ -657,6 +661,7 @@ impl Inventory {
                 "selected test inventory drifted: expected {selected:?}, observed {observed:?}"
             )));
         }
+        super::runtime_paths::validate(root, &packages)?;
         let selected_packages = packages
             .iter()
             .map(|package| package.id.as_str())

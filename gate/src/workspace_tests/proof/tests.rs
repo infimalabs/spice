@@ -416,6 +416,56 @@ fn reached_targets_share_a_check_and_its_generated_source_authority() {
 }
 
 #[test]
+fn selected_test_sources_cannot_embed_the_cargo_checkout() {
+    let fixture = crate::test_repository::Fixture::repository("cargo-local-test-fixtures");
+    write_manifest(&fixture);
+    let test_source = r#"
+        #[cfg(test)]
+        mod helper;
+        #[test]
+        fn reads_fixture() {
+            let included = include_str!("fixture.txt");
+            assert_eq!(std::fs::read_to_string("src/fixture.txt").unwrap(), included);
+            helper::check();
+        }
+    "#;
+    fixture.write("src/lib.rs", test_source);
+    fixture.write("src/helper.rs", "pub fn check() {}\n");
+    fixture.write("src/main.rs", "fn main() {}\n");
+    fixture.write("build.rs", "fn main() {}\n");
+    fixture.write("src/fixture.txt", r#"env!("CARGO_MANIFEST_DIR")"#);
+    let root = fs::canonicalize(fixture.path()).expect("canonical fixture root");
+    let select = || {
+        let metadata = serde_json::from_value(fixture_metadata(&root)).expect("fixture metadata");
+        let inventory = inventory_from_metadata(metadata, &root, true)?;
+        inventory.selected(
+            &root,
+            &["plan-source-analysis::lib:plan_source_analysis".to_owned()],
+        )
+    };
+
+    let selected = select().expect("relative and included fixtures are admitted");
+    assert_eq!(selected.packages[0].targets[0].name, "plan_source_analysis");
+    fixture.write(
+        "src/helper.rs",
+        r#"pub fn check() { drop(format!("{:?}", std::option_env!(r"CARGO_MANIFEST_PATH"))); }"#,
+    );
+    let helper_error = select()
+        .expect_err("reject a checkout path in a reached helper")
+        .to_string();
+    assert!(helper_error.contains("src/helper.rs") && helper_error.contains("CARGO_MANIFEST_PATH"));
+    fixture.write("src/helper.rs", "pub fn check() {}\n");
+    fixture.write(
+        "src/lib.rs",
+        format!("{test_source}\nconst CHECKOUT: &str = env!(\"CARGO_MANIFEST_DIR\");"),
+    );
+    let test_error = select()
+        .expect_err("reject a checkout path in the test target")
+        .to_string();
+    assert!(test_error.contains("src/lib.rs") && test_error.contains("CARGO_MANIFEST_DIR"));
+}
+
+#[test]
 fn a_shards_executables_spend_one_execution_deadline() {
     let started = Instant::now();
     let deadline = started + SHARD_DEADLINE;

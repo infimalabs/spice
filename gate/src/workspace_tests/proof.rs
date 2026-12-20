@@ -289,7 +289,7 @@ fn plan_cargo_gate_shards(
 
     let mut tests = if include_tests {
         let report = selection_plan(&inventory, root, source, changed_sources)?.into_report();
-        let selected = inventory.selected(report.tests())?;
+        let selected = inventory.selected(root, report.tests())?;
         let test_sources = report.edges().iter().fold(
             BTreeMap::<String, Vec<String>>::new(),
             |mut sources, edge| {
