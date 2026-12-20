@@ -41,8 +41,9 @@ pub use inventory::{CargoSelectionInputs, cargo_selection_inputs_at};
 pub(crate) use inventory::{RustCheckUnit, workspace_package_reach_at};
 use prebuild::*;
 pub use proof::{
-    CargoExternalSourceAuthority, CargoGatePrebuild, CargoGateShard, CargoGateShardKind,
-    CargoGateShardPlan, CargoGateShardPlanning, CargoGateShardResult, plan_cargo_gate_shards_at,
+    CargoExternalSourceAuthority, CargoGateActivity, CargoGateObserver, CargoGateOutput,
+    CargoGatePrebuild, CargoGateShard, CargoGateShardKind, CargoGateShardPlan,
+    CargoGateShardPlanning, CargoGateShardResult, plan_cargo_gate_shards_at,
     run_cargo_gate_shard_at, windows_typechecks_declared_at,
 };
 use selection::{package_inventory, selection_plan};

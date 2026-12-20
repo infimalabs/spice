@@ -4,8 +4,11 @@ use super::*;
 use crate::execution_diagnostics::{self, ExecutionPhase};
 
 mod input_provenance;
+mod progress;
 
 use input_provenance::selected_package_input_paths;
+pub use progress::{CargoGateActivity, CargoGateObserver, CargoGateOutput};
+use progress::{notify, observe_cargo};
 
 const DIGEST_HEX_LENGTH: usize = 64;
 const RUST_TEST_THREADS: &str = "RUST_TEST_THREADS";
@@ -886,15 +889,19 @@ pub fn run_cargo_gate_shard_at(
     cargo: &OsStr,
     shard: &CargoGateShard,
     prebuild: &CargoGatePrebuild,
-    output: &mut impl Write,
+    output: CargoGateOutput<'_, impl Write>,
 ) -> Result<CargoGateShardResult, WorkspaceTestError> {
+    let CargoGateOutput { capture, activity } = output;
+    let activity = activity.as_ref();
     let environment = shard_environment(writable_root, environment, &shard.appended_rustflags)?;
     let runs = if shard.kind == CargoGateShardKind::Test {
+        notify(activity, CargoGateActivity::AwaitingPrebuild);
         // Only the shard that runs Cargo owns its diagnostics. Other shards
         // consume the same artifacts under their own execution deadlines.
         let messages = prebuild
             .0
             .get_or_init(|| {
+                notify(activity, CargoGateActivity::Prebuild);
                 let started = Instant::now();
                 let messages = prebuild::capture_workspace_test_prebuild(
                     root,
@@ -902,7 +909,8 @@ pub fn run_cargo_gate_shard_at(
                     cargo,
                     &shard.argv,
                     shard.action_id(),
-                    output,
+                    capture,
+                    observe_cargo(activity),
                 )?;
                 execution_diagnostics::record_phase(ExecutionPhase::Prebuild, started.elapsed());
                 execution_diagnostics::record_cargo_messages(&messages);
@@ -925,6 +933,7 @@ pub fn run_cargo_gate_shard_at(
             })
             .collect()
     } else {
+        notify(activity, CargoGateActivity::Typecheck);
         vec![(cargo.to_owned(), shard.argv.clone(), root.to_path_buf())]
     };
     let execution_started = Instant::now();
@@ -946,9 +955,16 @@ pub fn run_cargo_gate_shard_at(
             Cancellation::Never,
             shard.action_id(),
         )?;
-        run_shard_process(shard, spec, output)?;
+        let observation = if shard.kind == CargoGateShardKind::Test {
+            notify(activity, CargoGateActivity::TestExecutable(&program));
+            None
+        } else {
+            observe_cargo(activity)
+        };
+        run_shard_process(shard, spec, capture, observation)?;
     }
     execution_diagnostics::record_phase(ExecutionPhase::Execution, execution_started.elapsed());
+    notify(activity, CargoGateActivity::ExecutionFinished);
     Ok(CargoGateShardResult {
         action_id: shard.action_id.clone(),
         completion: "passed".to_owned(),
@@ -967,8 +983,9 @@ fn run_shard_process(
     shard: &CargoGateShard,
     spec: Spec,
     output: &mut impl Write,
+    observation: Option<Observation>,
 ) -> Result<(), WorkspaceTestError> {
-    let outcome = crate::measure::spawn(spec)
+    let outcome = crate::measure::spawn_observed(spec, observation)
         .map_err(|error| {
             WorkspaceTestError::new(format!("{} launch failed: {error}", shard.action_id))
         })?
@@ -992,6 +1009,12 @@ fn run_shard_process(
         execution_diagnostics::record_cargo_messages(stdout.bytes());
     }
     output.flush().map_err(output_error)?;
+    if let Some(error) = outcome.observation_failure() {
+        return Err(WorkspaceTestError::new(format!(
+            "{} output observation failed: {error}",
+            shard.action_id,
+        )));
+    }
     if !outcome.outputs_drained() {
         return Err(WorkspaceTestError::new(format!(
             "{} output did not drain",

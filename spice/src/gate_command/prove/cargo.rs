@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use super::*;
 
+mod progress;
+pub(super) use progress::watch;
+
 pub(super) const RUNNER: &str = "spice-cargo-proof-shard";
 pub(super) const RUNNER_VERSION: u64 = 2;
 pub(super) const INPUT_STRATEGY: &str = "cargo-package-closure-v1";
@@ -351,6 +354,7 @@ pub(super) fn request(request: Request<'_>) -> bool {
 pub(super) fn execute(
     execution: Execution,
     captures: &output::Captures,
+    activity: Option<gate::CargoGateObserver>,
 ) -> Result<(Digest, Option<Export>), ProveFailure> {
     let Execution {
         shard,
@@ -369,7 +373,10 @@ pub(super) fn execute(
         cargo.as_os_str(),
         &shard,
         &prebuild,
-        &mut capture,
+        gate::CargoGateOutput {
+            capture: &mut capture,
+            activity,
+        },
     )
     .map_err(|error| {
         ProveFailure::refusal(

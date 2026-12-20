@@ -7,7 +7,7 @@
 //! heartbeat while it runs, and its disposition when it ends. Progress is best
 //! effort; a lost write never changes a gate decision.
 //!
-//! Subprocess output never streams. [`retain`] keeps one complete capture as a
+//! Raw subprocess output does not stream. [`retain`] keeps a bounded capture as a
 //! content-addressed file below the Git common directory, and a failure shows
 //! only its bounded [`DiagnosticTail`] beside that file's path and digest.
 //! [`Summary`] is the final reply: one headline, ordered decision rows, and the
@@ -23,6 +23,9 @@ use std::time::{Duration, Instant};
 
 use wire::output::Export;
 use wire::{Digest, Domain};
+
+/// Live notices queued while the terminal is writing an earlier line.
+const PROGRESS_LINE_QUEUE: usize = 16;
 
 /// Interval between heartbeats while one step runs.
 pub(crate) const HEARTBEAT: Duration = Duration::from_secs(30);
@@ -131,25 +134,38 @@ impl Progress {
         phase: impl Fn() -> String + Sync,
         work: impl FnOnce() -> T,
     ) -> (T, Duration) {
+        self.watching_lines(phase, |lines| {
+            let value = work();
+            drop(lines);
+            value
+        })
+    }
+
+    /// Run with additional brief, best-effort notices on the heartbeat thread.
+    /// Producers use `try_send`; terminal writes never backpressure a child.
+    pub(super) fn watching_lines<T>(
+        &self,
+        phase: impl Fn() -> String + Sync,
+        work: impl FnOnce(mpsc::SyncSender<String>) -> T,
+    ) -> (T, Duration) {
         let started = Instant::now();
-        let (stop, stopped) = mpsc::channel::<()>();
+        let (lines, pending) = mpsc::sync_channel(PROGRESS_LINE_QUEUE);
         let phase = &phase;
         let value = std::thread::scope(|scope| {
             scope.spawn(move || {
-                while matches!(
-                    stopped.recv_timeout(self.interval),
-                    Err(RecvTimeoutError::Timeout)
-                ) {
-                    self.line(format_args!(
-                        "{} running {}",
-                        phase(),
-                        Elapsed(started.elapsed())
-                    ));
+                loop {
+                    match pending.recv_timeout(self.interval) {
+                        Ok(line) => self.line(format_args!("{line}")),
+                        Err(RecvTimeoutError::Timeout) => self.line(format_args!(
+                            "{} running {}",
+                            phase(),
+                            Elapsed(started.elapsed())
+                        )),
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             });
-            let value = work();
-            drop(stop);
-            value
+            work(lines)
         });
         (value, started.elapsed())
     }

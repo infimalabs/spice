@@ -61,6 +61,7 @@ pub(super) fn workspace_prebuilt_selection(
         &arguments,
         "selected workspace-test prebuild",
         output,
+        None,
     )?;
     writeln!(
         output,
@@ -704,7 +705,7 @@ where
         Cancellation::Never,
         owner,
     )?;
-    capture_prebuild(spec, output, command, owner)
+    capture_prebuild(spec, output, command, owner, None)
 }
 
 /// Build every workspace test target once under [`WORKSPACE_PREBUILD_DEADLINE`]
@@ -716,6 +717,7 @@ pub(super) fn capture_workspace_test_prebuild(
     arguments: &[String],
     owner: &str,
     output: &mut impl Write,
+    observation: Option<Observation>,
 ) -> Result<Vec<u8>, WorkspaceTestError> {
     let spec = prebuild_process_spec(
         cargo,
@@ -731,6 +733,7 @@ pub(super) fn capture_workspace_test_prebuild(
         output,
         &format!("cargo {}", arguments.join(" ")),
         owner,
+        observation,
     )
 }
 
@@ -739,15 +742,24 @@ fn capture_prebuild(
     output: &mut impl Write,
     command: &str,
     owner: &str,
+    observation: Option<Observation>,
 ) -> Result<Vec<u8>, WorkspaceTestError> {
     writeln!(output, "[rust-test] stage=prebuild command={command:?}").map_err(output_error)?;
     output.flush().map_err(output_error)?;
     let started = Instant::now();
-    let outcome = crate::measure::spawn(spec)
+    let retain_stderr = observation.is_some();
+    let outcome = crate::measure::spawn_observed(spec, observation)
         .map_err(|error| WorkspaceTestError::new(format!("prebuild launch failed: {error}")))?
         .wait()
         .map_err(|error| WorkspaceTestError::new(format!("prebuild wait failed: {error}")))?;
-    let capture_failed = !outcome.outputs_drained()
+    if retain_stderr && let Some(stderr) = outcome.stderr() {
+        output.write_all(stderr.bytes()).map_err(output_error)?;
+        if !stderr.bytes().is_empty() && !stderr.bytes().ends_with(b"\n") {
+            writeln!(output).map_err(output_error)?;
+        }
+    }
+    let capture_failed = outcome.observation_failure().is_some()
+        || !outcome.outputs_drained()
         || outcome
             .stdout()
             .is_some_and(|captured| captured.truncated())
@@ -756,7 +768,7 @@ fn capture_prebuild(
             .is_some_and(|captured| captured.truncated());
     let disposition = match outcome.completion() {
         Completion::Exited(status) if status.success() && !capture_failed => "success".to_owned(),
-        Completion::Exited(status) if capture_failed => {
+        Completion::Exited(_) if capture_failed => {
             format!(
                 "capture-failed after {}",
                 completion_name(outcome.completion())
@@ -777,9 +789,8 @@ fn capture_prebuild(
             .stdout()
             .map(|stdout| stdout.bytes().to_vec())
             .ok_or_else(|| WorkspaceTestError::new(format!("{owner} captured no stdout"))),
-        completion => Err(WorkspaceTestError::new(format!(
-            "{owner} ended as {}: stdout-tail={:?}; stderr-tail={:?}",
-            completion_name(completion),
+        _ => Err(WorkspaceTestError::new(format!(
+            "{owner} ended as {disposition}: stdout-tail={:?}; stderr-tail={:?}",
             captured_excerpt(outcome.stdout()),
             captured_excerpt(outcome.stderr()),
         ))),
