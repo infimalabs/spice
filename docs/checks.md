@@ -131,8 +131,9 @@ identity, and its recorded target is compared with the worktree. The seal and
 full object-identity verification run over a refilled tree exactly as over a
 fresh one.
 
-Selected Rust test targets and their source helpers may not embed
-`CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` as runtime values with `env!` or
-`option_env!`. Read fixtures relative to the selected Cargo package, or include
-their contents with a declared compile-time file macro. This check reads source;
+Selected Rust test targets and their source helpers, including linked package
+libraries without unit tests, may not embed `CARGO_MANIFEST_DIR` or
+`CARGO_MANIFEST_PATH` as runtime values with `env!` or `option_env!`. Read fixtures
+relative to the selected Cargo package, or include their contents with a
+declared compile-time file macro. This check reads source;
 it does not sandbox test execution.
