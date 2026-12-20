@@ -26,6 +26,7 @@ mod coordinator;
 mod inventory;
 mod prebuild;
 mod proof;
+mod runtime_paths;
 mod selection;
 mod source_reach;
 mod web;
@@ -491,7 +492,7 @@ fn prepare_selected_execution(
     )
     .map_err(output_error)?;
     let inventory_started = Instant::now();
-    let selected = inventory.selected(tests)?;
+    let selected = inventory.selected(root, tests)?;
     writeln!(
         output,
         "[rust-test] stage=selected-inventory-terminal elapsed_ms={} disposition=success",
