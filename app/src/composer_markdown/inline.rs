@@ -9,7 +9,9 @@
 
 use pulldown_cmark::{CowStr, Event as MarkdownEvent, Parser, Tag, TagEnd};
 
-use super::{OPTIONS, coalesce_text_events, inline_task_chips, math, sanitize_markdown_event};
+use super::{
+    OPTIONS, browser_link, coalesce_text_events, inline_task_chips, math, sanitize_markdown_event,
+};
 
 /// What a rendered line may hold besides text.
 pub(crate) enum LineControls<'r> {
@@ -56,7 +58,7 @@ pub(crate) fn render_line(markdown: &str, controls: &LineControls<'_>) -> String
         }
     }
     let mut html = String::new();
-    pulldown_cmark::html::push_html(&mut html, rendered.into_iter());
+    pulldown_cmark::html::push_html(&mut html, rendered.into_iter().map(browser_link));
     html
 }
 

@@ -456,6 +456,32 @@ fn every_image_only_markdown_shape_renders_one_card_wide_stack() {
 }
 
 #[test]
+fn message_web_links_open_separately_but_app_routes_do_not() {
+    let rendered = render_received(
+        "[web](HTTPS://example.test/?a=1&b=2 \"Title\") \
+         [path](/export) [work](#/work) [mail](mailto:a@example.test) \
+         [unsafe](javascript:alert)",
+    );
+    let html = rendered.html;
+    assert!(
+        html.contains(
+            "<a href=\"HTTPS://example.test/?a=1&amp;b=2\" title=\"Title\" target=\"_blank\" rel=\"noopener noreferrer\">web</a>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a href=\"/export\" target=\"_blank\" rel=\"noopener noreferrer\">path</a>"),
+        "{html}"
+    );
+    assert!(html.contains("<a href=\"#/work\">work</a>"), "{html}");
+    assert!(
+        html.contains("<a href=\"mailto:a@example.test\">mail</a>"),
+        "{html}"
+    );
+    assert!(!html.contains("javascript:"), "{html}");
+}
+
+#[test]
 fn image_actions_preserve_the_stack_without_admitting_script_urls() {
     let rendered = render_received(
         "![remote](https://example.test/image.png)\n\n\
