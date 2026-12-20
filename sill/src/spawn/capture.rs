@@ -1,8 +1,8 @@
 use super::frame_queue::{self, FrameReceiver, FrameSender, SendError};
+use super::records::{CaptureFrames, Frame, Framer, Sink};
 use super::{CapturedOutput, IoFailure, ProcessState, WAKE_BYTE, fail_observation, platform};
 use crate::observe::{
-    Observation, ObservationFailure, ObservationStall, ObservedRecord, OutputStream,
-    RecordBoundary, RecordObserver,
+    Observation, ObservationFailure, ObservationStall, ObservedRecord, OutputStream, RecordObserver,
 };
 use crate::spec::ProcessGroup;
 use std::io::{self, Read};
@@ -85,15 +85,6 @@ pub(super) struct FailureContext {
     pub(super) failed: AtomicBool,
 }
 
-#[derive(Debug)]
-enum Frame {
-    Record {
-        bytes: Vec<u8>,
-        boundary: RecordBoundary,
-    },
-    End,
-}
-
 pub(super) struct CaptureWorker {
     pub(super) stream: OutputStream,
     pub(super) observation: Option<Observation>,
@@ -128,7 +119,7 @@ where
         wake,
         observer_wake,
     } = worker;
-    let selected = observation.is_some();
+    let selected = observation.as_ref().is_some_and(Observation::is_required);
     let failure_supervised = failure_observer.is_some();
     let (interrupt, interrupt_receiver) = if selected {
         (None, None)
@@ -140,8 +131,9 @@ where
     let state = new_capture_state(limit, retention, selected);
     let worker_state = Arc::clone(&state);
     let worker = std::thread::spawn(move || {
-        let mut framer = observation.map(|observation| {
-            SelectedFramer::new(
+        let mut frames = CaptureFrames::start(observation, |observation, deadline| {
+            SelectedSink::start(
+                deadline,
                 observation,
                 Arc::clone(&failure),
                 Arc::clone(&worker_state),
@@ -171,9 +163,7 @@ where
             }
             match reader.read(&mut buffer) {
                 Ok(0) => {
-                    if let Some(framer) = &mut framer {
-                        framer.finish();
-                    }
+                    frames.finish();
                     if let Ok(mut state) = worker_state.lock() {
                         state.output.complete = true;
                     }
@@ -192,9 +182,7 @@ where
                         super::fail_capture(&failure);
                         return;
                     }
-                    if let Some(framer) = &mut framer
-                        && !framer.push(&buffer[..read])
-                    {
+                    if !frames.push(&buffer[..read]) {
                         return;
                     }
                 }
@@ -343,30 +331,27 @@ fn record_reader_failure(
     }
 }
 
-struct SelectedFramer {
+struct SelectedSink {
     stream: OutputStream,
-    limit: usize,
     capacity: usize,
     sink_deadline: Duration,
-    record: Vec<u8>,
-    discarding: bool,
     sender: FrameSender<Frame>,
     observer: Arc<dyn RecordObserver>,
     failure: Arc<FailureContext>,
 }
 
-impl SelectedFramer {
-    fn new(
+impl SelectedSink {
+    fn start(
+        sink_deadline: Duration,
         observation: Observation,
         failure: Arc<FailureContext>,
         state: Arc<Mutex<CaptureState>>,
         wake: std::os::unix::net::UnixDatagram,
         observer: Arc<dyn RecordObserver>,
-    ) -> Self {
+    ) -> Framer<Self> {
         let stream = observation.stream();
         let limit = observation.frame_limit();
         let capacity = observation.queue_capacity();
-        let sink_deadline = observation.sink_deadline();
         let (sender, receiver) = frame_queue::bounded(capacity);
         start_observer_worker(
             receiver,
@@ -380,75 +365,21 @@ impl SelectedFramer {
                 wake,
             },
         );
-        Self {
-            stream,
+        Framer::new(
             limit,
-            capacity,
-            sink_deadline,
-            record: Vec::with_capacity(limit.min(8 * 1024)),
-            discarding: false,
-            sender,
-            observer,
-            failure,
-        }
+            Self {
+                stream,
+                capacity,
+                sink_deadline,
+                sender,
+                observer,
+                failure,
+            },
+        )
     }
+}
 
-    fn push(&mut self, bytes: &[u8]) -> bool {
-        let mut rest = bytes;
-        loop {
-            if self.discarding {
-                let Some(index) = rest.iter().position(|byte| *byte == b'\n') else {
-                    return true;
-                };
-                self.discarding = false;
-                rest = &rest[index + 1..];
-            }
-            let Some(index) = rest.iter().position(|byte| *byte == b'\n') else {
-                return self.extend_or_truncate(rest, false);
-            };
-            if !self.extend_or_truncate(&rest[..=index], true) {
-                return false;
-            }
-            rest = &rest[index + 1..];
-        }
-    }
-
-    /// Admits one segment into the pending record, truncating at the limit.
-    ///
-    /// An oversized record is delivered as its bounded head under
-    /// [`RecordBoundary::Truncated`]; the remainder through the closing newline
-    /// is discarded and the next record frames normally. The limit is a
-    /// per-record admission bound, not a failure of the stream, so capture
-    /// survives and nothing beyond the limit is ever buffered.
-    fn extend_or_truncate(&mut self, segment: &[u8], delimited: bool) -> bool {
-        let available = self.limit.saturating_sub(self.record.len());
-        if segment.len() > available {
-            self.record.extend_from_slice(&segment[..available]);
-            self.discarding = !delimited;
-            return self.send(RecordBoundary::Truncated);
-        }
-        self.record.extend_from_slice(segment);
-        if delimited {
-            return self.send(RecordBoundary::Complete);
-        }
-        true
-    }
-
-    fn finish(&mut self) {
-        if !self.record.is_empty() && !self.send(RecordBoundary::Terminal) {
-            return;
-        }
-        let _accepted = self.submit(Frame::End);
-    }
-
-    fn send(&mut self, boundary: RecordBoundary) -> bool {
-        let frame = Frame::Record {
-            bytes: std::mem::take(&mut self.record),
-            boundary,
-        };
-        self.submit(frame)
-    }
-
+impl Sink for SelectedSink {
     fn submit(&self, frame: Frame) -> bool {
         let started = Instant::now();
         match self.sender.send_by(frame, started, self.sink_deadline) {
@@ -474,7 +405,9 @@ impl SelectedFramer {
             }
         }
     }
+}
 
+impl SelectedSink {
     fn fail(&self, failure: ObservationFailure) {
         fail_observation(&self.failure, &self.observer, failure);
     }

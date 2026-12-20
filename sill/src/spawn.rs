@@ -1361,5 +1361,7 @@ mod guardian;
 mod launch;
 #[cfg(unix)]
 mod platform;
+#[cfg(any(unix, windows))]
+mod records;
 #[cfg(windows)]
 mod windows;

@@ -59,12 +59,12 @@ pub(super) fn observe_cargo(observer: Option<&CargoGateObserver>) -> Option<Obse
     // The full capture has its own, larger byte limit. Live records only need
     // enough space for a Cargo stage label, even for a long compiler diagnostic.
     const STATUS_FRAME_LIMIT: usize = 1024;
+    const STATUS_QUEUE_CAPACITY: usize = 32;
     observer.map(|observer| {
-        Observation::new(
+        Observation::best_effort(
             OutputStream::Stderr,
             STATUS_FRAME_LIMIT,
-            RECORD_QUEUE_CAPACITY,
-            OUTPUT_DRAIN_DEADLINE,
+            STATUS_QUEUE_CAPACITY,
             Arc::new(CargoStderr(Arc::clone(observer))),
         )
         .expect("Cargo stderr observation uses nonzero bounds")

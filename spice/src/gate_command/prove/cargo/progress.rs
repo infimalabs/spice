@@ -1,6 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc::SyncSender};
+use std::sync::{Arc, Mutex, mpsc::SyncSender};
 use std::time::Duration;
 
 use gate::{CargoGateActivity, CargoGateObserver};
@@ -22,7 +21,7 @@ pub(in crate::gate_command::prove) fn watch<T>(
                 step: step.to_owned(),
                 phase: phase.clone(),
                 lines,
-                first_compile: AtomicBool::new(true),
+                compile: Mutex::new(CompileNotices::Inactive),
             });
             // A bounded child drain can abandon its observer; it cannot keep
             // the progress reporter alive after this execution returns.
@@ -42,30 +41,55 @@ struct LiveCargo {
     step: String,
     phase: Phase,
     lines: SyncSender<String>,
-    first_compile: AtomicBool,
+    compile: Mutex<CompileNotices>,
+}
+
+enum CompileNotices {
+    Inactive,
+    First,
+    Later,
 }
 
 impl LiveCargo {
     fn record(&self, event: CargoGateActivity<'_>) {
+        // A tapped record can arrive after Cargo exits. Serialize its
+        // publication with the transition to test execution or validation.
+        let Ok(mut compile) = self.compile.lock() else {
+            return;
+        };
         let (label, immediate) = match event {
             CargoGateActivity::AwaitingPrebuild => {
                 ("waiting for shared Cargo prebuild".into(), false)
             }
-            CargoGateActivity::Prebuild => ("running Cargo test prebuild".into(), true),
-            CargoGateActivity::Typecheck => ("running Cargo typecheck".into(), true),
+            CargoGateActivity::Prebuild => {
+                *compile = CompileNotices::First;
+                ("running Cargo test prebuild".into(), true)
+            }
+            CargoGateActivity::Typecheck => {
+                *compile = CompileNotices::First;
+                ("running Cargo typecheck".into(), true)
+            }
             CargoGateActivity::TestExecutable(executable) => {
+                *compile = CompileNotices::Inactive;
                 let binary = Path::new(executable).file_name().unwrap_or(executable);
                 (
                     clip(&format!("running test executable {binary:?}"), LABEL_CHARS),
                     true,
                 )
             }
-            CargoGateActivity::ExecutionFinished => ("validating shard evidence".into(), false),
-            CargoGateActivity::Compile(line) => (
-                status_label(line),
-                self.first_compile.swap(false, Ordering::Relaxed),
-            ),
-            CargoGateActivity::LockWait(line) => (status_label(line), true),
+            CargoGateActivity::ExecutionFinished => {
+                *compile = CompileNotices::Inactive;
+                ("validating shard evidence".into(), false)
+            }
+            CargoGateActivity::Compile(line) if !matches!(*compile, CompileNotices::Inactive) => {
+                let immediate = matches!(*compile, CompileNotices::First);
+                *compile = CompileNotices::Later;
+                (status_label(line), immediate)
+            }
+            CargoGateActivity::LockWait(line) if !matches!(*compile, CompileNotices::Inactive) => {
+                (status_label(line), true)
+            }
+            CargoGateActivity::Compile(_) | CargoGateActivity::LockWait(_) => return,
         };
         let notice = immediate.then(|| format!("{}: {label}", self.step));
         self.phase.set(label);
@@ -106,8 +130,13 @@ mod tests {
             step: "cargo:test:pkg".into(),
             phase: Phase::new("preparing"),
             lines,
-            first_compile: AtomicBool::new(true),
+            compile: Mutex::new(CompileNotices::Inactive),
         };
+        live.record(CargoGateActivity::Prebuild);
+        assert_eq!(
+            received.try_recv().unwrap(),
+            "cargo:test:pkg: running Cargo test prebuild"
+        );
         live.record(CargoGateActivity::LockWait(
             "Blocking waiting for file lock on artifact directory",
         ));
@@ -129,5 +158,10 @@ mod tests {
             received.try_recv().unwrap(),
             "cargo:test:pkg: running test executable \"pkg-tests\""
         );
+        live.record(CargoGateActivity::LockWait(
+            "Blocking waiting for file lock on artifact directory",
+        ));
+        assert_eq!(live.phase.get(), "running test executable \"pkg-tests\"");
+        assert_eq!(received.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
 }

@@ -1009,12 +1009,6 @@ fn run_shard_process(
         execution_diagnostics::record_cargo_messages(stdout.bytes());
     }
     output.flush().map_err(output_error)?;
-    if let Some(error) = outcome.observation_failure() {
-        return Err(WorkspaceTestError::new(format!(
-            "{} output observation failed: {error}",
-            shard.action_id,
-        )));
-    }
     if !outcome.outputs_drained() {
         return Err(WorkspaceTestError::new(format!(
             "{} output did not drain",

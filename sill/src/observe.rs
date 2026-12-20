@@ -175,16 +175,16 @@ impl fmt::Display for ObservationFailure {
 
 /// Sink for byte-exact selected-stream records.
 ///
-/// `observe` is called by a bounded worker, never by the pipe reader. Its
-/// delivery limit belongs to [`Observation`], independently of the process's
-/// post-exit output-drain deadline. A finite queue bounds buffered records
-/// while a slow sink catches up.
+/// `observe` is called by a worker, never by the pipe reader. Required
+/// delivery has a deadline independent of process output draining.
+/// Best-effort delivery drops records when its bounded queue fills.
 pub trait RecordObserver: Send + Sync + 'static {
     /// Accept one complete or terminal record.
     ///
     /// # Errors
     ///
-    /// Returning an error terminates the observed process group.
+    /// For required delivery an error terminates the process group. For
+    /// best-effort delivery it only stops further notifications.
     fn observe(&self, record: ObservedRecord<'_>) -> Result<(), ObserveError>;
 
     /// Finish the selected stream after all records, including a terminal tail.
@@ -220,7 +220,7 @@ pub struct Observation {
     stream: OutputStream,
     frame_limit: usize,
     queue_capacity: usize,
-    sink_deadline: Duration,
+    sink_deadline: Option<Duration>,
     #[cfg_attr(
         not(any(unix, windows)),
         expect(
@@ -245,13 +245,47 @@ impl Observation {
         sink_deadline: Duration,
         observer: Arc<dyn RecordObserver>,
     ) -> Result<Self, ObservationSpecError> {
+        Self::with_deadline(
+            stream,
+            frame_limit,
+            queue_capacity,
+            Some(sink_deadline),
+            observer,
+        )
+    }
+
+    /// Tap records without making their delivery part of process completion.
+    ///
+    /// A full queue drops the current record. A blocked or lost observer is
+    /// never awaited by the process owner and cannot stop capture or the child.
+    /// Only [`RecordObserver::observe`] is called, possibly after child exit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ObservationSpecError`] if either bound is zero.
+    pub fn best_effort(
+        stream: OutputStream,
+        frame_limit: usize,
+        queue_capacity: usize,
+        observer: Arc<dyn RecordObserver>,
+    ) -> Result<Self, ObservationSpecError> {
+        Self::with_deadline(stream, frame_limit, queue_capacity, None, observer)
+    }
+
+    fn with_deadline(
+        stream: OutputStream,
+        frame_limit: usize,
+        queue_capacity: usize,
+        sink_deadline: Option<Duration>,
+        observer: Arc<dyn RecordObserver>,
+    ) -> Result<Self, ObservationSpecError> {
         if frame_limit == 0 {
             return Err(ObservationSpecError::ZeroFrameLimit);
         }
         if queue_capacity == 0 {
             return Err(ObservationSpecError::ZeroQueueCapacity);
         }
-        if sink_deadline.is_zero() {
+        if sink_deadline.is_some_and(|deadline| deadline.is_zero()) {
             return Err(ObservationSpecError::ZeroSinkDeadline);
         }
         Ok(Self {
@@ -279,9 +313,15 @@ impl Observation {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) const fn sink_deadline(&self) -> Duration {
+    pub(crate) const fn required_deadline(&self) -> Option<Duration> {
         self.sink_deadline
     }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) const fn is_required(&self) -> bool {
+        self.sink_deadline.is_some()
+    }
+
     #[cfg(any(unix, windows))]
     pub(crate) fn observer(&self) -> Arc<dyn RecordObserver> {
         Arc::clone(&self.observer)
