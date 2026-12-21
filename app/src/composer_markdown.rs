@@ -1266,9 +1266,18 @@ fn sanitize_markdown_tag(tag: Tag<'_>) -> Tag<'_> {
 }
 
 fn browser_link(event: MarkdownEvent<'_>) -> MarkdownEvent<'_> {
-    let MarkdownEvent::Start(Tag::Link { ref dest_url, .. }) = event else {
+    let MarkdownEvent::Start(Tag::Link {
+        link_type,
+        ref dest_url,
+        ..
+    }) = event
+    else {
         return event;
     };
+    // The Markdown writer adds `mailto:` to email autolinks, not the parser.
+    if link_type == pulldown_cmark::LinkType::Email {
+        return event;
+    }
     let url = dest_url.trim();
     if url.is_empty() || url.starts_with('#') || !(http_url(url) || relative_url(url)) {
         return event;
