@@ -46,6 +46,15 @@ pub(super) fn cargo_build(
         OsString::from("--config"),
         OsString::from(super::candidate().debug_config()),
     ]);
+    if target == ReleaseTarget::X86_64PcWindowsMsvc {
+        // Local ThinLTO can pick the prevailing Rust SEH COMDAT definition in
+        // codegen completion order. Its placement and PDB identity affect the
+        // executable bytes. "off" disables local ThinLTO; false does not.
+        arguments.extend([
+            OsString::from("--config"),
+            OsString::from("profile.release.lto=\"off\""),
+        ]);
+    }
     let mut link = canvas.native_link(target_dir, object, crate::app::LinkProfile::Release)?;
     if target == ReleaseTarget::X86_64UnknownLinuxMusl {
         link.arguments.extend([
