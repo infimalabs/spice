@@ -260,21 +260,14 @@ left and right sheets coexist above that veil. On a phone, Spice temporarily
 hides the left sheet and closing Spice restores it. Opening and dismissal
 preserve the laid-out composer and return focus outside.
 
-**Chat** is the default. Ask a question or give an agent direction here
-without creating a board entry. The **To** row offers **Any**, pressed while
-none is chosen, **All**, pressed when every current agent is chosen, and a
-pill per current agent. Chosen pills are solid accent and toggle individually:
-choosing All and then unchecking one keeps the rest.
-With none chosen, the resident picks the best eligible agent from retained
-conversation profiles, possibly starting a vacant one. One chosen agent is a
-named send. Acceptance closes the sheet and focuses the recipient's Chat
-composer if it is available; Back returns. Several agents each get the whole
-composition once, as one fanout needing all reachable; the composer holds
-until every branch settles, then one toast names the accepted recipients and
-any refusals. Refusal keeps the composition with only refused agents chosen.
-Full acceptance clears and closes the sheet without changing the view. Start
-typing from the focused launcher to reopen the global composer and keep
-writing, or move focus to leave it closed.
+**Chat** sends direction without creating a board entry. **To** shows **Any**
+when none is chosen; the resident then picks an eligible agent, possibly
+waking one. **All** selects every agent; each pressed pill can be toggled off.
+An accepted send to one agent closes the sheet and focuses that agent's Chat
+editor if available; Back returns. A send to several delivers the composition
+once per agent and waits for every outcome. Refusal keeps the draft with only
+refused agents chosen. Full acceptance closes in place; type from the focused
+launcher to reopen with that text, or move focus to leave it closed.
 
 The composer and Draft editor report progress and every acceptance, creation,
 save, or refusal through the shared toast; neither owns a status line.

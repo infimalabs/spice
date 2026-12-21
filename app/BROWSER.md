@@ -245,27 +245,19 @@ only with none chosen, chosen pills are solid accent among muted outlines, and
 choosing never resizes a pill or the dialog. Several
 chosen agents each get one card and one toast names every outcome; a refusal
 keeps the composition with only refused agents chosen.
-A durably accepted direct send (Any or one chosen agent) must close the sheet,
-open that response's exact primary composer in Chat, reveal a hidden team and
-focus its writing field; Back restores the preceding route. Repeat the send
-while already on that agent's route: focus must still reach its writing field,
-without another history entry. A multicast or broadcast closes without
-changing routes: type a letter while the launcher has focus and check that
-the sheet opens with that letter in the editor. Moving focus away leaves the
-sheet closed. While the response is pending, keep the route. If the accepted
-lane is absent from the current roster, keep the current route under the
-accepted-for-agent toast rather than opening a broken target.
-Once any submit is locally admitted the dialog is busy: its composition
-desaturates and seals against every edit and resubmission, and the
-action keeps its word and reads busy, as the team SEND does. Escape or an
-outside click still collapses it; the strip stays clickable and reopens the same
-sealed pending view. Durable
-acceptance alone clears or hands off the submitted content. A
-refusal or transport failure restores the exact text, media, recipient and work
-fields and toasts the server error, returning focus to the editor only while the
-dialog is still open. Every send, creation, save and refusal reports on the
-shared toast and fades: compare the composer's and the Draft editor's height
-before and after each, and find no status line in either.
+Verify that Any, a named send, and a broadcast to a fleet of one close the
+sheet on durable acceptance and focus the exact recipient's Chat editor,
+revealing its team if hidden. Back restores the previous route; a repeat on
+that route refocuses without adding history. Keep the route while pending or
+when the accepted lane is missing. A successful send to several closes in
+place: typing a letter on the focused launcher reopens with that letter in
+the draft; moving focus away leaves it closed.
+An admitted send locks and dims the draft and marks the action busy without
+relabeling. Escape and outside clicks close it; reopening shows the same
+locked draft. Only durable acceptance clears or hands it off. Refusal or
+transport failure keeps its fields and refocuses only an open editor. Check
+that send, creation, save, and refusal use the shared toast without resizing
+the composer or Draft editor.
 
 Outside text fields, press `c` to open Chat; check Help lists the same key.
 Press Command-Enter in Chat mode: one send goes to the chosen or best-matched
