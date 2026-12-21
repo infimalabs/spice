@@ -405,6 +405,7 @@ pub(super) fn cargo_check_selections(
 ) -> Result<Vec<CargoCheckSelection>, WorkspaceTestError> {
     let selected_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut reached = BTreeMap::<&str, BTreeSet<CargoTargetSelection>>::new();
+    let mut direct = BTreeSet::new();
     if changed_sources.is_empty() {
         select_package_checks(inventory.packages.iter(), &mut reached)?;
     }
@@ -424,10 +425,12 @@ pub(super) fn cargo_check_selections(
         if claims.is_empty() {
             let package = uncompiled_data(inventory, &absolute)
                 .ok_or_else(|| unclassified_source(inventory, changed, &absolute))?;
+            direct.insert(package.id.as_str());
             select_package_checks([package], &mut reached)?;
         }
         let direct_test_only = exact_test_only_claim(&claims, &absolute);
         for claim in claims {
+            direct.insert(claim.package.id.as_str());
             if claim.package_wide {
                 select_package_checks([claim.package], &mut reached)?;
                 select_reverse_package_checks(
@@ -479,6 +482,7 @@ pub(super) fn cargo_check_selections(
                 .get(package.id.as_str())
                 .map(|targets| CargoCheckSelection {
                     name: package.name.clone(),
+                    directly_changed: direct.contains(package.id.as_str()),
                     targets: targets.iter().cloned().collect(),
                 })
         })

@@ -66,6 +66,9 @@ pub struct CargoGateShard {
     kind: CargoGateShardKind,
     action_id: String,
     package: String,
+    /// Dispatch priority for this change, never part of receipt authority.
+    #[serde(skip)]
+    directly_changed: bool,
     /// A test shard's package manifest relative to the selected root.
     #[serde(skip_serializing_if = "Option::is_none")]
     manifest: Option<String>,
@@ -153,6 +156,12 @@ impl CargoGateShard {
     #[must_use]
     pub fn package(&self) -> &str {
         &self.package
+    }
+
+    /// Whether this host shard proves a package directly reached by a changed source.
+    #[must_use]
+    pub const fn directly_changed(&self) -> bool {
+        self.directly_changed
     }
 
     #[must_use]
@@ -291,7 +300,7 @@ fn plan_cargo_gate_shards(
     let mut tests = if include_tests {
         let report = selection_plan(&inventory, root, source, changed_sources)?.into_report();
         let selected = inventory.selected(root, report.tests())?;
-        let test_sources = report.edges().iter().fold(
+        let by_target = report.edges().iter().fold(
             BTreeMap::<String, Vec<String>>::new(),
             |mut sources, edge| {
                 sources
@@ -303,6 +312,14 @@ fn plan_cargo_gate_shards(
         );
         let test_packages = partition_with_target_limit(&selected, PROOF_TARGETS_PER_SHARD);
         validate_partition_with_target_limit(&selected, &test_packages, PROOF_TARGETS_PER_SHARD)?;
+        let test_sources = TestSources {
+            by_target,
+            direct_packages: typechecks
+                .iter()
+                .filter(|shard| shard.directly_changed())
+                .map(CargoGateShard::package)
+                .collect(),
+        };
         test_packages
             .iter()
             .map(|package| {
@@ -362,6 +379,7 @@ fn typecheck_shards(
                     check_identity(&targets)
                 ),
                 package: check.name.clone(),
+                directly_changed: check.directly_changed,
                 manifest: None,
                 targets: targets
                     .iter()
@@ -420,6 +438,7 @@ fn windows_typecheck_shard(
             "cargo:typecheck:{WINDOWS_TYPECHECK_SCOPE}::{WINDOWS_TYPECHECK_IDENTITY}"
         ),
         package: WINDOWS_TYPECHECK_SCOPE.to_owned(),
+        directly_changed: false,
         manifest: None,
         targets: vec![WINDOWS_TYPECHECK_IDENTITY.to_owned()],
         argv: [
@@ -463,12 +482,17 @@ fn typecheck_provenance(
     Ok(provenance)
 }
 
+struct TestSources<'a> {
+    by_target: BTreeMap<String, Vec<String>>,
+    direct_packages: BTreeSet<&'a str>,
+}
+
 fn test_shard(
     inventory: &Inventory,
     root: &Path,
     package: &PackageInventory,
     selected_paths: &[String],
-    test_sources: &BTreeMap<String, Vec<String>>,
+    test_sources: &TestSources<'_>,
     source_analysis: &mut CompileTimeSourceAnalysis,
     external_source: Option<&CargoExternalSourceAuthority>,
 ) -> Result<CargoGateShard, WorkspaceTestError> {
@@ -492,6 +516,7 @@ fn test_shard(
         .iter()
         .flat_map(|target| {
             test_sources
+                .by_target
                 .get(&format!("{}::{target}", package.name))
                 .into_iter()
                 .flatten()
@@ -522,6 +547,7 @@ fn test_shard(
         kind: CargoGateShardKind::Test,
         action_id: format!("cargo:test:{}::{identity}", package.name),
         package: package.name.clone(),
+        directly_changed: test_sources.direct_packages.contains(package.name.as_str()),
         manifest: Some(manifest),
         targets,
         argv,

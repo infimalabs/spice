@@ -11,6 +11,7 @@ use super::{PreparedAction, ProveActionReport, ProveDisposition, ProveFailure};
 
 #[path = "single_flight/schedule.rs"]
 mod schedule;
+pub(super) use schedule::Wave;
 
 #[cfg(test)]
 #[path = "single_flight/tests.rs"]
@@ -46,12 +47,12 @@ pub(super) fn run(
     let mut present = Vec::new();
     let mut failure = None;
     while let Some((index, action)) = pending.next() {
-        let wave = schedule::Wave::of(&action.action);
+        let wave = action.wave;
         let mut actions = vec![(index, action)];
         if wave.parallel() {
             while pending
                 .peek()
-                .is_some_and(|(_, action)| schedule::Wave::of(&action.action) == wave)
+                .is_some_and(|(_, action)| action.wave == wave)
             {
                 actions.push(
                     pending

@@ -142,6 +142,7 @@ struct PreparedAction {
     action_key: ActionKey,
     action_spec: Digest,
     input_manifest: Digest,
+    wave: single_flight::Wave,
     execution: PreparedExecution,
 }
 
@@ -826,7 +827,11 @@ fn prepare_actions(
         ));
     }
     present.sort_by(|left, right| proof_action_order(&left.action, &right.action));
-    pending.sort_by(|left, right| proof_action_order(&left.action, &right.action));
+    pending.sort_by(|left, right| {
+        left.wave
+            .cmp(&right.wave)
+            .then_with(|| proof_action_order(&left.action, &right.action))
+    });
     Ok((present, pending, expectations))
 }
 

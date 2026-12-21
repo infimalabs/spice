@@ -108,6 +108,7 @@ pub(super) fn prepare(
         action_key,
         action_spec,
         input_manifest,
+        wave: single_flight::Wave::for_gate(gate_id),
         execution: PreparedExecution::Gate {
             arm: Box::new(arm),
             tools: action_tool_evidence,

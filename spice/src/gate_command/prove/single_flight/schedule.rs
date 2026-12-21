@@ -2,6 +2,8 @@ use std::any::Any;
 use std::sync::mpsc;
 use std::thread;
 
+use gate::{CargoGateShardKind, GateId};
+
 const CPUS_PER_ACTION: usize = 3;
 const MAX_PARALLEL_ACTIONS: usize = 2;
 
@@ -40,27 +42,42 @@ impl Budget {
     }
 }
 
-/// Dependency wave for one canonical proof action.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Wave {
-    Serial,
-    Typecheck,
-    Test,
+/// Dispatch order only; the canonical report and evidence order are unchanged.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::gate_command::prove) enum Wave {
+    Structural,
+    FocusedCheck,
+    FocusedTest,
+    BroadCheck,
+    BroadAnalysis,
+    BroadTest,
 }
 
 impl Wave {
-    pub(super) fn of(action: &str) -> Self {
-        if action == "app-web-typecheck" || action.starts_with("cargo:typecheck:") {
-            Self::Typecheck
-        } else if action.starts_with("cargo:test:") {
-            Self::Test
-        } else {
-            Self::Serial
+    pub(in crate::gate_command::prove) const fn for_gate(id: GateId) -> Self {
+        match id {
+            GateId::AppWebTypecheck => Self::BroadCheck,
+            GateId::JavascriptUnused | GateId::CsharpUnusedCandidates | GateId::PythonTypecheck => {
+                Self::BroadAnalysis
+            }
+            _ => Self::Structural,
+        }
+    }
+
+    pub(in crate::gate_command::prove) const fn for_cargo(
+        kind: CargoGateShardKind,
+        directly_changed: bool,
+    ) -> Self {
+        match (kind, directly_changed) {
+            (CargoGateShardKind::Typecheck, true) => Self::FocusedCheck,
+            (CargoGateShardKind::Test, true) => Self::FocusedTest,
+            (CargoGateShardKind::Typecheck, false) => Self::BroadCheck,
+            (CargoGateShardKind::Test, false) => Self::BroadTest,
         }
     }
 
     pub(super) const fn parallel(self) -> bool {
-        !matches!(self, Self::Serial)
+        !matches!(self, Self::Structural | Self::BroadAnalysis)
     }
 }
 
@@ -272,15 +289,5 @@ mod tests {
 
         assert_eq!(result, Ok(vec![0, 1]));
         assert_eq!(*dispatched.lock().expect("dispatch record"), vec![0, 1]);
-    }
-
-    #[test]
-    fn only_declared_independent_waves_parallelize() {
-        assert_eq!(Wave::of("merge-integrity"), Wave::Serial);
-        assert_eq!(Wave::of("cargo:typecheck:wire::lib:wire"), Wave::Typecheck);
-        assert_eq!(Wave::of("app-web-typecheck"), Wave::Typecheck);
-        assert_eq!(Wave::of("cargo:test:wire::lib:wire"), Wave::Test);
-        assert!(!Wave::Serial.parallel());
-        assert!(Wave::Typecheck.parallel() && Wave::Test.parallel());
     }
 }
