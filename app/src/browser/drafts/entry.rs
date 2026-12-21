@@ -205,7 +205,7 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
     };
     let created = created(props, &presentation);
     let accepted_chat = use_accepted_chat(props, &presentation, continuation.close.clone());
-    use_settled_chat(props, &recipients, continuation.close.clone());
+    use_settled_chat(props, &recipients, accepted_chat.clone());
     let submit = submit(
         props,
         *mode,
@@ -486,7 +486,7 @@ fn use_current_recipients(
 fn use_settled_chat(
     props: &Props,
     recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
-    close_in_place: Callback<()>,
+    accepted_chat: Callback<(Option<CanonicalUuid>, Option<CanonicalUuid>)>,
 ) {
     let fanout = props
         .submissions
@@ -516,7 +516,12 @@ fn use_settled_chat(
             recipients.set(outcome.refused.keys().copied().collect());
             refocus_if_open();
         } else {
-            close_in_place.emit(());
+            let sole_recipient = outcome
+                .admitted
+                .first()
+                .copied()
+                .filter(|_| outcome.admitted.len() == 1);
+            accepted_chat.emit((None, sole_recipient));
         }
     });
 }
