@@ -559,16 +559,49 @@ pub fn windows_release_bundle(
     canvas: &str,
 ) -> Result<WindowsReleaseBundle, PreparedArtifactError> {
     let manifest = windows_bundle(manifest, source)?;
+    admit_windows_canvas(&manifest, canvas)?;
+    admit_payload(&manifest, payload)?;
+    Ok(windows_release_inventory(manifest))
+}
+
+/// Resolve the original Windows release bundle inventory by its exact
+/// registry manifest. The attested Windows run already admitted the payload;
+/// the coordinator needs only the bound config to reproduce the request.
+#[cfg(feature = "windows-proof")]
+pub fn retained_windows_release_bundle(
+    repository: &str,
+    digest: &str,
+    build_key: &str,
+    source: &wire::Digest,
+    canvas: &str,
+) -> Result<WindowsReleaseBundle, PreparedArtifactError> {
+    admit_oras_version()?;
+    let reference = format!("{repository}@{digest}");
+    let manifest = admit_remote(&reference, digest, build_key)?;
+    admit_windows_source(&manifest, source)?;
+    admit_windows_canvas(&manifest, canvas)?;
+    Ok(windows_release_inventory(manifest))
+}
+
+#[cfg(feature = "windows-proof")]
+fn admit_windows_canvas(
+    manifest: &PreparedManifest,
+    canvas: &str,
+) -> Result<(), PreparedArtifactError> {
     if manifest.build_key.inputs.get("canvas") != Some(&format!("{DIGEST_PREFIX}{canvas}")) {
         return Err(PreparedArtifactError::Invalid(format!(
             "Windows bundle does not link release canvas {canvas}"
         )));
     }
-    admit_payload(&manifest, payload)?;
-    Ok(WindowsReleaseBundle {
+    Ok(())
+}
+
+#[cfg(feature = "windows-proof")]
+fn windows_release_inventory(manifest: PreparedManifest) -> WindowsReleaseBundle {
+    WindowsReleaseBundle {
         build_key: manifest.build_key.digest.clone(),
         files: bundle_files(manifest),
-    })
+    }
 }
 
 /// Publish a prepared bundle under its canonical build-key tag.
@@ -613,6 +646,15 @@ fn windows_bundle(
     source: &wire::Digest,
 ) -> Result<PreparedManifest, PreparedArtifactError> {
     let manifest = read_manifest(manifest)?;
+    admit_windows_source(&manifest, source)?;
+    Ok(manifest)
+}
+
+#[cfg(feature = "windows-proof")]
+fn admit_windows_source(
+    manifest: &PreparedManifest,
+    source: &wire::Digest,
+) -> Result<(), PreparedArtifactError> {
     if manifest.kind != ArtifactKind::Bundle || manifest.platform != Platform::WindowsAmd64 {
         return Err(PreparedArtifactError::Invalid(
             "prepared manifest is not a Windows bundle".to_owned(),
@@ -624,7 +666,7 @@ fn windows_bundle(
             "Windows bundle was not built from release source {source}"
         )));
     }
-    Ok(manifest)
+    Ok(())
 }
 
 #[cfg(feature = "windows-proof")]
@@ -1026,6 +1068,11 @@ fn admit_remote(
         .ok_or(PreparedArtifactError::Usage)?;
     let exact = format!("{repository}@{digest}");
     let bytes = run_oras_stdout(&["manifest".into(), "fetch".into(), exact.clone().into()])?;
+    if sha256_bytes(&bytes) != digest {
+        return Err(PreparedArtifactError::Invalid(
+            "OCI manifest differs from its requested digest".to_owned(),
+        ));
+    }
     let oci = admit_oci_manifest(&bytes)?;
     let config = run_oras_stdout(&[
         "blob".into(),

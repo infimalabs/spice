@@ -38,6 +38,8 @@ pub enum PreparedBundleError {
         command: String,
         seconds: u64,
     },
+    /// The prepared manifest or a required blob is no longer retained.
+    Missing(String),
     /// Any non-deadline transport or admission refusal.
     Other(String),
 }

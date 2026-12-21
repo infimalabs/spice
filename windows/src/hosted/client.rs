@@ -17,8 +17,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    AdmissionError, GITHUB_PROVIDER, ImagePin, PreparedBundlePin, Request, ResultDocument,
-    ToolchainPins, WORKFLOW, admit_result,
+    GITHUB_PROVIDER, ImagePin, PreparedBundlePin, Request, ResultDocument, ToolchainPins, WORKFLOW,
     stage_layout::{RESULT_PATH, RUNNER_PATH, StageLayout},
 };
 use crate::protocol::{
@@ -42,6 +41,7 @@ mod prepared;
 mod provider_process;
 mod quota;
 mod release_stage;
+mod result;
 mod source;
 mod subjects;
 mod transport;
@@ -62,6 +62,7 @@ use observation::{display_concluded, watch_run};
 use ownership::RunAuthority;
 use provider_process::{command, command_named, command_with_input_named};
 pub use release_stage::windows_release_commands_into_controlled;
+use result::SettledWindowsRun;
 use source::PreparedSource;
 use subjects::DeclaredSubjects;
 
@@ -276,15 +277,13 @@ pub fn windows_hosted_commands_into(
         }),
         HostedRunControl::default(),
         |authority| {
-            complete_dispatched_run(
+            let settled = SettledWindowsRun::load(&run, &request, authority, None, &cancellation)?;
+            settled.complete(
                 &run,
                 &request,
-                authority,
                 destination
                     .as_deref()
                     .map(|stage| (stage, canvas.as_ref(), None)),
-                None,
-                &cancellation,
             )
         },
     )
@@ -388,96 +387,6 @@ impl Bound {
             transport: Some(self.transport),
         }
     }
-}
-
-fn complete_dispatched_run(
-    run: &HostedRun<'_>,
-    request: &Request,
-    authority: &RunAuthority,
-    destination: Option<(
-        &Path,
-        Option<&canvas::LinuxCanvas>,
-        Option<&super::release_inputs::ResultManifest>,
-    )>,
-    prepared_bundles: Option<&dyn PreparedBundleTransport>,
-    cancellation: &Cancellation,
-) -> Result<HostedExecution, WindowsHostedError> {
-    watch_run(run, authority, cancellation)?;
-    let run_id = authority.run_id();
-    let (layout, declared, runner_path, result_path) =
-        prepared::admitted_artifact(run, request, run_id, prepared_bundles)?;
-    let runner = digest_file(Domain::ProofNativeRunner, &runner_path)?;
-    if let Some(pin) = &request.cross_bundle
-        && pin.runner.strip_prefix("sha256:") != Some(source::file_sha256(&runner_path)?.as_str())
-    {
-        return Err(WindowsHostedError::ProviderResponse(
-            "the attested runner is not the cross-built bundle runner the request pinned"
-                .to_owned(),
-        ));
-    }
-    let result_bytes = fs::read(&result_path).map_err(|source| WindowsHostedError::Io {
-        path: result_path.clone(),
-        source,
-    })?;
-    let result: ResultDocument =
-        serde_json::from_slice(&result_bytes).map_err(WindowsHostedError::ResultSchema)?;
-    let identity =
-        admit_result(request, &result, &runner).map_err(WindowsHostedError::Admission)?;
-    if identity.run_id != run_id {
-        return Err(WindowsHostedError::RunIdentity {
-            dispatched: run_id,
-            signed: identity.run_id,
-        });
-    }
-    let stage = layout.stage();
-    let mut files = vec![PathBuf::from(RESULT_PATH), PathBuf::from(RUNNER_PATH)];
-    files.extend(
-        result
-            .artifacts
-            .iter()
-            .map(|artifact| PathBuf::from("stage").join(&artifact.path)),
-    );
-    declared.admit_exact(&files)?;
-    for artifact in &result.artifacts {
-        verify_attestation(run, WORKFLOW, run_id, &stage.join(&artifact.path))?;
-    }
-    let outputs = result
-        .outputs
-        .iter()
-        .map(|output| {
-            Ok(HostedOutput {
-                completion: output.completion.clone(),
-                stdout: output
-                    .stdout
-                    .bytes()
-                    .map_err(|_| WindowsHostedError::Admission(AdmissionError::Capture))?,
-                stderr: output
-                    .stderr
-                    .bytes()
-                    .map_err(|_| WindowsHostedError::Admission(AdmissionError::Capture))?,
-            })
-        })
-        .collect::<Result<Vec<_>, WindowsHostedError>>()?;
-    if let Some((destination, canvas, release_inputs)) = destination {
-        if outputs
-            .iter()
-            .all(|output| matches!(output.completion, Completion::Exited { code: 0 }))
-        {
-            publish_artifacts(
-                &stage,
-                &result.artifacts,
-                destination,
-                &request.source,
-                canvas,
-                release_inputs,
-            )?;
-        }
-    } else if !result.artifacts.is_empty() {
-        return Err(WindowsHostedError::ProviderResponse(
-            "hosted execution returned unrequested artifacts".to_owned(),
-        ));
-    }
-    Ok(HostedExecution { result, outputs })
 }
 
 fn finish_run_cleanup<T>(
@@ -1110,7 +1019,9 @@ fn prepared_bundle_error(run_id: u64, error: PreparedBundleError) -> WindowsHost
             run_id: Some(run_id),
             seconds,
         },
-        PreparedBundleError::Other(detail) => WindowsHostedError::ProviderResponse(detail),
+        PreparedBundleError::Missing(detail) | PreparedBundleError::Other(detail) => {
+            WindowsHostedError::ProviderResponse(detail)
+        }
     }
 }
 

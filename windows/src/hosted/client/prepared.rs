@@ -7,9 +7,9 @@ use crate::hosted::Request;
 use crate::hosted::stage_layout::{NativeStageContract, StageLayout};
 
 use super::{
-    CapturedStdout, DeclaredSubjects, HostedRun, PreparedBundleTransport, VisibleOperation,
-    WindowsHostedError, download_attested_artifact, prepared_bundle_error, successful_text,
-    verify_attestation, visible_command, visible_transport_phase,
+    CapturedStdout, DeclaredSubjects, HostedRun, PreparedBundleError, PreparedBundleTransport,
+    VisibleOperation, WindowsHostedError, download_attested_artifact, prepared_bundle_error,
+    successful_text, verify_attestation, visible_command, visible_transport_phase,
 };
 
 /// The job that retains a Windows release request's finalized bundle.
@@ -40,7 +40,12 @@ pub(super) fn admitted_artifact(
                 &request.prepared_bundle.build_key,
                 &artifact,
             )
-            .map_err(|error| prepared_bundle_error(run_id, error))
+            .map_err(|error| match error {
+                PreparedBundleError::Missing(detail) => WindowsHostedError::OutputContract(
+                    format!("Windows run {run_id} no longer retains its stage bundle: {detail}"),
+                ),
+                error => prepared_bundle_error(run_id, error),
+            })
     })?;
     let layout = StageLayout::new(artifact);
     let declared = DeclaredSubjects::load(run, super::WORKFLOW, run_id, &layout)?;

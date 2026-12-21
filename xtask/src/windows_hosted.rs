@@ -59,6 +59,9 @@ impl PreparedBundleTransport for PreparedBundles {
                         command,
                         seconds,
                     },
+                    error @ crate::prepared_artifact::PreparedArtifactError::OrasMissing(_) => {
+                        PreparedBundleError::Missing(error.to_string())
+                    }
                     error => PreparedBundleError::Other(error.to_string()),
                 })
         })
@@ -715,22 +718,41 @@ fn windows_hosted_stage_controlled(
     output: &mut impl Write,
     error_output: &mut impl Write,
 ) -> Result<HostedExecution, WindowsHostedError> {
-    writeln!(
-        output,
-        "Windows staging phase: Linux-hosted cross preparation"
-    )
-    .map_err(WindowsHostedError::Output)?;
-    let repository = windows_execution::hosted::client::require_public_attestation_repository()?;
-    let bundle = cross_bundle::release_bundle(host, inputs, &repository, output, error_output)?;
-    writeln!(
-        output,
-        "Windows staging phase: native Windows provider dispatch and execution"
-    )
-    .map_err(WindowsHostedError::Output)?;
-    let mut commands = vec![bundle.stage];
-    commands.extend_from_slice(bundle.battery.commands());
+    let mut battery = None;
     let execution = windows_execution::hosted::client::windows_release_commands_into_controlled(
-        commands, bundle.pin, stage_root, inputs, attach, control,
+        stage_root,
+        inputs,
+        attach,
+        control,
+        |repository, retained| {
+            let bundle = if let Some(pin) = retained {
+                writeln!(
+                    output,
+                    "Windows staging phase: admit retained native Windows run"
+                )
+                .map_err(WindowsHostedError::Output)?;
+                cross_bundle::retained_bundle(host, inputs, repository, pin)?
+            } else {
+                writeln!(
+                    output,
+                    "Windows staging phase: Linux-hosted cross preparation"
+                )
+                .map_err(WindowsHostedError::Output)?;
+                windows_execution::hosted::client::require_public_attestation_repository()?;
+                let bundle =
+                    cross_bundle::release_bundle(host, inputs, repository, output, error_output)?;
+                writeln!(
+                    output,
+                    "Windows staging phase: native Windows provider dispatch and execution"
+                )
+                .map_err(WindowsHostedError::Output)?;
+                bundle
+            };
+            let mut commands = vec![bundle.stage];
+            commands.extend_from_slice(bundle.battery.commands());
+            battery = Some(bundle.battery);
+            Ok((bundle.pin, commands))
+        },
     )?;
     let first = &execution.outputs[0];
     output
@@ -745,7 +767,8 @@ fn windows_hosted_stage_controlled(
             stage_root.join("proofs"),
             wire::manifest::ReleaseTarget::X86_64PcWindowsMsvc,
         );
-        proof::seal_hosted_windows(&layout, &execution, 1, &bundle.battery).map_err(|error| {
+        let battery = battery.expect("a settled Windows request admitted its cross bundle");
+        proof::seal_hosted_windows(&layout, &execution, 1, &battery).map_err(|error| {
             WindowsHostedError::ProviderResponse(format!(
                 "hosted Windows proof receipt refused: {error}"
             ))
