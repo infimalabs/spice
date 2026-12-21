@@ -243,6 +243,7 @@ fn prepare_action(
         action_key,
         action_spec,
         input_manifest,
+        wave: single_flight::Wave::for_cargo(shard.kind(), shard.directly_changed()),
         execution: PreparedExecution::Cargo(Box::new(Execution {
             shard,
             root: arm.root().to_path_buf(),

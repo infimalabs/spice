@@ -165,13 +165,18 @@ fn windows_fixture_metadata(root: &Path) -> serde_json::Value {
                  "src_path": path("spice/src/main.rs")}
             ));
         }
+        let dependencies = if package == "app" {
+            vec![serde_json::json!({"name": "sill", "path": path("sill")})]
+        } else {
+            Vec::new()
+        };
         serde_json::json!({
             "id": id(package),
             "name": package,
             "version": "0.0.0",
             "edition": "2024",
             "source": null,
-            "dependencies": [],
+            "dependencies": dependencies,
             "targets": targets,
             "features": {},
             "manifest_path": path(&format!("{package}/Cargo.toml")),
@@ -179,10 +184,10 @@ fn windows_fixture_metadata(root: &Path) -> serde_json::Value {
         })
     });
     let members = WINDOWS_FIXTURE_PACKAGES.map(id);
-    let nodes = members
-        .iter()
-        .map(|member| serde_json::json!({"id": member, "dependencies": []}))
-        .collect::<Vec<_>>();
+    let nodes = WINDOWS_FIXTURE_PACKAGES.map(|package| {
+        let dependencies: Vec<_> = (package == "app").then(|| id("sill")).into_iter().collect();
+        serde_json::json!({"id": id(package), "dependencies": dependencies})
+    });
     serde_json::json!({
         "packages": packages,
         "workspace_members": members,
@@ -192,8 +197,7 @@ fn windows_fixture_metadata(root: &Path) -> serde_json::Value {
     })
 }
 
-#[test]
-fn the_windows_cross_check_is_one_workspace_shard_every_member_edit_reaches() {
+fn windows_fixture() -> (crate::test_repository::Fixture, Vec<String>) {
     let fixture = crate::test_repository::Fixture::repository("cargo-windows-typecheck");
     fixture.write(
         "Cargo.toml",
@@ -216,8 +220,19 @@ fn the_windows_cross_check_is_one_workspace_shard_every_member_edit_reaches() {
         selected_paths.push(format!("{package}/Cargo.toml"));
         selected_paths.push(format!("{package}/src/lib.rs"));
     }
+    fixture.write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [dependencies]\nsill = { path = \"../sill\" }\n",
+    );
     fixture.write("spice/src/main.rs", "fn main() {}\n");
     selected_paths.sort();
+    (fixture, selected_paths)
+}
+
+#[test]
+fn the_windows_cross_check_is_one_workspace_shard_every_member_edit_reaches() {
+    let (fixture, selected_paths) = windows_fixture();
     let root = fs::canonicalize(fixture.path()).expect("canonical fixture root");
     let metadata = serde_json::from_value(windows_fixture_metadata(&root))
         .expect("fixture metadata has Cargo's shape");
@@ -285,6 +300,43 @@ fn the_windows_cross_check_is_one_workspace_shard_every_member_edit_reaches() {
             "{global} is the Windows shard's input"
         );
     }
+}
+
+#[test]
+fn cargo_proof_prioritizes_direct_packages_without_promoting_dependents() {
+    let (fixture, selected_paths) = windows_fixture();
+    let root = fs::canonicalize(fixture.path()).expect("canonical fixture root");
+    let changed_sources = ["sill/src/lib.rs".to_owned()];
+    let plan = plan_cargo_gate_shards(
+        CargoGateShardPlanning {
+            root: &root,
+            base: None,
+            source: wire::Digest::compute(wire::Domain::GateTree, b"direct edit"),
+            changed_sources: &changed_sources,
+            selected_paths: &selected_paths,
+            environment: Environment::new(std::iter::empty::<(OsString, OsString)>()).unwrap(),
+            cargo: OsStr::new("cargo"),
+            external_source: None,
+            include_tests: true,
+            include_windows_typechecks: true,
+        },
+        |selected| {
+            let metadata = serde_json::from_value(windows_fixture_metadata(selected)).unwrap();
+            inventory_from_metadata(metadata, selected, true)
+        },
+    )
+    .expect("plan the dependency and its dependent");
+    let priorities = |shards: &[CargoGateShard]| {
+        shards
+            .iter()
+            .map(|shard| (shard.package().to_owned(), shard.directly_changed()))
+            .collect::<BTreeSet<_>>()
+    };
+    let host = BTreeSet::from([("app".to_owned(), false), ("sill".to_owned(), true)]);
+    assert_eq!(priorities(plan.tests()), host);
+    let mut all = host;
+    all.insert((WINDOWS_TYPECHECK_SCOPE.to_owned(), false));
+    assert_eq!(priorities(plan.typechecks()), all);
 }
 
 #[test]

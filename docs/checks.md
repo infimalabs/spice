@@ -32,6 +32,11 @@ run concurrently; scheduling never changes evidence identity or order. A
 compiler failure without parsed findings keeps its bounded captured output in
 the refusal reason rather than inventing findings.
 
+Staged proof runs structural checks first, then host checks and tests for
+directly affected Cargo packages, before dependent, Windows, or web checks.
+Cargo tests still share their workspace prebuild. A focused failure stops
+later work; a pass still requires every selected receipt.
+
 When `spice gate prove` or the installed commit hook produces a refusing
 report, open the report file named in its diagnostic for the evidence from
 that run. The inline findings are bounded. If the report could not be saved,

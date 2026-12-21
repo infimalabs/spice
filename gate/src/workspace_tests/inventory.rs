@@ -62,6 +62,7 @@ pub(crate) fn workspace_package_reach_at(
 #[derive(Clone, Debug)]
 pub(super) struct CargoCheckSelection {
     pub(super) name: String,
+    pub(super) directly_changed: bool,
     pub(super) targets: Vec<CargoTargetSelection>,
 }
 
