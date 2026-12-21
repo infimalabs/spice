@@ -264,7 +264,7 @@ pub(in crate::browser) fn composer_textarea(properties: &ComposerTextareaProps) 
 
 /// Announce a value the app wrote into a composer as the `input` event typing
 /// would raise, so whatever follows drafting hears every change one way.
-pub(super) fn announce_value(textarea: &web_sys::HtmlTextAreaElement) {
+pub(in crate::browser) fn announce_value(textarea: &web_sys::HtmlTextAreaElement) {
     let init = web_sys::EventInit::new();
     init.set_bubbles(true);
     if let Ok(event) = web_sys::Event::new_with_event_init_dict("input", &init) {

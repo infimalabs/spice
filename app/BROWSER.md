@@ -245,14 +245,16 @@ only with none chosen, chosen pills are solid accent among muted outlines, and
 choosing never resizes a pill or the dialog. Several
 chosen agents each get one card and one toast names every outcome; a refusal
 keeps the composition with only refused agents chosen.
-A durably accepted send using Any must close the sheet,
+A durably accepted direct send (Any or one chosen agent) must close the sheet,
 open that response's exact primary composer in Chat, reveal a hidden team and
 focus its writing field; Back restores the preceding route. Repeat the send
 while already on that agent's route: focus must still reach its writing field,
-without another history entry. Chosen agents or a broadcast must not hand off.
-While the response is pending, keep the route. If the
-accepted lane is absent from the current roster, keep the current route under
-the accepted-for-agent toast rather than opening a broken target.
+without another history entry. A multicast or broadcast closes without
+changing routes: type a letter while the launcher has focus and check that
+the sheet opens with that letter in the editor. Moving focus away leaves the
+sheet closed. While the response is pending, keep the route. If the accepted
+lane is absent from the current roster, keep the current route under the
+accepted-for-agent toast rather than opening a broken target.
 Once any submit is locally admitted the dialog is busy: its composition
 desaturates and seals against every edit and resubmission, and the
 action keeps its word and reads busy, as the team SEND does. Escape or an
@@ -273,8 +275,8 @@ included, or hold Command-Shift in Chat with two or more occupied:
 All presses and SEND compresses into the team's tinted FULL SEND; unchecking
 one agent keeps the rest and, like releasing, restores SEND.
 Press Command-Shift-Enter in Chat: the dialog goes pending, each occupied agent
-gets one authored-body card, and acceptance clears the composer. Other modes
-leave composition and board unchanged.
+gets one authored-body card, and acceptance clears and closes the composer.
+Other modes leave composition and board unchanged.
 
 Switch all four kinds with text, quotes and images present: the dialog,
 editor, reserved action row, circular action and inbox rectangles must not

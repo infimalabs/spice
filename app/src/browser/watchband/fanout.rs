@@ -13,10 +13,8 @@ pub(in crate::browser) enum Composition {
 }
 
 /// Send `composition` from `source`'s composer to every target as one fanout.
-/// Its carrying record is the source lane's own, or the only target's when
-/// the creator sends to one agent. A creator send to several agents has no
-/// carrier: it settles as one, holding the composition until every branch
-/// has an outcome.
+/// A team broadcast carries the composition on the source lane's branch.
+/// A creator fanout holds the composition until every branch has an outcome.
 pub(in crate::browser) fn submit_broadcast(
     source: ComposerSource,
     composition: Composition,
@@ -33,7 +31,7 @@ pub(in crate::browser) fn submit_broadcast(
             Some(carrier)
         }
         ComposerSource::Creator if targets.is_empty() => return false,
-        ComposerSource::Creator => (targets.len() == 1).then_some(0),
+        ComposerSource::Creator => None,
     };
     if submissions.queue.borrow().holds(source) {
         return false;

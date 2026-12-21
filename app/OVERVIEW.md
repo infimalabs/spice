@@ -265,15 +265,16 @@ without creating a board entry. The **To** row offers **Any**, pressed while
 none is chosen, **All**, pressed when every current agent is chosen, and a
 pill per current agent. Chosen pills are solid accent and toggle individually:
 choosing All and then unchecking one keeps the rest.
-With
-none chosen, the resident picks the best eligible agent from retained
-conversation profiles, possibly starting a vacant one; acceptance closes the
-sheet and focuses that agent's Chat composer, or toasts if the roster lacks
-it; Back returns. One chosen agent is a named send. Several each get the whole
+With none chosen, the resident picks the best eligible agent from retained
+conversation profiles, possibly starting a vacant one. One chosen agent is a
+named send. Acceptance closes the sheet and focuses the recipient's Chat
+composer if it is available; Back returns. Several agents each get the whole
 composition once, as one fanout needing all reachable; the composer holds
 until every branch settles, then one toast names the accepted recipients and
-any refusals. Refusal keeps the composition with only refused agents chosen; full
-acceptance clears it. Only sends with **Any** selected navigate.
+any refusals. Refusal keeps the composition with only refused agents chosen.
+Full acceptance clears and closes the sheet without changing the view. Start
+typing from the focused launcher to reopen the global composer and keep
+writing, or move focus to leave it closed.
 
 The composer and Draft editor report progress and every acceptance, creation,
 save, or refusal through the shared toast; neither owns a status line.

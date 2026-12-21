@@ -83,6 +83,122 @@ pub(super) fn use_presentation(
     }
 }
 
+pub(super) struct Continuation {
+    pub launcher: NodeRef,
+    pub close: Callback<()>,
+    pub keydown: Callback<KeyboardEvent>,
+    pub blur: Callback<FocusEvent>,
+}
+
+/// A send that stays on this view returns focus to the visible launcher,
+/// never the hidden editor. Typing there is a continuation only until blur.
+#[hook]
+pub(super) fn use_continuation(
+    sheet: &Presentation,
+    dialog: &NodeRef,
+    requested: bool,
+) -> Continuation {
+    let launcher = use_node_ref();
+    let armed = use_state_eq(|| false);
+    let close = {
+        let (close, finish) = (sheet.close.clone(), sheet.finish.clone());
+        let armed = armed.clone();
+        Callback::from(move |()| {
+            if requested {
+                armed.set(true);
+                close.emit(());
+                finish.emit(());
+            }
+        })
+    };
+    {
+        let launcher = launcher.clone();
+        let dialog = dialog.clone();
+        let armed = armed.clone();
+        use_effect_with((*armed, sheet.expanded), move |&(armed_now, expanded)| {
+            if armed_now && !expanded && !focus_launcher(&launcher, &dialog) {
+                armed.set(false);
+            }
+        });
+    }
+    let keydown = {
+        let armed = armed.clone();
+        let dialog = dialog.clone();
+        let open = sheet.open.clone();
+        Callback::from(move |event: KeyboardEvent| {
+            if *armed && !requested && resume_typing(&dialog, &event) {
+                armed.set(false);
+                open.emit(());
+            }
+        })
+    };
+    let blur = Callback::from(move |_: FocusEvent| armed.set(false));
+    Continuation {
+        launcher,
+        close,
+        keydown,
+        blur,
+    }
+}
+
+fn focus_launcher(launcher: &NodeRef, dialog: &NodeRef) -> bool {
+    let Some(launcher) = launcher.cast::<web_sys::Element>() else {
+        return false;
+    };
+    let Some(document) = launcher.owner_document() else {
+        return false;
+    };
+    if overlay::native_modal_open(&document)
+        || document.active_element().is_some_and(|active| {
+            active != launcher
+                && active.tag_name() != "BODY"
+                && !dialog
+                    .cast::<web_sys::Element>()
+                    .is_some_and(|dialog| dialog.contains(Some(&active)))
+        })
+    {
+        return false;
+    }
+    overlay::return_focus(&launcher);
+    document.active_element().as_ref() == Some(&launcher)
+}
+
+fn resume_typing(dialog: &NodeRef, event: &KeyboardEvent) -> bool {
+    let key = event.key();
+    // Keep Space and Enter as ordinary button activation.
+    if key == " "
+        || key.chars().count() != 1
+        || event.default_prevented()
+        || event.is_composing()
+        || event.ctrl_key()
+        || event.meta_key()
+        || event.alt_key()
+    {
+        return false;
+    }
+    let Some(editor) = dialog
+        .cast::<web_sys::Element>()
+        .as_ref()
+        .and_then(primary_editor)
+    else {
+        return false;
+    };
+    event.prevent_default();
+    let mut text = editor.value();
+    text.push_str(&key);
+    editor.set_value(&text);
+    crate::browser::watchband::announce_value(&editor);
+    true
+}
+
+fn primary_editor(dialog: &web_sys::Element) -> Option<web_sys::HtmlTextAreaElement> {
+    dialog
+        .query_selector(".draft-context .draft-context-editor textarea")
+        .ok()??
+        .dyn_into()
+        .ok()
+}
+
 /// A press anywhere but the sheet and its companions dismisses it. The shared
 /// veil supplies the visible target; this also covers raised companion edges.
 #[hook]
@@ -179,10 +295,7 @@ fn use_dialog(anchor: &NodeRef, dialog: &NodeRef, expanded: bool) {
         if let Some(dialog) = dialog.cast::<web_sys::HtmlDialogElement>() {
             show_popover(&dialog);
             if expanded {
-                if let Ok(Some(target)) =
-                    dialog.query_selector(".draft-context .draft-context-editor textarea")
-                    && let Some(target) = target.dyn_ref::<web_sys::HtmlElement>()
-                {
+                if let Some(target) = primary_editor(&dialog) {
                     let _ = target.focus();
                 }
             } else if let Ok(Some(focused)) = dialog.query_selector(":focus")

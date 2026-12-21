@@ -15,16 +15,15 @@
 
 use core::fmt;
 
-/// The Chat destination of a send accepted for an automatically chosen lane.
-/// Explicit recipients keep their existing post-send surface. A vanished lane
-/// has no substitute: the acceptance notice remains the truthful outcome.
+/// The Chat destination of an accepted direct send. A vanished lane or an
+/// answer that differs from the chosen recipient has no substitute.
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn accepted_chat_target(
     requested: Option<wire::CanonicalUuid>,
     accepted: wire::CanonicalUuid,
     lanes: Option<&crate::runtime::LaneView>,
 ) -> Option<wire::CanonicalUuid> {
-    if requested.is_some() {
+    if requested.is_some_and(|requested| requested != accepted) {
         return None;
     }
     lanes?.chat_target_for_lane(accepted).map(|(_, lane)| lane)
