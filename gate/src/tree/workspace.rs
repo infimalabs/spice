@@ -6,9 +6,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(target_family = "unix")]
-use std::os::unix::fs::MetadataExt as _;
-
 use sill::{Acquisition, LockFile, Possession};
 
 use super::{
@@ -269,13 +266,13 @@ fn repository_owner(repository: &Path) -> Option<String> {
 /// temporary directory. The digest is taken over the canonical path so two
 /// names for one checkout resolve to one workspace.
 fn repository_key(owner: &str) -> Option<String> {
-    let digest = gix::objs::compute_hash(
-        gix::hash::Kind::Sha1,
-        gix::objs::Kind::Blob,
-        owner.as_bytes(),
-    )
-    .ok()?
-    .to_string();
+    path_key(owner.as_bytes())
+}
+
+pub(crate) fn path_key(path: &[u8]) -> Option<String> {
+    let digest = gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, path)
+        .ok()?
+        .to_string();
     Some(digest[..REPOSITORY_KEY_LENGTH.min(digest.len())].to_owned())
 }
 
@@ -306,6 +303,34 @@ pub(super) fn retire_workspace(workspace: &Path, possession: &Possession, retain
     let _ = release_workspace(workspace, possession);
 }
 
+/// Cargo searches upwards from its source root for configuration. Use the
+/// selection's private scratch parent, not any descendant of the checkout.
+pub(crate) fn cargo_source(repository: &Path) -> Result<PathBuf, TreeError> {
+    let repository = fs::canonicalize(repository)
+        .map_err(|error| TreeError::io("resolving the Cargo checkout", repository, error))?;
+    let parent = workspace_parent()?;
+    let parent = fs::canonicalize(&parent)
+        .map_err(|error| TreeError::io("resolving the Cargo mirror parent", &parent, error))?;
+    if parent.starts_with(&repository) {
+        return Err(TreeError::io(
+            "placing the staged Cargo mirror outside the checkout",
+            &parent,
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the temporary directory is inside the checkout",
+            ),
+        ));
+    }
+    let key = path_key(repository.as_os_str().as_encoded_bytes()).ok_or_else(|| {
+        TreeError::io(
+            "identifying the Cargo checkout",
+            &repository,
+            io::Error::other("could not hash the checkout path"),
+        )
+    })?;
+    Ok(parent.join(format!("cargo-source-{key}")))
+}
+
 pub(super) fn workspace_parent() -> Result<PathBuf, TreeError> {
     let temporary = std::env::temp_dir();
     #[cfg(target_family = "unix")]
@@ -313,10 +338,18 @@ pub(super) fn workspace_parent() -> Result<PathBuf, TreeError> {
         // SAFETY: geteuid has no preconditions and observes this process only.
         unsafe { libc::geteuid() }
     };
-    #[cfg(not(target_family = "unix"))]
-    let owner = std::process::id();
+    #[cfg(windows)]
+    let owner = sill::authority::process_owners()
+        .map_err(|error| {
+            TreeError::io(
+                "identifying the selected-tree workspace owner",
+                &temporary,
+                error,
+            )
+        })?
+        .user;
     let parent = temporary.join(format!("{WORKSPACE_PARENT_PREFIX}{owner}"));
-    let created = match create_private_workspace(&parent) {
+    let created = match sill::authority::create_private_directory(&parent) {
         Ok(()) => true,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
         Err(source) => {
@@ -327,14 +360,14 @@ pub(super) fn workspace_parent() -> Result<PathBuf, TreeError> {
             ));
         }
     };
-    validate_workspace_parent(&parent, owner)?;
+    validate_workspace_parent(&parent)?;
     if created {
         reclaim_abandoned(&temporary);
     }
     Ok(parent)
 }
 
-fn validate_workspace_parent(path: &Path, owner: u32) -> Result<(), TreeError> {
+fn validate_workspace_parent(path: &Path) -> Result<(), TreeError> {
     let metadata = fs::symlink_metadata(path).map_err(|source| {
         TreeError::io(
             "inspecting the selected-tree workspace parent",
@@ -342,13 +375,10 @@ fn validate_workspace_parent(path: &Path, owner: u32) -> Result<(), TreeError> {
             source,
         )
     })?;
-    #[cfg(target_family = "unix")]
-    let valid = metadata.is_dir() && metadata.uid() == owner && metadata.mode() & 0o777 == 0o700;
-    #[cfg(not(target_family = "unix"))]
-    let valid = {
-        let _ = owner;
-        metadata.is_dir()
-    };
+    let valid = metadata.is_dir()
+        && !sill::authority::is_link_like(&metadata)
+        && sill::authority::owned_by_current_user(path).unwrap_or(false)
+        && sill::authority::owner_mode(path).is_ok_and(|mode| mode == 0o700);
     if valid {
         return Ok(());
     }

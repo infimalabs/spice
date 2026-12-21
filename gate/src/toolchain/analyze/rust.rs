@@ -246,13 +246,11 @@ pub(crate) struct RustWorkspace {
     lease: Option<crate::tree::ConsumerLease>,
 }
 
-const CACHE_DIRECTORY: &str = "cache";
-const GATE_DIRECTORY: &str = "gate";
 const RUST_SOURCE_DIRECTORY: &str = "source";
 const RUST_SOURCE_LABEL: &str = "rust analysis source cache";
 const RUST_SOURCE_LOCK: &str = "rust-analysis-source-cache";
 const RUST_TARGET_DIRECTORY: &str = "spice-gate-native";
-pub(in crate::toolchain) const RUST_BUILD_DIRECTORY: &str = "spice-gate-native-stable-build-v1";
+const RUST_BUILD_DIRECTORY: &str = "spice-gate-native-stable-build-v2";
 
 impl RustWorkspace {
     pub(crate) fn create(selected: &Path, repository: &Path) -> Result<Self, String> {
@@ -317,7 +315,7 @@ impl RustWorkspace {
             )
         })?;
         let cargo_target = target.to_path_buf();
-        let cargo_build = target.join(RUST_BUILD_DIRECTORY);
+        let cargo_build = rust_build_directory(target, source)?;
         fs::create_dir_all(&cargo_target)
             .and_then(|()| fs::create_dir_all(&cargo_build))
             .map_err(|error| {
@@ -364,19 +362,23 @@ pub(in crate::toolchain) fn rust_analysis_workspace(
         )
     })?;
     let state = wire::state_root(&worktree_git);
-    let source = state
-        .join(CACHE_DIRECTORY)
-        .join(GATE_DIRECTORY)
-        .join(RUST_SOURCE_DIRECTORY);
+    let source = crate::tree::cargo_source(repository).map_err(|error| error.to_string())?;
     let source_lock = wire::state_locks(&state).join(RUST_SOURCE_DIRECTORY);
     let cargo_target = repository.join("target").join(RUST_TARGET_DIRECTORY);
-    let cargo_build = cargo_target.join(RUST_BUILD_DIRECTORY);
+    let cargo_build = rust_build_directory(&cargo_target, &source)?;
     Ok(RustAnalysisWorkspace {
         source,
         source_lock,
         cargo_target,
         cargo_build,
     })
+}
+
+fn rust_build_directory(target: &Path, source: &Path) -> Result<PathBuf, String> {
+    // Cargo's mtime freshness is not safe across mirrors at different paths.
+    let key = crate::tree::path_key(source.as_os_str().as_encoded_bytes())
+        .ok_or_else(|| format!("could not identify the Cargo mirror {}", source.display()))?;
+    Ok(target.join(RUST_BUILD_DIRECTORY).join(key))
 }
 
 impl Drop for RustWorkspace {
@@ -675,14 +677,6 @@ version = \"0.0.0\"
                 .repository
                 .join("target")
                 .join(RUST_TARGET_DIRECTORY)
-        );
-        assert_eq!(
-            first.cargo_build,
-            fixture
-                .repository
-                .join("target")
-                .join(RUST_TARGET_DIRECTORY)
-                .join(RUST_BUILD_DIRECTORY)
         );
         assert!(
             !fixture.root.join("target").exists(),

@@ -44,6 +44,7 @@ use materialize::{
 };
 use source::{IndexSeal, RevisionSeal, SelectionSeal, head_seal};
 use workspace::BuildRoot;
+pub(crate) use workspace::{cargo_source, path_key};
 
 /// Which immutable Git source a gate should measure.
 #[derive(Debug, Clone, PartialEq, Eq)]

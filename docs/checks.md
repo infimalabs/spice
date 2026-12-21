@@ -132,7 +132,8 @@ full object-identity verification run over a refilled tree exactly as over a
 fresh one.
 
 Staged Cargo proofs and selected tests reuse the native build cache. Cargo
-compiles from one locked worktree-local mirror of the selected source.
+compiles from one locked mirror outside the worktree, so it does not inherit
+Cargo configuration from the live checkout.
 Selected Rust test targets and their source helpers, including linked package
 libraries without unit tests, may not embed `CARGO_MANIFEST_DIR` or
 `CARGO_MANIFEST_PATH` as runtime values with `env!` or `option_env!`. Read fixtures
