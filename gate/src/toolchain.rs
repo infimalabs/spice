@@ -262,6 +262,8 @@ pub(crate) use acquire::{
     acquire_toolchain_arm, acquire_toolchain_arm_tools, acquire_toolchain_observed,
     toolchain_executable_authority,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use analyze::RustWorkspace;
 pub use declarations::*;
 
 /// Stable selected-source and Cargo output roots completed by native analysis.

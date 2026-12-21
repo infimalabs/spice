@@ -12,12 +12,12 @@ use super::workspace::{release_workspace, workspace_lock};
 static CONSUMERS: Mutex<BTreeMap<PathBuf, Possession>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug)]
-pub(super) struct ConsumerLease {
+pub(crate) struct ConsumerLease {
     root: PathBuf,
 }
 
 impl ConsumerLease {
-    pub(super) fn new(root: &Path, possession: Possession) -> Self {
+    pub(crate) fn new(root: &Path, possession: Possession) -> Self {
         let root = root.to_path_buf();
         let previous = CONSUMERS.lock().insert(root.clone(), possession);
         assert!(
@@ -28,8 +28,7 @@ impl ConsumerLease {
     }
 
     pub(super) fn retire(self, workspace: &Path, retained: bool) {
-        let possession = CONSUMERS.lock().remove(&self.root);
-        drop(possession);
+        drop(self);
         if !retained {
             // A child may still hold the inherited open description. Reclaim
             // only after the kernel grants a new possession; otherwise the
@@ -40,6 +39,12 @@ impl ConsumerLease {
                 let _ = release_workspace(workspace, &possession);
             }
         }
+    }
+}
+
+impl Drop for ConsumerLease {
+    fn drop(&mut self) {
+        CONSUMERS.lock().remove(&self.root);
     }
 }
 

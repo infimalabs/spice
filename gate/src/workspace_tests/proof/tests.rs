@@ -2,13 +2,8 @@ use super::*;
 
 #[test]
 fn a_shard_pins_incremental_off_over_an_inherited_setting() {
-    let inherited = Environment::new([
-        (CARGO_INCREMENTAL, "1"),
-        (CARGO_TARGET_DIR, "/ambient/target"),
-    ])
-    .expect("fixture environment");
-    let environment =
-        shard_environment(Path::new("/writable"), inherited, &[]).expect("shard environment");
+    let inherited = Environment::new([(CARGO_INCREMENTAL, "1")]).expect("fixture environment");
+    let environment = shard_environment(inherited, &[]).expect("shard environment");
     let entries = environment
         .entries()
         .iter()
@@ -27,8 +22,7 @@ fn shard_rustflags(
     appended: &[String],
 ) -> (Option<OsString>, Option<OsString>) {
     let inherited = Environment::new(inherited.iter().copied()).expect("fixture environment");
-    let environment =
-        shard_environment(Path::new("/writable"), inherited, appended).expect("shard environment");
+    let environment = shard_environment(inherited, appended).expect("shard environment");
     let entries = environment
         .entries()
         .iter()

@@ -60,6 +60,7 @@ pub(super) use compile::{
 };
 pub(super) use csharp::csharp_unused;
 pub(super) use python::python_typecheck;
+pub(crate) use rust::RustWorkspace;
 pub(super) use rust::{rust_analysis_workspace, rust_typecheck};
 
 /// What one compiled analysis observed about one arm.

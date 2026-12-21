@@ -125,14 +125,14 @@ The staged selection is refilled in place in one of at most two retained
 workspaces per repository; a further concurrent run, a workspace that cannot be
 prepared, and every revision selection use a fresh ephemeral workspace. A
 refill removes paths it no longer selects, leaves a file whose bytes already
-hash to its selected object untouched, and replaces only files that differ, so
-Cargo's modification-time freshness sees only changed sources. Tracked symbolic
-links are not written: each enters the candidate tree by its Git object
-identity, and its recorded target is compared with the worktree. The seal and
+hash to its selected object untouched, and replaces only files that differ.
+Tracked symbolic links are not written: each enters the candidate tree by its Git
+object identity, and its recorded target is compared with the worktree. The seal and
 full object-identity verification run over a refilled tree exactly as over a
 fresh one.
 
-Staged Cargo proofs share the worktree build cache across retained checkouts.
+Staged Cargo proofs and selected tests reuse the native build cache. Cargo
+compiles from one locked worktree-local mirror of the selected source.
 Selected Rust test targets and their source helpers, including linked package
 libraries without unit tests, may not embed `CARGO_MANIFEST_DIR` or
 `CARGO_MANIFEST_PATH` as runtime values with `env!` or `option_env!`. Read fixtures

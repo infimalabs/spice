@@ -49,8 +49,6 @@ fn package_and_dependent_fixture(
         moved_package_roots: BTreeMap::new(),
         resolution: CargoResolution::default(),
         binary_outputs: Vec::new(),
-        target_directory: root.join("target"),
-        build_directory: root.join("target/cargo-build"),
     };
     (inventory, package)
 }
@@ -140,8 +138,6 @@ fn narrowing_fixture(fixture: &crate::test_repository::Fixture) -> Inventory {
         moved_package_roots: BTreeMap::new(),
         resolution: CargoResolution::default(),
         binary_outputs: Vec::new(),
-        target_directory: root.join("target"),
-        build_directory: root.join("target/cargo-build"),
     }
 }
 

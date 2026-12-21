@@ -276,10 +276,8 @@ pub fn run_selected_with_budget_at(
     budget: WorkspaceTestBudget,
     output: &mut impl Write,
 ) -> Result<crate::TestSelectionReport, WorkspaceTestError> {
-    let root = roots
-        .reusable
-        .map_or(roots.selected, crate::RustAnalysisWorkspace::source);
-    let environment = selected_run_environment(roots, environment)?;
+    let root = roots.selected;
+    let environment = selected_run_environment(environment)?;
     let inventory =
         acquire_selected_inventory(root, roots.base, &environment, changed_sources, output)?;
     let report = selected_report(&inventory, root, source, changed_sources, output)?;
@@ -305,7 +303,6 @@ pub fn run_selected_with_budget_at(
     if report.admits() && !report.tests().is_empty() {
         execute_selected_tests(
             roots,
-            root,
             environment,
             &inventory,
             report.tests(),
@@ -316,17 +313,10 @@ pub fn run_selected_with_budget_at(
     Ok(report)
 }
 
-fn selected_run_environment(
-    roots: WorkspaceTestRoots<'_>,
-    environment: Environment,
-) -> Result<Environment, WorkspaceTestError> {
+fn selected_run_environment(environment: Environment) -> Result<Environment, WorkspaceTestError> {
     let environment = without_pre_commit_dispatch(environment)?;
     let environment = with_direct_rustc(environment)?;
-    let environment = without_parent_repository(environment)?;
-    Ok(match roots.reusable {
-        Some(workspace) => reuse_environment(environment, workspace)?,
-        None => environment,
-    })
+    without_parent_repository(environment)
 }
 
 fn acquire_selected_inventory(
@@ -430,7 +420,6 @@ struct SelectedExecutionPolicy {
 
 fn execute_selected_tests(
     roots: WorkspaceTestRoots<'_>,
-    root: &Path,
     environment: Environment,
     inventory: &Inventory,
     tests: &[String],
@@ -439,12 +428,18 @@ fn execute_selected_tests(
 ) -> Result<(), WorkspaceTestError> {
     let SelectedExecutionPolicy { routine, budget } = policy;
     let execution_started = Instant::now();
-    let (environment, selected) =
-        prepare_selected_execution(roots, root, environment, inventory, tests, output)?;
+    let selected = prepare_selected_execution(roots.selected, inventory, tests, output)?;
+    use crate::toolchain::RustWorkspace;
+    let workspace = match roots.reusable {
+        Some(layout) => RustWorkspace::from_layout(roots.selected, layout),
+        None => RustWorkspace::create(roots.selected, roots.writable),
+    }
+    .map_err(WorkspaceTestError::new)?;
+    let environment = reuse_environment(environment, &workspace, Some(roots.writable))?;
     let prebuilt = workspace_prebuilt_selection(
-        root,
+        &workspace.source,
+        roots.selected,
         &environment,
-        OsStr::new("cargo"),
         inventory,
         &selected,
         budget,
@@ -472,26 +467,11 @@ fn execute_selected_tests(
 }
 
 fn prepare_selected_execution(
-    roots: WorkspaceTestRoots<'_>,
     root: &Path,
-    environment: Environment,
     inventory: &Inventory,
     tests: &[String],
     output: &mut impl Write,
-) -> Result<(Environment, Inventory), WorkspaceTestError> {
-    let setup_started = Instant::now();
-    let environment = inventory.execution_environment(
-        environment,
-        root,
-        roots.writable,
-        roots.reusable.is_some(),
-    )?;
-    writeln!(
-        output,
-        "[rust-test] stage=selected-environment-terminal elapsed_ms={} disposition=success",
-        setup_started.elapsed().as_millis(),
-    )
-    .map_err(output_error)?;
+) -> Result<Inventory, WorkspaceTestError> {
     let inventory_started = Instant::now();
     let selected = inventory.selected(root, tests)?;
     writeln!(
@@ -509,7 +489,7 @@ fn prepare_selected_execution(
     )
     .map_err(output_error)?;
     output.flush().map_err(output_error)?;
-    Ok((environment, selected))
+    Ok(selected)
 }
 
 fn selected_partitions_per_target(routine: bool, execution_concurrency: usize) -> usize {
@@ -570,7 +550,8 @@ fn write_selected_test_units(
 
 fn reuse_environment(
     environment: Environment,
-    workspace: &crate::RustAnalysisWorkspace,
+    workspace: &crate::toolchain::RustWorkspace,
+    writable_root: Option<&Path>,
 ) -> Result<Environment, WorkspaceTestError> {
     let mut entries = environment
         .entries()
@@ -579,12 +560,19 @@ fn reuse_environment(
         .collect::<BTreeMap<OsString, OsString>>();
     entries.insert(
         OsString::from(CARGO_TARGET_DIR),
-        workspace.cargo_target().as_os_str().to_owned(),
+        workspace.cargo_target.as_os_str().to_owned(),
     );
     entries.insert(
         OsString::from(CARGO_BUILD_BUILD_DIR),
-        workspace.cargo_build().as_os_str().to_owned(),
+        workspace.cargo_build.as_os_str().to_owned(),
     );
+    if let Some(root) = writable_root {
+        entries.insert(
+            OsString::from(TEST_WRITABLE_ROOT),
+            root.as_os_str().to_owned(),
+        );
+        entries.insert(OsString::from("CARGO_INCREMENTAL"), OsString::from("0"));
+    }
     Environment::new(entries).map_err(|error| WorkspaceTestError::new(error.to_string()))
 }
 
@@ -862,8 +850,6 @@ mod partition_tests {
             moved_package_roots: BTreeMap::new(),
             resolution: CargoResolution::default(),
             binary_outputs: Vec::new(),
-            target_directory: PathBuf::from("target"),
-            build_directory: PathBuf::from("target/cargo-build"),
         };
 
         let shards = partition_with_target_limit(&inventory, PROOF_TARGETS_PER_SHARD);
