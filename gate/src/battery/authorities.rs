@@ -199,8 +199,20 @@ impl<'trace> BatteryCapture<'trace> {
         gate_id: crate::GateId,
         inventory: crate::ActionInputInventory,
     ) -> Result<crate::ActionInputClosure, BatteryError> {
-        crate::compile_action_input(self.executor.tree(), selection, gate_id, inventory)
-            .map_err(|error| BatteryError::new(error.to_string()))
+        let classes = self
+            .executor
+            .contract()
+            .rule_policy()
+            .document()
+            .file_classes();
+        crate::action_input::compile_action_input(
+            self.executor.tree(),
+            selection,
+            gate_id,
+            inventory,
+            classes.magic(),
+        )
+        .map_err(|error| BatteryError::new(error.to_string()))
     }
 
     /// Compile one explicit sub-action closure from this capture's retained tree.

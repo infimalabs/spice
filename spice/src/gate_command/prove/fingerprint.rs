@@ -42,6 +42,7 @@ pub(super) fn authority(
         &(
             tools,
             RUNNER_VERSION,
+            gate::MAGIC_RENAME_INPUT,
             needs_cargo.then_some((
                 cargo::RUNNER,
                 cargo::RUNNER_VERSION,

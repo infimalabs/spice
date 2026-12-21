@@ -152,7 +152,7 @@ pub use jurisdiction::{
 pub use action_input::{
     ACTION_INPUT_MANIFEST_VERSION, ActionInputClosure, ActionInputError, ActionInputExpansion,
     ActionInputInventory, ActionInputManifest, ActionInputManifestEntry, ActionNonCacheable,
-    ActionNonFileInput, ActionNonFileKind, ActionReuseClass, GitFileMode, compile_action_input,
+    ActionNonFileInput, ActionNonFileKind, ActionReuseClass, GitFileMode, MAGIC_RENAME_INPUT,
     compile_explicit_action_input, gate_action_reuse_class,
 };
 #[cfg(not(target_arch = "wasm32"))]
