@@ -9,9 +9,12 @@ fn main() -> std::process::ExitCode {
 mod canvas;
 #[cfg(windows)]
 mod command;
+#[cfg(windows)]
+mod scratch;
 
 #[cfg(windows)]
 mod windows {
+    use crate::scratch::{create_empty, remove as remove_scratch, root as scratch_root};
     use base64::Engine as _;
     use sha2::{Digest as _, Sha256};
     use sill::authority;
@@ -309,10 +312,8 @@ mod windows {
         if provider_artifacts != result.artifacts {
             return Err("provider-visible staged artifacts differ from guest inventory".to_owned());
         }
-        write_result(result_path, &encoded)?;
-        fs::remove_dir_all(&scratch)
-            .map_err(|error| format!("cannot tear down scratch: {error}"))?;
-        Ok(())
+        remove_scratch(&scratch)?;
+        write_result(result_path, &encoded)
     }
 
     fn run_guest(
@@ -421,6 +422,10 @@ mod windows {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        // The tests can leave private, guest-owned directories in these roots.
+        // Remove them under that identity after all command trees have exited.
+        remove_scratch(&cargo_home)?;
+        remove_scratch(&target)?;
         let artifacts = artifact_inventory(&stage)?;
         grant_tree_contents_access(&stage, &provider_identity, 0o400, 0o500)?;
         let mut observed_image = request.image.clone();
@@ -761,26 +766,6 @@ mod windows {
         let mut files = Vec::new();
         walk(root, root, &mut files)?;
         Ok(files)
-    }
-
-    /// The scratch root parent and guest share for one request.
-    ///
-    /// MSVC `link.exe` is not long-path aware, and nested Cargo build
-    /// directories beneath this root already spend most of `MAX_PATH`, so the
-    /// name carries only the challenge prefix the guest account and firewall
-    /// rule already use; the runner is disposable, so the prefix is unique.
-    fn scratch_root(temp: &Path, challenge: &str) -> PathBuf {
-        temp.join(format!("hosted-{}", &challenge[..16]))
-    }
-
-    fn create_empty(path: &Path) -> Result<(), String> {
-        match fs::remove_dir_all(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("cannot clear scratch {}: {error}", path.display())),
-        }
-        fs::create_dir(path)
-            .map_err(|error| format!("cannot create scratch {}: {error}", path.display()))
     }
 
     fn configure_cargo_home(cargo_home: &Path, vendor: &Path) -> Result<(), String> {
