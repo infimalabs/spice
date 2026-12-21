@@ -14,6 +14,9 @@ use crate::{ChangeReachObject, ChangeSelectionReport, GateId, SelectedFileMode, 
 /// Current action-input manifest schema.
 pub const ACTION_INPUT_MANIFEST_VERSION: u64 = 1;
 
+/// Versioned input shared by magic-number receipts and the whole-plan lookup.
+pub const MAGIC_RENAME_INPUT: &str = "magic-number-renames-v1";
+
 /// Whether one current packaged arm can reuse prior proof.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -334,11 +337,12 @@ pub enum ActionNonCacheable {
 }
 
 /// Compile one selected action's exact reusable input closure.
-pub fn compile_action_input(
+pub(crate) fn compile_action_input(
     tree: &SelectedTree,
     selection: &ChangeSelectionReport,
     gate_id: GateId,
     inventory: ActionInputInventory,
+    magic_suffixes: &[String],
 ) -> Result<ActionInputClosure, ActionInputError> {
     let Some(class) = gate_action_reuse_class(gate_id) else {
         return Ok(ActionInputClosure::NonCacheable(
@@ -413,6 +417,11 @@ pub fn compile_action_input(
         (ActionReuseClass::LiveOnly, _) => unreachable!("live-only actions returned above"),
     }
 
+    let mut non_files = inventory.non_files;
+    if gate_id == GateId::MagicNumbers {
+        non_files.push(magic_rename_input(tree, &paths, magic_suffixes)?);
+        non_files.sort();
+    }
     let entries = paths
         .into_iter()
         .map(|path| manifest_entry(tree, path))
@@ -420,10 +429,30 @@ pub fn compile_action_input(
     let manifest = ActionInputManifest {
         version: ACTION_INPUT_MANIFEST_VERSION,
         entries,
-        non_files: inventory.non_files,
+        non_files,
     };
     manifest.validate()?;
     Ok(ActionInputClosure::Reusable(manifest))
+}
+
+fn magic_rename_input(
+    tree: &SelectedTree,
+    paths: &BTreeSet<String>,
+    suffixes: &[String],
+) -> Result<ActionNonFileInput, ActionInputError> {
+    let renames: Vec<_> = tree
+        .renames()
+        .pairs()
+        .filter(|(_, new)| paths.contains(*new) && crate::metrics::selects(new, suffixes))
+        .collect();
+    // Include the empty map as well: an old receipt without rename identity
+    // might have measured a move rather than a new file.
+    let bytes = wire::encode(&renames).map_err(|error| ActionInputError::new(error.to_string()))?;
+    ActionNonFileInput::new(
+        ActionNonFileKind::Inventory,
+        MAGIC_RENAME_INPUT,
+        Digest::compute(Domain::GateBaseline, &bytes),
+    )
 }
 
 /// Compile one reusable input closure from an explicit canonical path inventory.
@@ -526,6 +555,82 @@ impl Error for ActionInputError {}
 mod tests {
     use super::*;
     use crate::{Selector, test_repository};
+
+    #[test]
+    fn magic_receipts_distinguish_moved_baselines_without_charging_unrelated_renames() {
+        let fixture = test_repository::Fixture::repository("action-input-magic-rename");
+        let source = "fn cutoff(value: u32) -> bool { value > 12001 }\n";
+        fixture.write("prior", source);
+        fixture.write("notes", "An unrelated document.");
+        test_repository::stage_all(fixture.path());
+        let head = test_repository::commit(fixture.path(), "baseline");
+        let path = "app/src/next.rs";
+        std::fs::remove_file(fixture.join("prior")).unwrap();
+        fixture.write(path, source);
+        test_repository::stage(fixture.path(), &["prior", path]);
+        let moved = magic_and_formatter_inputs(&fixture, path, &head);
+
+        std::fs::remove_file(fixture.join("notes")).unwrap();
+        fixture.write("notes.md", "An unrelated document.");
+        test_repository::stage(fixture.path(), &["notes", "notes.md"]);
+        assert_eq!(magic_and_formatter_inputs(&fixture, path, &head), moved);
+
+        fixture.write("prior", source);
+        test_repository::stage(fixture.path(), &["prior"]);
+        let copied = magic_and_formatter_inputs(&fixture, path, &head);
+        assert_ne!(copied.0, moved.0, "copy cannot reuse the move's proof");
+        assert_eq!(
+            copied.1, moved.1,
+            "formatters do not read a rename baseline"
+        );
+    }
+
+    fn magic_and_formatter_inputs(
+        fixture: &test_repository::Fixture,
+        path: &str,
+        head: &str,
+    ) -> (Digest, Digest) {
+        let tree = Selector::staged().materialize(fixture.path()).unwrap();
+        let rules = crate::repository_rule_policy(None).unwrap();
+        let selection = crate::select_current_source_change_gates(
+            Digest::compute(
+                Domain::GateTree,
+                tree.staged_authority()
+                    .unwrap()
+                    .candidate_tree_identity()
+                    .as_bytes(),
+            ),
+            tree.paths(),
+            &[path.to_owned()],
+            &[],
+            &rules,
+        )
+        .unwrap();
+        let digest = |gate_id, non_files| {
+            let inventory = ActionInputInventory::complete(Vec::new(), non_files).unwrap();
+            let ActionInputClosure::Reusable(manifest) = compile_action_input(
+                &tree,
+                &selection,
+                gate_id,
+                inventory,
+                rules.document().file_classes().magic(),
+            )
+            .unwrap() else {
+                panic!("expected reusable inputs for {gate_id}");
+            };
+            manifest.digest().unwrap()
+        };
+        let baseline = ActionNonFileInput::new(
+            ActionNonFileKind::Baseline,
+            "committed-baseline",
+            Digest::compute(Domain::GateBaseline, head.as_bytes()),
+        )
+        .unwrap();
+        (
+            digest(GateId::MagicNumbers, vec![baseline]),
+            digest(GateId::Formatters, Vec::new()),
+        )
+    }
 
     #[test]
     fn explicit_manifest_reads_only_exact_staged_bytes() {
