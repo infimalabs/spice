@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn accepted_best_match_uses_the_current_exact_lane_without_a_fallback() {
+    fn accepted_direct_send_uses_the_current_exact_lane_without_a_fallback() {
         let first = uuid(1);
         let accepted = uuid(2);
         let team = uuid(3);
@@ -464,7 +464,7 @@ mod tests {
         );
         assert_eq!(
             crate::compose::accepted_chat_target(Some(accepted), accepted, Some(&view)),
-            None
+            Some(accepted)
         );
         assert_eq!(
             crate::compose::accepted_chat_target(Some(first), accepted, Some(&view)),

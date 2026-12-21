@@ -167,6 +167,7 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
     let dialog = use_node_ref();
     let presentation = use_presentation(&anchor, &dialog, expanded.clone());
     let close = presentation.close.clone();
+    let continuation = presentation::use_continuation(&presentation, &dialog, *expanded);
     let expand = presentation.open.clone();
     use_summons(props, &expanded, busy);
     use_mode_shortcuts(&mode, &expand, busy);
@@ -194,7 +195,7 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
     let surface = props.surface.read();
     let runtime = surface.as_ref();
     super::use_file_on_arrival(runtime, &props.controls, &props.sender);
-    let recipients = use_recipients(props, runtime);
+    let recipients = use_recipients(runtime);
     let available = |kind| props.connection.is_online() && runtime.is_some_and(|r| r.offers(kind));
     let message = *mode == Mode::Chat;
     let ready = if message {
@@ -203,12 +204,8 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
         available(CommandKind::TaskAdd) && (*draft || available(CommandKind::TaskFile))
     };
     let created = created(props, &presentation);
-    let accepted_chat = use_accepted_chat(
-        props,
-        close.clone(),
-        presentation.finish.clone(),
-        presentation.expanded,
-    );
+    let accepted_chat = use_accepted_chat(props, &presentation, continuation.close.clone());
+    use_settled_chat(props, &recipients, continuation.close.clone());
     let submit = submit(
         props,
         *mode,
@@ -264,7 +261,7 @@ pub(in crate::browser) fn ComposeEntry(props: &Props) -> Html {
                     </span>
                 </form>
                 {utility_tabs(&mode, &draft, busy)}
-                {inbox_launcher(runtime, props.inbox_waiting, presentation.expanded, &expand, &close)}
+                {inbox_launcher(runtime, props.inbox_waiting, &presentation, &continuation)}
                 // The Principals section names itself by its own heading.
                 <div class="app-compose-inbox" hidden={!presentation.expanded}>
                     {props.inbox.clone()}
@@ -294,14 +291,14 @@ fn page_veil(presentation: &presentation::Presentation, close: &Callback<()>) ->
 fn inbox_launcher(
     runtime: Option<&AppRuntime>,
     waiting: usize,
-    expanded: bool,
-    open: &Callback<()>,
-    close: &Callback<()>,
+    presentation: &presentation::Presentation,
+    continuation: &presentation::Continuation,
 ) -> Html {
+    let expanded = presentation.expanded;
     let action = if expanded {
-        close.clone()
+        presentation.close.clone()
     } else {
-        open.clone()
+        presentation.open.clone()
     };
     let state = if expanded { "Close" } else { "Open" };
     let messages = match waiting {
@@ -317,6 +314,9 @@ fn inbox_launcher(
             aria-expanded={expanded.to_string()}
             aria-controls="app-compose-dialog"
             title={label}
+            ref={continuation.launcher.clone()}
+            onkeydown={continuation.keydown.clone()}
+            onblur={continuation.blur.clone()}
             onclick={action.reform(|_: MouseEvent| ())}>
             {super::super::view::render_operator_face(
                 runtime.and_then(AppRuntime::own_identity),
@@ -394,13 +394,9 @@ fn created(props: &Props, presentation: &presentation::Presentation) -> Callback
 
 /// The named recipients. With none selected, the resident picks one agent.
 #[hook]
-fn use_recipients(
-    props: &Props,
-    runtime: Option<&AppRuntime>,
-) -> UseStateHandle<BTreeSet<CanonicalUuid>> {
+fn use_recipients(runtime: Option<&AppRuntime>) -> UseStateHandle<BTreeSet<CanonicalUuid>> {
     let recipients = use_state_eq(BTreeSet::<CanonicalUuid>::new);
     use_current_recipients(runtime, &recipients);
-    use_settled_chat(props, &recipients);
     recipients
 }
 
@@ -408,25 +404,27 @@ fn use_recipients(
 #[hook]
 fn use_accepted_chat(
     props: &Props,
-    close: Callback<()>,
-    finish: Callback<()>,
-    expanded: bool,
-) -> Callback<(Option<CanonicalUuid>, CanonicalUuid)> {
-    let accepted_chat = use_state_eq(|| None::<(Option<CanonicalUuid>, CanonicalUuid)>);
+    sheet: &presentation::Presentation,
+    close_in_place: Callback<()>,
+) -> Callback<(Option<CanonicalUuid>, Option<CanonicalUuid>)> {
+    let accepted_chat = use_state_eq(|| None::<(Option<CanonicalUuid>, Option<CanonicalUuid>)>);
     let focus_after_close = use_state_eq(|| None::<CanonicalUuid>);
+    let expanded = sheet.expanded;
     {
         let accepted_chat = accepted_chat.clone();
         let surface = props.surface.clone();
         let navigate = props.navigate.clone();
         let focus_after_close = focus_after_close.clone();
+        let close = sheet.close.clone();
+        let finish = sheet.finish.clone();
         use_effect_with(*accepted_chat, move |answer| {
             if let Some((requested, accepted)) = answer {
                 accepted_chat.set(None);
-                let lane = {
+                let lane = accepted.and_then(|accepted| {
                     let surface = surface.read();
                     let lanes = surface.as_ref().and_then(AppRuntime::lanes);
-                    crate::compose::accepted_chat_target(*requested, *accepted, lanes)
-                };
+                    crate::compose::accepted_chat_target(*requested, accepted, lanes)
+                });
                 if let Some(lane) = lane {
                     focus_after_close.set(Some(lane));
                     close.emit(());
@@ -434,6 +432,8 @@ fn use_accepted_chat(
                     navigate.emit(crate::browser::navigation::Intent::Card(
                         crate::browser::watchband::primary_textarea_id(&lane.to_string()),
                     ));
+                } else {
+                    close_in_place.emit(());
                 }
             }
         });
@@ -483,7 +483,11 @@ fn use_current_recipients(
 /// toast. A refusal keeps the composition and narrows the chosen agents to
 /// those it did not reach, so sending again retries only them.
 #[hook]
-fn use_settled_chat(props: &Props, recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>) {
+fn use_settled_chat(
+    props: &Props,
+    recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
+    close_in_place: Callback<()>,
+) {
     let fanout = props
         .submissions
         .status
@@ -511,6 +515,8 @@ fn use_settled_chat(props: &Props, recipients: &UseStateHandle<BTreeSet<Canonica
         if !outcome.refused.is_empty() {
             recipients.set(outcome.refused.keys().copied().collect());
             refocus_if_open();
+        } else {
+            close_in_place.emit(());
         }
     });
 }
@@ -644,12 +650,7 @@ fn broadcast(props: &Props, targets: Vec<BroadcastTarget>, busy: bool) -> Callba
             &composer,
             &submissions,
         ) {
-            // Several agents report once every branch settles.
-            if targets.len() > 1 {
-                results.pending(format!("Broadcasting to {} agents…", targets.len()));
-            } else {
-                results.settled("Broadcasting to 1 agent.");
-            }
+            results.pending(format!("Broadcasting to {} agents…", targets.len()));
         }
     })
 }
@@ -867,7 +868,7 @@ fn submit(
     draft: bool,
     sending: UseStateHandle<bool>,
     open: Callback<TaskStamp>,
-    accepted_chat: Callback<(Option<CanonicalUuid>, CanonicalUuid)>,
+    accepted_chat: Callback<(Option<CanonicalUuid>, Option<CanonicalUuid>)>,
     recipients: &UseStateHandle<BTreeSet<CanonicalUuid>>,
 ) -> Callback<SubmitEvent> {
     let controls = props.controls.clone();
@@ -1000,7 +1001,7 @@ fn send_message(
     lane: Option<CanonicalUuid>,
     context: crate::composer_drafts::ComposerDraft,
     sending: &UseStateHandle<bool>,
-    accepted_chat: &Callback<(Option<CanonicalUuid>, CanonicalUuid)>,
+    accepted_chat: &Callback<(Option<CanonicalUuid>, Option<CanonicalUuid>)>,
 ) {
     let prepared = match prepare_submission(context, MediaPlacement::Markdown) {
         Ok(prepared) if !prepared.message.trim().is_empty() => prepared,
@@ -1030,14 +1031,15 @@ fn send_message(
                         &composer,
                         sent.clone(),
                     );
-                    let Some(answered) = answer.recipient.lane() else {
+                    let answered = answer.recipient.lane();
+                    if let Some(answered) = answered {
+                        results.settled(format!("Message accepted for agent {answered}."));
+                    } else {
                         results.settled(format!(
                             "Message accepted for {}, which is not an agent.",
                             answer.recipient
                         ));
-                        return;
-                    };
-                    results.settled(format!("Message accepted for agent {answered}."));
+                    }
                     accepted_chat.emit((lane, answered));
                 }
                 Err(error) => {
