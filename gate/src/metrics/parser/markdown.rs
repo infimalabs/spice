@@ -1,10 +1,9 @@
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Bound;
+use std::ops::{Bound, Range};
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock};
 
-use pulldown_cmark::{Event, Parser as MarkdownParser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, Parser as MarkdownParser, Tag, TagEnd};
 use regex::Regex;
 #[cfg(not(target_arch = "wasm32"))]
 use tree_sitter::{Language, Node, Parser};
@@ -162,19 +161,33 @@ pub fn scan_markdown_links(
     }
     require_ascii_path(&source_path, "tracked Markdown source")?;
     let tracked = tracked_case_map(tracked_paths)?;
-    let input = if lowercase_path.ends_with(".ejs.md") {
-        mask_ejs_outputs(text)
-    } else {
-        Cow::Borrowed(text)
+    let masks = lowercase_path
+        .ends_with(".ejs.md")
+        .then(|| mask_ejs_outputs(text))
+        .flatten();
+    let (input, mut alternate) = match &masks {
+        Some((primary, alternate)) => (
+            primary.as_str(),
+            Some(markdown_destinations(alternate).peekable()),
+        ),
+        None => (text, None),
     };
     let mut findings = Vec::new();
-    for (event, range) in MarkdownParser::new(&input).into_offset_iter() {
-        let destination = match event {
-            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                dest_url.into_string()
+    for (destination, range) in markdown_destinations(input) {
+        if destination.contains(EJS_MASK)
+            && let Some(alternate) = &mut alternate
+        {
+            while alternate
+                .next_if(|(_, other)| other.start < range.start)
+                .is_some()
+            {}
+            if alternate
+                .next_if(|(_, other)| *other == range)
+                .is_some_and(|(other, _)| other != destination)
+            {
+                continue;
             }
-            _ => continue,
-        };
+        }
         let Some(target) = resolve_target(&source_path, &destination)? else {
             continue;
         };
@@ -185,7 +198,7 @@ pub fn scan_markdown_links(
                 findings.push(MarkdownLinkFinding {
                     source_path: source_path.clone(),
                     line,
-                    raw_target: destination,
+                    raw_target: destination.into_string(),
                     resolved_path: target.path,
                     expected: "a tracked file or directory".to_owned(),
                     fragment: target.fragment,
@@ -197,7 +210,7 @@ pub fn scan_markdown_links(
             findings.push(MarkdownLinkFinding {
                 source_path: source_path.clone(),
                 line,
-                raw_target: destination.clone(),
+                raw_target: destination.to_string(),
                 resolved_path: target.path.clone(),
                 expected: expected_path.clone(),
                 fragment: None,
@@ -220,7 +233,7 @@ pub fn scan_markdown_links(
             findings.push(MarkdownLinkFinding {
                 source_path: source_path.clone(),
                 line,
-                raw_target: destination,
+                raw_target: destination.into_string(),
                 resolved_path: expected_path.clone(),
                 expected: format!("heading or explicit anchor #{fragment} in {expected_path}"),
                 fragment: Some(fragment),
@@ -231,26 +244,47 @@ pub fn scan_markdown_links(
     Ok(findings)
 }
 
-/// Use a bare scheme so the placeholder is ignored as a destination and doesn't
-/// become a Markdown autolink inside a label. Keep original byte offsets.
-fn mask_ejs_outputs(text: &str) -> Cow<'_, str> {
+fn markdown_destinations(text: &str) -> impl Iterator<Item = (CowStr<'_>, Range<usize>)> {
+    MarkdownParser::new(text)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                Some((dest_url, range))
+            }
+            _ => None,
+        })
+}
+
+const EJS_MASK: &str = "ejs:";
+const ALTERNATE_EJS_MASK: &str = "ejt:";
+
+/// Keep the Markdown syntax and byte offsets unchanged by using equal-length
+/// masks. A destination that changes between masks contains computed output;
+/// a literal destination under a computed label, or one that spells the mask
+/// itself, does not change. Bare schemes are not autolinks in a label.
+fn mask_ejs_outputs(text: &str) -> Option<(String, String)> {
     static OUTPUT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<%[=-].*?%>").expect("valid EJS output pattern"));
-    const PLACEHOLDER: &str = "ejs:";
     let mut tags = OUTPUT.find_iter(text);
-    let Some(first) = tags.next() else {
-        return Cow::Borrowed(text);
-    };
-    let mut markdown = String::with_capacity(text.len());
+    let first = tags.next()?;
+    let mut primary = String::with_capacity(text.len());
+    let mut alternate = String::with_capacity(text.len());
     let mut offset = 0;
     for tag in std::iter::once(first).chain(tags) {
-        markdown.push_str(&text[offset..tag.start()]);
-        markdown.push_str(PLACEHOLDER);
-        markdown.extend(std::iter::repeat_n('x', tag.len() - PLACEHOLDER.len()));
+        let literal = &text[offset..tag.start()];
+        for (masked, scheme) in [
+            (&mut primary, EJS_MASK),
+            (&mut alternate, ALTERNATE_EJS_MASK),
+        ] {
+            masked.push_str(literal);
+            masked.push_str(scheme);
+            masked.extend(std::iter::repeat_n('x', tag.len() - scheme.len()));
+        }
         offset = tag.end();
     }
-    markdown.push_str(&text[offset..]);
-    Cow::Owned(markdown)
+    primary.push_str(&text[offset..]);
+    alternate.push_str(&text[offset..]);
+    Some((primary, alternate))
 }
 
 /// Scan Markdown paths named in Rust doc comments against tracked paths.

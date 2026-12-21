@@ -537,8 +537,12 @@ fn markdown_links_check_literal_destinations_in_quarto_listing_templates() {
         "<% for (const item of items) { %>- [<%= item.title %>](<%- item.path %>)\n",
         "<% } %>:::\n\n",
         "[Escaped output](<%= entry.path %>)\n",
+        "[Prefixed output](<../posts/<%= entry.slug %>.md>)\n",
+        "[Reference output][entry]\n\n",
+        "[entry]: <../posts/<%- entry.slug %>.md>\n\n",
         "[Guide](../guide.md)\n",
         "[<%= entry.title %>](../missing.md)\n",
+        "[Literal mask spelling](../posts/ejs:xxxxxxxxxxxxx.md)\n",
     );
     let anchors = MarkdownAnchorInventory::default();
     let findings = scan_markdown_links(template, source, &tracked, &anchors)
@@ -547,7 +551,10 @@ fn markdown_links_check_literal_destinations_in_quarto_listing_templates() {
         .iter()
         .map(|finding| (finding.line(), finding.raw_target()))
         .collect();
-    assert_eq!(literal_findings, [(7, "../missing.md")]);
+    assert_eq!(
+        literal_findings,
+        [(12, "../missing.md"), (13, "../posts/ejs:xxxxxxxxxxxxx.md")]
+    );
 
     for (path, bad_link) in [
         (template, "[<%= entry.title %>](guide%ZZ.md)"),
