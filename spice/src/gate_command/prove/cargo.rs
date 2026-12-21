@@ -8,7 +8,7 @@ mod progress;
 pub(super) use progress::watch;
 
 pub(super) const RUNNER: &str = "spice-cargo-proof-shard";
-pub(super) const RUNNER_VERSION: u64 = 3;
+pub(super) const RUNNER_VERSION: u64 = 4;
 pub(super) const INPUT_STRATEGY: &str = "cargo-package-closure-v1";
 pub(super) const TEST_SHARD_DECLARATION: &str = "gate::cargo-workspace-tests::proof-shard-v2";
 
