@@ -145,6 +145,10 @@ flowchart LR
   starting HEAD. Already-present edits or replay conflicts retain sealed objects
   outside the pending slot. Divergence or generation mismatch refuses without
   deleting quarantine.
+- If an older seat's adoption is stranded and its target has settled, use
+  `task capture HANDLE --retain-settled` from the same lane and unchanged Git
+  boundary. It keeps the sealed files at the reported quarantine path and
+  clears the pending adoption without replaying files or changing the index.
 - Unowned-path/loose-commit refusals name both recovery forms. Planning and
   Design claims refuse implementation adoption before quarantine or claim.
 - Every phase transition is a journal fact on the board, even one that

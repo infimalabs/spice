@@ -329,6 +329,148 @@ pub(super) fn restore_client_recovery(repository: Host<'_>) -> Outcome<CommandAn
     })
 }
 
+pub(super) fn retain_settled_client_recovery(
+    repository: Host<'_>,
+    task: &TaskHandle,
+) -> Outcome<CommandAnswer> {
+    let recovery = match spice::task_git::pending_recovery(&repository) {
+        Ok(Some(recovery)) => recovery,
+        Ok(None) => {
+            return refusal(
+                "git::recovery-transaction-missing",
+                None,
+                "there is no pending adoption to retain",
+            );
+        }
+        Err(error) => return task_git_outcome(error),
+    };
+    let sealed = match spice::task_git::recovery_claim(&repository, &recovery) {
+        Ok(Some(sealed)) => sealed,
+        Ok(None) => {
+            return refusal(
+                "git::recovery-target-unbound",
+                Some(recovery.transaction().to_owned()),
+                "restore the interrupted adoption with `spice task capture --restore`",
+            );
+        }
+        Err(error) => return task_git_outcome(error),
+    };
+    let board = match recovery_target_board(repository, &sealed.task) {
+        Ok(board) => board,
+        Err(outcome) => return outcome,
+    };
+    let heads = match settled_recovery_authority(&board, task, &sealed, repository.worktree_root())
+    {
+        Ok(heads) => heads,
+        Err(outcome) => return outcome,
+    };
+    match spice::task_git::retain_settled_recovery(
+        &repository,
+        repository.ambient,
+        &recovery,
+        &sealed,
+    ) {
+        Ok(retained) => Outcome::Reply(Reply {
+            position: ReplyPosition::Direct {},
+            body: CommandAnswer::Text(wire::intent::TextAnswer {
+                text: format!(
+                    "retained the sealed adoption for {} at {}; nothing was replayed",
+                    heads.statement.body.handle,
+                    retained.display()
+                ),
+            }),
+        }),
+        Err(error) => task_git_outcome(error),
+    }
+}
+
+pub(in crate::board_command) fn settled_recovery_authority<'a>(
+    board: &'a BoardAnswer,
+    task: &TaskHandle,
+    sealed: &spice::task_git::RecoveryClaim,
+    worktree: &std::path::Path,
+) -> Result<&'a BoardTask, Outcome<CommandAnswer>> {
+    let wrong_owner = || {
+        refusal(
+            "git::recovery-actor-moved",
+            Some(sealed.actor.to_string()),
+            "retain the adoption through the same actor and worktree that sealed it",
+        )
+    };
+    if board.principal != sealed.actor {
+        return Err(wrong_owner());
+    }
+    let (lane, occupant) = actor_seat(board)?;
+    if lane != sealed.lane
+        || !board
+            .residency
+            .body
+            .lanes
+            .iter()
+            .any(|seat| seat.lane == lane && std::path::Path::new(&seat.worktree) == worktree)
+    {
+        return Err(wrong_owner());
+    }
+    let heads = task_heads_by_stamp(board, &sealed.task)?;
+    let target = &heads.statement.body.handle;
+    if !task.born().is_ok_and(|born| born == sealed.task) {
+        return Err(refusal(
+            "git::recovery-target-mismatch",
+            Some(format!("the adoption is sealed for {target}, not {task}")),
+            "name the sealed task by its public handle",
+        ));
+    }
+    if heads.workflow.body.status.is_pending()
+        || heads.active_claims().next().is_some()
+        || active_recovery_claims(board, &sealed.actor).0 != 0
+    {
+        return Err(refusal(
+            "git::recovery-target-live",
+            Some(target.to_string()),
+            "the target must be settled and the receiving lane must hold no claim",
+        ));
+    }
+    if occupant == sealed.occupant && board.residency.body.epoch == sealed.epoch {
+        return Err(refusal(
+            "git::recovery-seat-unchanged",
+            Some(target.to_string()),
+            "restore the adoption from the original seat with `spice task capture --restore`",
+        ));
+    }
+    Ok(heads)
+}
+
+fn recovery_target_board(
+    repository: Host<'_>,
+    task: &TaskStamp,
+) -> Result<BoardAnswer, Outcome<CommandAnswer>> {
+    current_board(
+        repository,
+        BoardRead::Tasks {
+            tasks: vec![task.clone()],
+            dependencies: false,
+            claims: true,
+            history: false,
+        },
+    )
+}
+
+fn settled_recovery_remedy(
+    board: &BoardAnswer,
+    sealed: &spice::task_git::RecoveryClaim,
+    worktree: &std::path::Path,
+) -> Option<String> {
+    let target = &task_heads_by_stamp(board, &sealed.task)
+        .ok()?
+        .statement
+        .body
+        .handle;
+    settled_recovery_authority(board, target, sealed, worktree).ok()?;
+    Some(format!(
+        "retain the sealed files without replay with `spice task capture {target} --retain-settled`"
+    ))
+}
+
 pub(super) fn resume_pending_client_capture(
     repository: Host<'_>,
     requested: Option<&TaskHandle>,
@@ -348,24 +490,43 @@ pub(super) fn resume_pending_client_capture(
     let exact =
         requested.is_some_and(|task| task.born().is_ok_and(|requested| requested == claim.task));
     if !exact {
-        let target = claim
-            .handle
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| claim.task.to_string());
+        let (detail, remedy) = recovery_target_guidance(repository, &claim);
         return refusal(
             "git::recovery-target-mismatch",
             Some(format!(
-                "retained adoption {} is sealed for {target}",
+                "retained adoption {} is sealed for {detail}",
                 recovery.transaction()
             )),
-            format!(
-                "resume the sealed target with `spice task capture {target}` or restore it with `spice task capture --restore`"
-            ),
+            remedy,
         );
     }
     let task = requested.expect("exact pending capture has a requested task");
     reconcile_client_recovery(repository, task, recovery, claim, None, false)
+}
+
+fn recovery_target_guidance(
+    repository: Host<'_>,
+    claim: &spice::task_git::RecoveryClaim,
+) -> (String, String) {
+    let board = recovery_target_board(repository, &claim.task).ok();
+    let target = board
+        .as_ref()
+        .and_then(|board| task_heads_by_stamp(board, &claim.task).ok())
+        .map(|heads| &heads.statement.body.handle)
+        .or(claim.handle.as_ref());
+    let detail = target.map_or_else(|| claim.task.to_string(), ToString::to_string);
+    let remedy = board
+        .as_ref()
+        .and_then(|board| settled_recovery_remedy(board, claim, repository.worktree_root()))
+        .unwrap_or_else(|| match target {
+            Some(target) => format!(
+                "resume the sealed target with `spice task capture {target}` \
+                 or restore it with `spice task capture --restore`"
+            ),
+            None => "inspect the sealed task and run `spice task capture --restore` from the original seat"
+                .to_owned(),
+        });
+    (detail, remedy)
 }
 
 pub(in crate::board_command) enum RecoveryBoardState {
@@ -528,15 +689,7 @@ fn reconcile_client_recovery(
     outcome: Option<Outcome<CommandAnswer>>,
     task_reply: bool,
 ) -> Outcome<CommandAnswer> {
-    let board = match current_board(
-        repository,
-        BoardRead::Tasks {
-            tasks: vec![sealed.task.clone()],
-            dependencies: false,
-            claims: true,
-            history: false,
-        },
-    ) {
+    let board = match recovery_target_board(repository, &sealed.task) {
         Ok(board) => board,
         Err(read) => return read,
     };
@@ -630,7 +783,8 @@ fn reconcile_client_recovery(
         RecoveryBoardState::Ambiguous(detail) => refusal(
             "git::recovery-board-ambiguous",
             Some(detail),
-            "retain the quarantine; inspect the task claim, lane residency, and Git boundary before retrying",
+            settled_recovery_remedy(&board, &sealed, repository.worktree_root())
+                .unwrap_or_else(|| "retain the quarantine; inspect the task claim, lane residency, and Git boundary before retrying".to_owned()),
         ),
     }
 }
