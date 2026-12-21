@@ -460,7 +460,7 @@ fn message_web_links_open_separately_but_app_routes_do_not() {
     let rendered = render_received(
         "[web](HTTPS://example.test/?a=1&b=2 \"Title\") \
          [path](/export) [work](#/work) [mail](mailto:a@example.test) \
-         [unsafe](javascript:alert)",
+         <b@example.test> [unsafe](javascript:alert)",
     );
     let html = rendered.html;
     assert!(
@@ -476,6 +476,10 @@ fn message_web_links_open_separately_but_app_routes_do_not() {
     assert!(html.contains("<a href=\"#/work\">work</a>"), "{html}");
     assert!(
         html.contains("<a href=\"mailto:a@example.test\">mail</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a href=\"mailto:b@example.test\">b@example.test</a>"),
         "{html}"
     );
     assert!(!html.contains("javascript:"), "{html}");
