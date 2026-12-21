@@ -133,11 +133,10 @@ impl Source {
 
     /// Resolve the symbol artifact a sealed package payload binds to `binary`.
     ///
-    /// The payload names symbol metadata for the Darwin target and forbids it
-    /// for Linux and Windows. Release evidence omits the artifact itself, so
-    /// an absent artifact publishes no symbols; a present one must match the
-    /// payload and bind the exact executable, UUID, and commit, or the
-    /// install refuses.
+    /// Darwin payloads may name symbol metadata; other targets forbid it.
+    /// If metadata or the artifact itself is absent, install the executable
+    /// alone. A present artifact must match the payload and bind the exact
+    /// executable, UUID, and commit; otherwise installation refuses.
     fn resolve_package(binary: &Path, target_root: &Path) -> Result<Option<Self>, InstallError> {
         let payload_path = target_root.join("payload.json");
         let payload_bytes = fs::read(&payload_path)
@@ -147,12 +146,7 @@ impl Source {
         let payload = admitted.value();
         let metadata = match (payload.target, payload.symbols.as_ref()) {
             (ReleaseTarget::Aarch64AppleDarwin, Some(metadata)) => metadata,
-            (ReleaseTarget::X86_64UnknownLinuxMusl | ReleaseTarget::X86_64PcWindowsMsvc, None) => {
-                return Ok(None);
-            }
-            (ReleaseTarget::Aarch64AppleDarwin, None) => {
-                return Err(refused(&payload_path, "names no macOS symbol artifact"));
-            }
+            (_, None) => return Ok(None),
             (ReleaseTarget::X86_64UnknownLinuxMusl, Some(_)) => {
                 return Err(refused(&payload_path, "names a symbol artifact for Linux"));
             }
@@ -638,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn a_package_without_its_symbol_artifact_previews_and_applies_the_executable_alone() {
+    fn darwin_without_optional_symbols_previews_and_applies_the_executable_alone() {
         let (root, repository) = repository("package");
         let package = root.join("package");
         fs::create_dir_all(package.join("release")).unwrap();
@@ -652,7 +646,7 @@ mod tests {
         let symbols = b"symbol fixture";
         fs::write(
             target_root.join("payload.json"),
-            darwin_payload(&executable, symbols, &app),
+            darwin_payload(&executable, Some(symbols), &app),
         )
         .unwrap();
         assert_eq!(
@@ -672,9 +666,16 @@ mod tests {
         assert!(!repository.common_dir().join(".spice-install").exists());
         fs::remove_file(&artifact).unwrap();
 
-        // Release evidence omits the artifact the payload names. The real
-        // preview and digest-bound apply publish only the authenticated
-        // executable.
+        // Both evidence forms install without a dSYM: metadata can name an
+        // omitted artifact, or it need not name one at all.
+        let omitted =
+            super::super::preview(&repository, Some(&binary)).expect("omitted artifact previews");
+        assert!(omitted.plan().symbols().is_none());
+        fs::write(
+            target_root.join("payload.json"),
+            darwin_payload(&executable, None, &app),
+        )
+        .unwrap();
         let preview =
             super::super::preview(&repository, Some(&binary)).expect("package install previews");
         assert!(preview.plan().symbols().is_none());
@@ -696,21 +697,13 @@ mod tests {
         assert!(!repository.common_dir().join(SYMBOLS_PATH).exists());
     }
 
-    fn darwin_payload(executable: &[u8], symbols: &[u8], app: &Digest) -> Vec<u8> {
+    fn darwin_payload(executable: &[u8], symbols: Option<&[u8]>, app: &Digest) -> Vec<u8> {
         use wire::manifest::{BuildPins, InventoryEntry, TARGET_PAYLOAD_VERSION, TargetPayload};
 
         let native = Digest::compute(Domain::DistArtifact, executable);
         let canvas = rack::link::extract(executable).expect("fixture canvas extracts");
-        let metadata = MacSymbolMetadata {
-            path: "symbols/spice.symbols".to_owned(),
-            mode: DATA_MODE,
-            bytes: symbols.len() as u64,
-            digest: Digest::compute(Domain::DistArtifact, symbols),
-            uuid: "11111111-2222-3333-4444-555555555555".to_owned(),
-            executable: native.clone(),
-        };
         let recipe = b"symbol recipe fixture";
-        let inventory = vec![
+        let mut inventory = vec![
             InventoryEntry {
                 path: "bin/spice".to_owned(),
                 mode: 0o755,
@@ -723,13 +716,24 @@ mod tests {
                 bytes: recipe.len() as u64,
                 digest: Digest::compute(Domain::DistArtifact, recipe),
             },
-            InventoryEntry {
+        ];
+        let symbols = symbols.map(|symbols| {
+            let metadata = MacSymbolMetadata {
+                path: "symbols/spice.symbols".to_owned(),
+                mode: DATA_MODE,
+                bytes: symbols.len() as u64,
+                digest: Digest::compute(Domain::DistArtifact, symbols),
+                uuid: "11111111-2222-3333-4444-555555555555".to_owned(),
+                executable: native.clone(),
+            };
+            inventory.push(InventoryEntry {
                 path: metadata.path.clone(),
                 mode: metadata.mode,
                 bytes: metadata.bytes,
                 digest: metadata.digest.clone(),
-            },
-        ];
+            });
+            metadata
+        });
         let pins = BuildPins {
             rust: "rustc 1.97.1".to_owned(),
             wasm_target: "wasm32-unknown-unknown".to_owned(),
@@ -744,7 +748,7 @@ mod tests {
             app: app.clone(),
             canvas: Digest::compute(Domain::DistArtifact, canvas),
             native,
-            symbols: Some(metadata),
+            symbols,
             pins_digest: Digest::compute(
                 Domain::DistPins,
                 &wire::encode(&pins).expect("pins encode"),
