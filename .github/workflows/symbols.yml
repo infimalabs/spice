@@ -356,6 +356,7 @@ jobs:
         env:
           CARGO_HOME: ${{ runner.temp }}/symbol-cargo
           CARGO_TARGET_DIR: ${{ runner.temp }}/symbol-target
+          PREPARED_RUN: ${{ inputs.prepared_run }}
           SPICE_SOURCE_ARCHIVE: ${{ env.RELEASE_SOURCE }}
           SPICE_RELEASE_CANVAS: ${{ runner.temp }}/symbol-input/input/canvas.zip
           SPICE_RELEASE_APP: ${{ env.RELEASE_APP }}
@@ -366,11 +367,15 @@ jobs:
           mkdir -p "$SPICE_SEALED_TARGET"
           suffix=""
           test "$TARGET" != x86_64-pc-windows-msvc || suffix=.exe
+          comparison=()
+          if test "$TARGET" = x86_64-pc-windows-msvc && test -n "$PREPARED_RUN"; then
+            comparison=(--windows-evidence "$RUNNER_TEMP/windows-rebuild-evidence")
+          fi
           set +e
           "$CARGO_TARGET_DIR/debug/xtask" rebuild-release-symbols \
             "$RUNNER_TEMP/symbol-input/recipe.json" \
             "$RUNNER_TEMP/symbol-input/public/spice-$TARGET$suffix" \
-            "$RUNNER_TEMP/spice-$TARGET.symbols" \
+            "$RUNNER_TEMP/spice-$TARGET.symbols" "${comparison[@]}" \
             2>&1 | tee "$RUNNER_TEMP/reproducibility.log"
           status=${PIPESTATUS[0]}
           set -e
@@ -472,15 +477,22 @@ jobs:
               fi
             }
             pe_sections "$candidate" "$sections"
-            rebuilt="$RUNNER_TEMP/sealed-symbol-target/root/candidate/spice.exe"
+            evidence="$RUNNER_TEMP/windows-rebuild-evidence"
+            trap 'rm -rf -- "$evidence"' EXIT
+            rebuilt="$evidence/spice.exe"
+            rebuilt_toolchain="$evidence/toolchain.json"
+            rebuilt_build_key="$evidence/build-key.json"
+            if test "$outcome" = success; then
+              test -s "$rebuilt"
+              test -s "$rebuilt_toolchain"
+              test -s "$rebuilt_build_key"
+            fi
             if test -f "$rebuilt"; then
               rebuilt_candidate_sha256="$(sha256sum "$rebuilt" | cut -d' ' -f1)"
               pe_sections "$rebuilt" "$rebuilt_sections"
             fi
-            rebuilt_toolchain="$RUNNER_TEMP/sealed-symbol-target/root/candidate/toolchain.json"
             test ! -f "$rebuilt_toolchain" || \
               json_identity "$rebuilt_toolchain" "$observed_toolchain"
-            rebuilt_build_key="$RUNNER_TEMP/sealed-symbol-target/root/build-key.json"
             test ! -f "$rebuilt_build_key" || \
               json_identity "$rebuilt_build_key" "$observed_build_key"
           fi

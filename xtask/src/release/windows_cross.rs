@@ -13,7 +13,7 @@ const TARGET: ReleaseTarget = ReleaseTarget::X86_64PcWindowsMsvc;
 /// The artifact root below the output directory; the build key and command
 /// records sit beside it, outside the inventory.
 pub(super) const ROOT: &str = "root";
-const BUILD_KEY: &str = "build-key.json";
+pub(super) const BUILD_KEY: &str = "build-key.json";
 /// Where a symbol set places the PDB the candidate link wrote.
 pub(super) const CANDIDATE_PDB: &str = "candidate/spice.pdb";
 
