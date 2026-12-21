@@ -71,15 +71,24 @@ pub(super) fn run_rebuild_release_symbols(
     output: &mut impl io::Write,
     error_output: &mut impl io::Write,
 ) -> CommandResult {
-    let [recipe, released_binary, destination] = arguments.as_slice() else {
-        eprintln!("{}", help());
-        return Err(usage_error().into());
+    let (recipe, released_binary, artifact, windows_evidence) = match arguments.as_slice() {
+        [recipe, released_binary, artifact] => (recipe, released_binary, artifact, None),
+        [recipe, released_binary, artifact, flag, evidence] if flag == "--windows-evidence" => {
+            (recipe, released_binary, artifact, Some(Path::new(evidence)))
+        }
+        _ => {
+            eprintln!("{}", help());
+            return Err(usage_error().into());
+        }
     };
     let execution = ambient.environment()?;
     xtask::rebuild_release_symbols(
         Path::new(recipe),
         Path::new(released_binary),
-        Path::new(destination),
+        xtask::SymbolDestination {
+            artifact: Path::new(artifact),
+            windows_evidence,
+        },
         release_environment(ambient),
         &execution,
         output,

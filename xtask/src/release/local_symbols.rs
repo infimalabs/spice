@@ -12,6 +12,15 @@ const RECIPE_PATH: &str = "symbols/recipe.json";
 const DATA_MODE: u32 = 0o644;
 const SHA256_HEX_LENGTH: usize = 64;
 
+/// Output paths for one local detached-symbol rebuild.
+pub struct SymbolDestination<'a> {
+    /// The admitted symbol artifact.
+    pub artifact: &'a Path,
+    /// A new directory on the scratch filesystem for Windows comparison inputs.
+    /// Does not retain the PDB or make a refused rebuild admissible.
+    pub windows_evidence: Option<&'a Path>,
+}
+
 /// Rebuild one detached platform debug artifact from its authenticated recipe.
 ///
 /// The released executable is never rebuilt or republished. Its exact digest is
@@ -20,7 +29,7 @@ const SHA256_HEX_LENGTH: usize = 64;
 pub fn rebuild_release_symbols(
     recipe_path: &Path,
     released_binary: &Path,
-    destination: &Path,
+    destination: SymbolDestination<'_>,
     mut environment: ReleaseEnvironment,
     ambient: &sill::Environment,
     output: &mut impl Write,
@@ -29,13 +38,19 @@ pub fn rebuild_release_symbols(
     let recipe_bytes = read_regular(recipe_path)?;
     let recipe: SymbolRecipe = wire::decode(&recipe_bytes).map_err(|error| error.to_string())?;
     admit_recipe(&recipe)?;
+    if destination.windows_evidence.is_some()
+        && recipe.target != wire::manifest::ReleaseTarget::X86_64PcWindowsMsvc
+    {
+        return Err("Windows comparison evidence requires a Windows symbol recipe".to_owned());
+    }
     admit_local_inputs(&recipe, released_binary)?;
     // Cargo hashes the final unit's link arguments, which name the canvas
     // object under the target directory, so a Darwin rebuild links only from
     // the canonical stage's own target directory when the caller names it.
     let canonical_target = recipe.target == wire::manifest::ReleaseTarget::Aarch64AppleDarwin
         && environment.cargo_target_dir.is_some();
-    let (work, stage) = configure_scratch(destination, &mut environment, canonical_target)?;
+    let (work, stage) =
+        configure_scratch(destination.artifact, &mut environment, canonical_target)?;
     let build = match recipe.target {
         wire::manifest::ReleaseTarget::X86_64UnknownLinuxMusl => {
             crate::linux_sealed_stage(&environment, true, output, error_output)
@@ -66,11 +81,11 @@ pub fn rebuild_release_symbols(
     };
     let result = build.and_then(|()| match recipe.target {
         wire::manifest::ReleaseTarget::X86_64PcWindowsMsvc => {
-            retain_windows_symbols(&recipe, destination, &stage, output)
+            complete_windows_rebuild(&recipe, &destination, &stage, output)
         }
         wire::manifest::ReleaseTarget::X86_64UnknownLinuxMusl
         | wire::manifest::ReleaseTarget::Aarch64AppleDarwin => {
-            retain_symbol_artifact(&recipe, destination, &stage, output)
+            retain_symbol_artifact(&recipe, destination.artifact, &stage, output)
         }
     });
     let cleanup = fs::remove_dir_all(&work)
@@ -142,6 +157,45 @@ fn retain_symbol_artifact(
     admit_rebuilt_recipe(recipe, &generated)?;
     let bytes = read_debug_artifact(recipe, stage, &payload)?;
     publish_debug_artifact(recipe, destination, &bytes, output)
+}
+
+fn complete_windows_rebuild(
+    recipe: &SymbolRecipe,
+    destination: &SymbolDestination<'_>,
+    stage: &Path,
+    output: &mut impl Write,
+) -> Result<(), String> {
+    let admission = retain_windows_symbols(recipe, destination.artifact, stage, output);
+    if let Some(evidence) = destination.windows_evidence {
+        retain_windows_evidence(stage, evidence)?;
+    }
+    admission
+}
+
+fn retain_windows_evidence(stage: &Path, evidence: &Path) -> Result<(), String> {
+    fs::create_dir(evidence).map_err(|error| {
+        format!(
+            "cannot create Windows evidence {}: {error}",
+            evidence.display()
+        )
+    })?;
+    let root = stage.join(windows_cross::ROOT);
+    for (source, name) in [
+        (
+            stage.join(windows_cross::BUILD_KEY),
+            windows_cross::BUILD_KEY,
+        ),
+        (root.join(prebuilt::TOOLCHAIN), "toolchain.json"),
+        (root.join(prebuilt::CANDIDATE), "spice.exe"),
+    ] {
+        fs::rename(&source, evidence.join(name)).map_err(|error| {
+            format!(
+                "cannot retain Windows evidence {}: {error}",
+                source.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Admit a Windows rebuild and retain its PDB.
@@ -489,7 +543,31 @@ mod tests {
         let wrong_toolchain = retain_windows_symbols(&expected, &destination, &stage, &mut output);
         fs::write(root.join(prebuilt::TOOLCHAIN), toolchain("rustc 1.97.1")).unwrap();
         fs::write(root.join(prebuilt::CANDIDATE), b"other binary").unwrap();
-        let wrong_candidate = retain_windows_symbols(&expected, &destination, &stage, &mut output);
+        let key = br#"{"cross_image":"observed"}"#;
+        fs::write(stage.join(windows_cross::BUILD_KEY), key).unwrap();
+        let evidence = work.join("evidence");
+        let wrong_candidate = complete_windows_rebuild(
+            &expected,
+            &SymbolDestination {
+                artifact: &destination,
+                windows_evidence: Some(&evidence),
+            },
+            &stage,
+            &mut output,
+        );
+        assert_eq!(
+            fs::read(evidence.join("spice.exe")).unwrap(),
+            b"other binary"
+        );
+        assert_eq!(
+            fs::read(evidence.join("toolchain.json")).unwrap(),
+            toolchain("rustc 1.97.1")
+        );
+        assert_eq!(
+            fs::read(evidence.join(windows_cross::BUILD_KEY)).unwrap(),
+            key
+        );
+        assert!(!evidence.join("spice.pdb").exists());
         let leaked = destination.exists();
         fs::remove_dir_all(&work).unwrap();
 

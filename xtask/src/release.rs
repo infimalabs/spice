@@ -24,7 +24,7 @@ use wire::{Digest, Domain};
 mod candidate;
 use candidate::candidate;
 mod local_symbols;
-pub use local_symbols::rebuild_release_symbols;
+pub use local_symbols::{SymbolDestination, rebuild_release_symbols};
 mod builder;
 mod native;
 #[cfg(all(test, unix))]
