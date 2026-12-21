@@ -29,15 +29,8 @@ const WORKSPACE_PARENT_PREFIX: &str = "spice-gate-workspaces-";
 /// The prefix every workspace retained between runs begins with.
 ///
 /// Retained workspaces carry the exact bytes of the last selection
-/// materialized into them, so the next selection can leave every unchanged
-/// file's modification time alone. Cargo decides freshness by comparing each
-/// source file's modification time against the artifact built from it, so a
-/// tree written from scratch on every run reports every file as newer than
-/// every artifact and rebuilds the entire local graph. The path the tree is
-/// materialized at is not part of that comparison: Cargo records dep-info
-/// paths relative to the package root and does not hash the source path into
-/// unit metadata. Unchanged inputs can therefore stay fresh when proof moves
-/// to another retained checkout sharing the worktree's Cargo outputs.
+/// materialized into them, so a later selection need not rewrite unchanged files.
+/// Cargo compiles from a separately leased native source mirror.
 ///
 /// The family is named apart from [`WORKSPACE_PREFIX`] rather than nested
 /// inside it because an older gate build sharing this temporary directory
@@ -51,8 +44,8 @@ const RETAINED_PREFIX: &str = "spice-gate-keep-";
 ///
 /// Each is a full copy of the selection, so this is a disk cost paid per
 /// concurrently measuring run rather than per run. Two covers a pre-commit
-/// reservation overlapping one proof; a third concurrent run falls back to an
-/// ephemeral workspace and pays the compile it would have paid anyway.
+/// reservation overlapping one proof; a third concurrent run uses an
+/// ephemeral selection.
 const RETAINED_WORKSPACES: usize = 2;
 
 /// File inside a retained workspace naming the repository it serves.

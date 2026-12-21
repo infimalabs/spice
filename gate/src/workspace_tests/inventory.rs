@@ -161,10 +161,6 @@ pub(super) struct Metadata {
     pub(super) resolve: Option<MetadataResolve>,
     #[serde(default)]
     metadata: serde_json::Value,
-    #[serde(default)]
-    pub(super) target_directory: PathBuf,
-    #[serde(default)]
-    pub(super) build_directory: PathBuf,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -316,8 +312,6 @@ pub(super) struct Inventory {
     pub(super) moved_package_roots: BTreeMap<PathBuf, String>,
     pub(super) resolution: CargoResolution,
     pub(super) binary_outputs: Vec<BinaryOutput>,
-    pub(super) target_directory: PathBuf,
-    pub(super) build_directory: PathBuf,
 }
 
 fn target_shape_matches(
@@ -574,46 +568,6 @@ impl Inventory {
         Ok(())
     }
 
-    pub(super) fn execution_environment(
-        &self,
-        environment: Environment,
-        selected_root: &Path,
-        writable_root: &Path,
-        allow_configured_external: bool,
-    ) -> Result<Environment, WorkspaceTestError> {
-        let selected_root =
-            fs::canonicalize(selected_root).unwrap_or_else(|_| selected_root.to_path_buf());
-        let writable_root =
-            fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
-        let target = writable_directory(
-            &self.target_directory,
-            &selected_root,
-            &writable_root.join("target"),
-            allow_configured_external,
-        );
-        let build = writable_directory(
-            &self.build_directory,
-            &selected_root,
-            &writable_root.join("target/cargo-build"),
-            allow_configured_external,
-        );
-        let mut entries = environment
-            .entries()
-            .iter()
-            .cloned()
-            .collect::<BTreeMap<OsString, OsString>>();
-        entries.insert(OsString::from(CARGO_TARGET_DIR), target.into_os_string());
-        entries.insert(
-            OsString::from(CARGO_BUILD_BUILD_DIR),
-            build.into_os_string(),
-        );
-        entries.insert(
-            OsString::from(TEST_WRITABLE_ROOT),
-            writable_root.into_os_string(),
-        );
-        Environment::new(entries).map_err(|error| WorkspaceTestError::new(error.to_string()))
-    }
-
     pub(super) fn selected(
         &self,
         root: &Path,
@@ -678,8 +632,6 @@ impl Inventory {
             resolution: self.resolution.clone(),
             binary_outputs,
             moved_package_roots: self.moved_package_roots.clone(),
-            target_directory: self.target_directory.clone(),
-            build_directory: self.build_directory.clone(),
         })
     }
 }
@@ -698,22 +650,6 @@ fn rebase_path(
         ))
     })?;
     Ok(root.join(relative))
-}
-
-fn writable_directory(
-    configured: &Path,
-    selected_root: &Path,
-    local: &Path,
-    allow_configured_external: bool,
-) -> PathBuf {
-    if configured.as_os_str().is_empty()
-        || configured.starts_with(selected_root)
-        || !allow_configured_external
-    {
-        local.to_path_buf()
-    } else {
-        configured.to_path_buf()
-    }
 }
 
 pub(super) fn acquire_inventory(
@@ -904,8 +840,6 @@ pub(super) fn inventory_from_metadata(
     root: &Path,
     require_resolution: bool,
 ) -> Result<Inventory, WorkspaceTestError> {
-    let target_directory = metadata.target_directory.clone();
-    let build_directory = metadata.build_directory.clone();
     let resolution = if require_resolution {
         resolved_inventory(&metadata, root)?
     } else {
@@ -942,8 +876,6 @@ pub(super) fn inventory_from_metadata(
         resolution,
         binary_outputs,
         moved_package_roots: BTreeMap::new(),
-        target_directory,
-        build_directory,
     })
 }
 
@@ -1190,8 +1122,6 @@ mod declared_source_tests {
             moved_package_roots: BTreeMap::new(),
             resolution: CargoResolution::default(),
             binary_outputs: Vec::new(),
-            target_directory: root.join("target"),
-            build_directory: root.join("target/cargo-build"),
         };
 
         assert_eq!(
@@ -1233,15 +1163,13 @@ mod declared_source_tests {
         }
     }
 
-    fn inventory(root: &Path, packages: Vec<PackageInventory>) -> Inventory {
+    fn inventory(packages: Vec<PackageInventory>) -> Inventory {
         Inventory {
             packages,
             durable_sources: Vec::new(),
             resolution: CargoResolution::default(),
             moved_package_roots: BTreeMap::new(),
             binary_outputs: Vec::new(),
-            target_directory: root.join("target"),
-            build_directory: root.join("target/cargo-build"),
         }
     }
 
@@ -1250,20 +1178,14 @@ mod declared_source_tests {
         let fixture = crate::test_repository::Fixture::repository("moved-package-successor");
         let base_root = fixture.join("base");
         let current_root = fixture.join("current");
-        let base = inventory(
-            &base_root,
-            vec![
-                package(&base_root, "legacy", "serve", "legacy-worker"),
-                package(&base_root, "legacy-worker", "worker", "wire"),
-            ],
-        );
-        let mut current = inventory(
-            &current_root,
-            vec![
-                package(&current_root, "serve", "serve", "tools/worker"),
-                package(&current_root, "tools/worker", "worker", "wire"),
-            ],
-        );
+        let base = inventory(vec![
+            package(&base_root, "legacy", "serve", "legacy-worker"),
+            package(&base_root, "legacy-worker", "worker", "wire"),
+        ]);
+        let mut current = inventory(vec![
+            package(&current_root, "serve", "serve", "tools/worker"),
+            package(&current_root, "tools/worker", "worker", "wire"),
+        ]);
         let changes = [
             "legacy/Cargo.toml".to_owned(),
             "legacy/src/lib.rs".to_owned(),
@@ -1299,24 +1221,18 @@ mod declared_source_tests {
         let fixture = crate::test_repository::Fixture::repository("consolidated-package");
         let base_root = fixture.join("base");
         let current_root = fixture.join("current");
-        let base = inventory(
+        let base = inventory(vec![package(
             &base_root,
-            vec![package(
-                &base_root,
-                "windows/guest",
-                "windows-guest",
-                "wire",
-            )],
-        );
-        let mut current = inventory(
+            "windows/guest",
+            "windows-guest",
+            "wire",
+        )]);
+        let mut current = inventory(vec![package(
             &current_root,
-            vec![package(
-                &current_root,
-                "windows",
-                "windows-execution",
-                "wire",
-            )],
-        );
+            "windows",
+            "windows-execution",
+            "wire",
+        )]);
         let changes = [
             "windows/guest/Cargo.toml".to_owned(),
             "windows/guest/src/lib.rs".to_owned(),
@@ -1341,14 +1257,8 @@ mod declared_source_tests {
         let fixture = crate::test_repository::Fixture::repository("moved-package-name");
         let base_root = fixture.join("base");
         let current_root = fixture.join("current");
-        let base = inventory(
-            &base_root,
-            vec![package(&base_root, "legacy", "legacy", "wire")],
-        );
-        let mut current = inventory(
-            &current_root,
-            vec![package(&current_root, "replacement", "serve", "wire")],
-        );
+        let base = inventory(vec![package(&base_root, "legacy", "legacy", "wire")]);
+        let mut current = inventory(vec![package(&current_root, "replacement", "serve", "wire")]);
         let changes = [
             "legacy/Cargo.toml".to_owned(),
             "legacy/src/lib.rs".to_owned(),

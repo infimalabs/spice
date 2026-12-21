@@ -35,7 +35,7 @@ mod materialize;
 mod source;
 mod workspace;
 
-pub(crate) use consumer::spawn as spawn_consumer;
+pub(crate) use consumer::{ConsumerLease, spawn as spawn_consumer};
 pub use divergence::{LeftOutPath, LeftOutState, WorktreeDivergence};
 pub use error::TreeError;
 use materialize::{

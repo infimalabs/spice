@@ -812,7 +812,6 @@ fn canonical_digest(value: &str) -> bool {
 /// that appends rustflags also pins `CARGO_ENCODED_RUSTFLAGS`; any other shard
 /// keeps the retained rustflags untouched.
 fn shard_environment(
-    writable_root: &Path,
     environment: Environment,
     appended_rustflags: &[String],
 ) -> Result<Environment, WorkspaceTestError> {
@@ -821,14 +820,6 @@ fn shard_environment(
         .iter()
         .cloned()
         .collect::<BTreeMap<OsString, OsString>>();
-    // Proof inputs can move between retained checkouts; keep Cargo's local
-    // build cache warm across slots. Test planning rejects embedded checkout paths.
-    let target = writable_root.join("target");
-    entries.insert(
-        OsString::from(CARGO_BUILD_BUILD_DIR),
-        target.join("cargo-build").into_os_string(),
-    );
-    entries.insert(OsString::from(CARGO_TARGET_DIR), target.into_os_string());
     entries.insert(OsString::from(RUSTC_WRAPPER), OsString::new());
     entries.insert(OsString::from("RUSTC_WORKSPACE_WRAPPER"), OsString::new());
     entries.insert(OsString::from(CARGO_INCREMENTAL), OsString::from("0"));
@@ -876,10 +867,13 @@ fn pinned_rustflags(
     Ok(flags)
 }
 
-/// In-memory workspace test build shared by one proof of one selected tree.
-/// Every test shard in that proof uses the same Cargo command and environment.
+/// Shared compilation source and prebuild for every Cargo shard of one proof.
+/// Hold the native cache lease until the last test has read its executable.
 #[derive(Default)]
-pub struct CargoGatePrebuild(std::sync::OnceLock<Result<Vec<u8>, WorkspaceTestError>>);
+pub struct CargoGatePrebuild {
+    workspace: std::sync::OnceLock<Result<crate::toolchain::RustWorkspace, String>>,
+    messages: std::sync::OnceLock<Result<Vec<u8>, WorkspaceTestError>>,
+}
 
 /// Execute one planned Cargo shard with fixed proof-runner bounds.
 pub fn run_cargo_gate_shard_at(
@@ -893,18 +887,26 @@ pub fn run_cargo_gate_shard_at(
 ) -> Result<CargoGateShardResult, WorkspaceTestError> {
     let CargoGateOutput { capture, activity } = output;
     let activity = activity.as_ref();
-    let environment = shard_environment(writable_root, environment, &shard.appended_rustflags)?;
+    let workspace = prebuild
+        .workspace
+        .get_or_init(|| crate::toolchain::RustWorkspace::create(root, writable_root))
+        .as_ref()
+        .map_err(|error| WorkspaceTestError::new(error.clone()))?;
+    let environment = shard_environment(
+        super::reuse_environment(environment, workspace, None)?,
+        &shard.appended_rustflags,
+    )?;
     let runs = if shard.kind == CargoGateShardKind::Test {
         notify(activity, CargoGateActivity::AwaitingPrebuild);
         // Only the shard that runs Cargo owns its diagnostics. Other shards
         // consume the same artifacts under their own execution deadlines.
         let messages = prebuild
-            .0
+            .messages
             .get_or_init(|| {
                 notify(activity, CargoGateActivity::Prebuild);
                 let started = Instant::now();
                 let messages = prebuild::capture_workspace_test_prebuild(
-                    root,
+                    &workspace.source,
                     &environment,
                     cargo,
                     &shard.argv,
@@ -918,10 +920,11 @@ pub fn run_cargo_gate_shard_at(
             })
             .as_ref()
             .map_err(|error| WorkspaceTestError::new(error.detail.clone()))?;
-        let manifest = root.join(shard.manifest.as_deref().ok_or_else(|| {
+        let package = shard.manifest.as_deref().ok_or_else(|| {
             WorkspaceTestError::new(format!("{} names no package manifest", shard.action_id))
-        })?);
-        let package_root = manifest.parent().unwrap_or(root).to_path_buf();
+        })?;
+        let manifest = workspace.source.join(package);
+        let package_root = root.join(Path::new(package).parent().unwrap_or(Path::new("")));
         prebuild::package_test_executables(messages, &manifest, &shard.targets)?
             .into_iter()
             .map(|executable| {
@@ -934,7 +937,11 @@ pub fn run_cargo_gate_shard_at(
             .collect()
     } else {
         notify(activity, CargoGateActivity::Typecheck);
-        vec![(cargo.to_owned(), shard.argv.clone(), root.to_path_buf())]
+        vec![(
+            cargo.to_owned(),
+            shard.argv.clone(),
+            workspace.source.clone(),
+        )]
     };
     let execution_started = Instant::now();
     let deadline = execution_started + SHARD_DEADLINE;

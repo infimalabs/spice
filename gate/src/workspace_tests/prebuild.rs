@@ -30,13 +30,14 @@ pub(super) fn workspace_test_arguments(inventory: &Inventory) -> Vec<String> {
 /// units. `selected` names the targets the plan must publish.
 pub(super) fn workspace_prebuilt_selection(
     root: &Path,
+    runtime_root: &Path,
     environment: &Environment,
-    cargo: &OsStr,
     inventory: &Inventory,
     selected: &Inventory,
     budget: WorkspaceTestBudget,
     output: &mut impl Write,
 ) -> Result<Vec<PrebuiltTest>, WorkspaceTestError> {
+    let cargo = OsStr::new("cargo");
     let mut arguments = workspace_test_arguments(inventory);
     arguments.extend([
         "--no-run".to_owned(),
@@ -78,7 +79,7 @@ pub(super) fn workspace_prebuilt_selection(
     )
     .map_err(output_error)?;
     let plan_started = Instant::now();
-    let plan = prebuilt_test_plan(selected, &messages)?;
+    let plan = prebuilt_test_plan(selected, root, runtime_root, &messages)?;
     writeln!(
         output,
         "[rust-test] stage=artifact-plan-terminal elapsed_ms={} disposition=success artifacts={}",
@@ -92,20 +93,28 @@ pub(super) fn workspace_prebuilt_selection(
 
 pub(super) fn prebuilt_test_plan(
     inventory: &Inventory,
+    compiler_root: &Path,
+    runtime_root: &Path,
     messages: &[u8],
 ) -> Result<Vec<PrebuiltTest>, WorkspaceTestError> {
-    let selected = inventory
-        .packages
-        .iter()
-        .flat_map(|package| {
-            package.targets.iter().map(|target| {
-                (
-                    (package.id.clone(), target.kind.clone(), target.name.clone()),
-                    (package.name.clone(), package.root.clone(), target.clone()),
-                )
-            })
-        })
-        .collect::<BTreeMap<_, _>>();
+    let compiler_root = fs::canonicalize(compiler_root).map_err(output_error)?;
+    let runtime_root = fs::canonicalize(runtime_root).map_err(output_error)?;
+    let mut selected = BTreeMap::new();
+    for package in &inventory.packages {
+        let relative = package.root.strip_prefix(&runtime_root).map_err(|_| {
+            WorkspaceTestError::new(format!(
+                "package {} is outside the selected tree",
+                package.name
+            ))
+        })?;
+        let manifest = compiler_root.join(relative).join("Cargo.toml");
+        for target in &package.targets {
+            selected.insert(
+                (manifest.clone(), target.kind.clone(), target.name.clone()),
+                (&package.name, &package.root, target),
+            );
+        }
+    }
     let mut artifacts = BTreeMap::new();
     let mut observed_test_artifacts = BTreeSet::new();
     for (line_index, line) in messages.split(|byte| *byte == b'\n').enumerate() {
@@ -123,12 +132,15 @@ pub(super) fn prebuilt_test_plan(
         {
             continue;
         }
-        let (Some(package_id), Some(target), Some(executable)) =
-            (message.package_id, message.target, message.executable)
+        let (Some(manifest), Some(target), Some(executable)) =
+            (message.manifest_path, message.target, message.executable)
         else {
             continue;
         };
-        let key = (package_id, target.kind.join("+"), target.name);
+        let Ok(manifest) = fs::canonicalize(manifest) else {
+            continue;
+        };
+        let key = (manifest, target.kind.join("+"), target.name);
         observed_test_artifacts.insert(key.clone());
         if !selected.contains_key(&key) {
             continue;
@@ -159,9 +171,9 @@ pub(super) fn prebuilt_test_plan(
     let mut plan = selected
         .into_iter()
         .map(|(key, (package, package_root, target))| PrebuiltTest {
-            package,
-            package_root,
-            target,
+            package: package.clone(),
+            package_root: package_root.clone(),
+            target: target.clone(),
             executable: artifacts
                 .remove(&key)
                 .expect("complete artifact comparison retained every selected key"),
@@ -568,7 +580,7 @@ fn repair_missing_binary_outputs(
     for missing in missing_binary_outputs(inventory, environment)? {
         let command = format!(
             "cargo build --locked --package {:?} --bin {:?}",
-            missing.binary.package_id, missing.binary.target_name,
+            missing.binary.package_name, missing.binary.target_name,
         );
         let owner = format!(
             "CARGO_BIN_EXE repair for package {:?} binary target {:?} at {}",
@@ -586,7 +598,7 @@ fn repair_missing_binary_outputs(
                 OsStr::new("build"),
                 OsStr::new("--locked"),
                 OsStr::new("--package"),
-                OsStr::new(&missing.binary.package_id),
+                OsStr::new(&missing.binary.package_name),
                 OsStr::new("--bin"),
                 OsStr::new(&missing.binary.target_name),
             ],
@@ -1003,8 +1015,6 @@ pub(super) fn package_test_executables(
 #[derive(Deserialize)]
 struct CargoBuildMessage {
     reason: String,
-    #[serde(default)]
-    package_id: Option<String>,
     #[serde(default)]
     target: Option<CargoBuildTarget>,
     #[serde(default)]
