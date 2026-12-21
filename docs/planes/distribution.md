@@ -655,6 +655,8 @@ preparation, continues through sealed bundle publication and native Windows
 provider execution, and ends only after the provider output is admitted. Its
 reported duration therefore covers the platform's complete critical path,
 rather than only the short native workflow.
+On retry, a bound Windows run is admitted from its original cross bundle and
+request without rebuilding the cross inputs.
 Each platform executes the complete proof battery in its provider-specific sealed
 environment and returns its detached receipt with the staged bytes. When a
 battery refuses, its displayed error names every non-clean member, its

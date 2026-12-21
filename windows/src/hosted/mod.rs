@@ -776,7 +776,7 @@ mod tests {
     }
 
     /// The bundle-only release request the cross-built route sends.
-    fn bundle_request() -> Request {
+    pub(super) fn bundle_request() -> Request {
         let mut request = request();
         request.transport_asset = None;
         request.release_inputs = Some(ReleaseInputsPin {

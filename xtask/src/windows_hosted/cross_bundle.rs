@@ -26,7 +26,7 @@ use super::{
     ReleaseInputs, WindowsHostedError, command, command_text, prepared_repository, with_ghcr_login,
 };
 use crate::ReleaseEnvironment;
-use crate::prepared_artifact::WindowsReleaseBundle;
+use crate::prepared_artifact::{PreparedArtifactError, WindowsReleaseBundle};
 use crate::windows_cross::{BUNDLE_MANIFEST, BUNDLE_PAYLOAD, ReleaseSource};
 
 /// The bundled release publisher the stage command runs.
@@ -80,11 +80,7 @@ pub(super) fn release_bundle(
     let refused = |error: String| {
         WindowsHostedError::ProviderResponse(format!("cross-built Windows bundle: {error}"))
     };
-    let canvas = fs::read(inputs.canvas()).map_err(|source| WindowsHostedError::Io {
-        path: inputs.canvas().to_path_buf(),
-        source,
-    })?;
-    let canvas = format!("{:x}", Sha256::digest(&canvas));
+    let canvas = canvas_digest(inputs)?;
     let out = crate::windows_cross::release_output(&host.release)
         .map_err(|error| refused(error.to_string()))?;
     let manifest = out.join(BUNDLE_MANIFEST);
@@ -137,6 +133,45 @@ pub(super) fn release_bundle(
     .map_err(refused)?;
     writeln!(output, "[windows-cross] published {digest}").map_err(WindowsHostedError::Output)?;
     pinned(bundle, digest, &inputs.manifest().proof_identity).map_err(refused)
+}
+
+pub(super) fn retained_bundle(
+    host: &CrossHost,
+    inputs: &ReleaseInputs,
+    repository: &str,
+    pin: &CrossBundlePin,
+) -> Result<ReleaseBundle, WindowsHostedError> {
+    let canvas = canvas_digest(inputs)?;
+    let manifest = inputs.manifest();
+    let bundle = with_ghcr_login(&host.ambient, inputs.tree(), || {
+        Ok(crate::prepared_artifact::retained_windows_release_bundle(
+            &prepared_repository(repository),
+            &pin.manifest,
+            &pin.build_key,
+            &manifest.source,
+            &canvas,
+        ))
+    })
+    .map_err(WindowsHostedError::ProviderResponse)?
+    .map_err(|error| {
+        let detail = format!("retained Windows cross bundle: {error}");
+        match error {
+            PreparedArtifactError::OrasMissing(_)
+            | PreparedArtifactError::Invalid(_)
+            | PreparedArtifactError::Decode(_) => WindowsHostedError::OutputContract(detail),
+            _ => WindowsHostedError::ProviderResponse(detail),
+        }
+    })?;
+    pinned(bundle, pin.manifest.clone(), &manifest.proof_identity)
+        .map_err(WindowsHostedError::OutputContract)
+}
+
+fn canvas_digest(inputs: &ReleaseInputs) -> Result<String, WindowsHostedError> {
+    let canvas = fs::read(inputs.canvas()).map_err(|source| WindowsHostedError::Io {
+        path: inputs.canvas().to_path_buf(),
+        source,
+    })?;
+    Ok(format!("{:x}", Sha256::digest(&canvas)))
 }
 
 /// Make the layered proof image `inputs` names the local image of its vendor
