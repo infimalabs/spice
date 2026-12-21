@@ -36,6 +36,8 @@ pub use replay::replay_recovery;
 use replay::*;
 pub use restore::{RestoreOutcome, restore_recovery};
 use storage::*;
+mod settled;
+pub use settled::retain_settled_recovery;
 
 #[cfg(test)]
 mod tests;

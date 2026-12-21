@@ -32,6 +32,7 @@ mod planning;
 mod preparation;
 mod read_scope;
 mod room;
+mod settled_recovery;
 mod task_list;
 mod task_listing;
 mod taste_review;

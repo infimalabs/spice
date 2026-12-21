@@ -514,7 +514,10 @@ with work to adopt. --title, --pitch, --topic, --origin, --description and
 --term are creation-only fields and cannot accompany an existing HANDLE.
 
 An interrupted adoption resumes against its sealed target. Use
-`spice task capture --restore` without HANDLE, task fields or --steal to restore it.";
+`spice task capture --restore` without HANDLE, task fields or --steal to restore it.
+If the target settled after the lane was reseated, use
+`spice task capture HANDLE --retain-settled` to keep the sealed files without
+replaying them or acquiring a claim.";
 
 /// Direct and invited participation in one current task phase.
 const TASK_JOIN_HELP: &str = "\

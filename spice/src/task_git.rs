@@ -1474,7 +1474,7 @@ mod resolution;
 pub use recovery::{
     Recovery, RecoveryClaim, RestoreOutcome, bind_recovery_claim, pending_recovery,
     quarantine_for_recovery, recovery_claim, replay_recovery, restore_recovery,
-    synchronize_recovery,
+    retain_settled_recovery, synchronize_recovery,
 };
 mod transaction;
 use transaction::*;

@@ -146,6 +146,9 @@ pub(super) fn client_capture(
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
     let written_handoff = matches.get_one::<String>("from-handoff");
+    if matches.get_flag("retain-settled") {
+        return retain_settled_capture(repository, matches);
+    }
     if matches.get_flag("restore") {
         if matches.get_one::<String>("HANDLE").is_some()
             || capture_new_task_field(matches).is_some()
@@ -229,6 +232,31 @@ pub(super) fn client_capture(
             capture_existing_task(repository, contract, task, stealing, handoff)
         }
         None => capture_new_task(repository, matches, stealing),
+    }
+}
+
+fn retain_settled_capture(repository: Host<'_>, matches: &ArgMatches) -> Outcome<CommandAnswer> {
+    let handle = matches.get_one::<String>("HANDLE");
+    if handle.is_none()
+        || matches.get_flag("restore")
+        || matches.get_flag("steal")
+        || matches.get_one::<String>("from-handoff").is_some()
+        || capture_new_task_field(matches).is_some()
+    {
+        return refusal(
+            "git::recovery-retain-shape",
+            None,
+            "run `spice task capture HANDLE --retain-settled` without other capture arguments",
+        );
+    }
+    let handle = handle.expect("retain shape requires a handle");
+    match handle.parse::<TaskHandle>() {
+        Ok(task) => retain_settled_client_recovery(repository, &task),
+        Err(error) => refusal(
+            "task::handle-invalid",
+            Some(handle.clone()),
+            error.to_string(),
+        ),
     }
 }
 

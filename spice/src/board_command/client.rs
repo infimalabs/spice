@@ -138,10 +138,12 @@ pub(crate) use drain::{DrainReadout, ParkedCounts, TaskNext};
 pub(super) use drain::{actor_drafts, actor_rows};
 mod recovery;
 #[cfg(test)]
-pub(super) use recovery::{RecoveryBoardState, recovery_board_state, recovery_preflight};
+pub(super) use recovery::{
+    RecoveryBoardState, recovery_board_state, recovery_preflight, settled_recovery_authority,
+};
 use recovery::{
     client_add_recovery, client_capture_recovery, restore_client_recovery,
-    resume_pending_client_capture,
+    resume_pending_client_capture, retain_settled_client_recovery,
 };
 mod completion;
 #[cfg(test)]
