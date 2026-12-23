@@ -1,17 +1,18 @@
 //! A lane's unread room activity, rendered when that lane reads `room inbox`.
 //!
-//! The page holds the publications after the lane's durable delivery cursor
-//! in every room it listens to: through its own active work, a Design request
-//! that asked it, or a live stop request. Its own packets and packets already
-//! directed to it are passed over. Publications show oldest first within one
-//! [`CatchUpBudget`], and only the publications a page shows have their
-//! sources read. Reading writes nothing: a shown page closes with a delivery
-//! line, and the resident moves the cursor past the page once that line
-//! lands, as the result of the read, in the lane's accounted transcript.
+//! A page starts after the lane's durable delivery cursor or the position
+//! its continuation names, whichever is later. It holds publications from
+//! the rooms the lane listens to, excluding its own packets and those already
+//! directed to it. Reading writes nothing. The resident advances the cursor
+//! only when the page's delivery receipt lands in the accounted transcript
+//! and the cursor already covers any prefix the continuation omitted.
+
+mod paging;
+
+pub(crate) use paging::{Delivery, Paging, delivery};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::ops::Range;
 
 use serde::Serialize;
 use spice::rooms::{
@@ -27,8 +28,6 @@ use super::{Failure, Publication, Receipt, RoomSources, Row, SourceOwners, fault
 
 /// Most listening reasons one room's line names before counting the rest.
 const LISTENING_REASONS: usize = 4;
-/// Opens the line that closes a shown page.
-const DELIVERY: &str = "room-delivery lane=";
 
 /// One page of a lane's unread room activity.
 #[derive(Debug, Serialize)]
@@ -43,6 +42,10 @@ pub(crate) struct Unread {
     rooms: Vec<Listened>,
     /// Whether unread publications remain behind this page.
     more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continuation: Option<wire::SpiceCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<String>,
 }
 
 /// One unread publication under its room.
@@ -86,8 +89,9 @@ pub(crate) fn answer(
     journal: &journal::JournalReader,
     owners: SourceOwners<'_>,
     lane: CanonicalUuid,
+    paging: &Paging,
 ) -> Outcome<Unread> {
-    match page(journal, owners, lane) {
+    match page(journal, owners, lane, paging) {
         Ok((position, body)) => Outcome::Reply(Reply { position, body }),
         Err(failure) => failure.outcome(),
     }
@@ -101,44 +105,22 @@ pub(crate) fn owed(
     only: Option<&BTreeSet<TaskStamp>>,
 ) -> Result<bool, String> {
     let detail = |failure: Failure| failure.guard().to_string();
-    let gathered = gather(read, lane, only).map_err(detail)?;
+    let gathered = gather(read, lane, only, None).map_err(detail)?;
     let sources = gathered.sources().map_err(detail)?;
     Ok(gathered
-        .select(lane, sources)
+        .select(lane, sources, CatchUpBudget::STANDARD)
         .map_err(detail)?
         .through
         .is_some())
-}
-
-/// The cursor position a page's closing line in `text` names for `lane`, and
-/// that line's bytes. The line counts only where it opens a line of `text`,
-/// behind at most a reader's line number, so a quoted publication body can
-/// never stand in for it; the last one wins.
-pub(crate) fn delivery(text: &str, lane: CanonicalUuid) -> Option<(Seq, Range<usize>)> {
-    let opening = format!("{DELIVERY}{lane} through=");
-    text.rmatch_indices(&opening).find_map(|(start, _)| {
-        let before =
-            text[..start].trim_end_matches(|byte: char| byte.is_ascii_digit() || byte == ':');
-        if !(before.is_empty() || before.ends_with('\n')) {
-            return None;
-        }
-        let digits = start + opening.len();
-        let end = digits
-            + text[digits..]
-                .bytes()
-                .take_while(u8::is_ascii_digit)
-                .count();
-        let through = text[digits..end].parse().ok().and_then(Seq::new)?;
-        Some((through, start..end))
-    })
 }
 
 fn page(
     journal: &journal::JournalReader,
     owners: SourceOwners<'_>,
     lane: CanonicalUuid,
+    paging: &Paging,
 ) -> Result<(ReplyPosition, Unread), Failure> {
-    let (cursor, mut gathered) = journal
+    let (cursor, resume, mut gathered) = journal
         .read_with(|read| -> Result<_, Failure> {
             let cursor = read.cursor().map_err(store)?.ok_or_else(|| {
                 fault(
@@ -147,7 +129,8 @@ fn page(
                     "the admitted journal names no read position",
                 )
             })?;
-            Ok((cursor, gather(read, lane, None)?))
+            let resume = paging.resolve(read)?;
+            Ok((cursor, resume, gather(read, lane, None, resume)?))
         })
         .map_err(|error| match error {
             journal::ReadError::Journal(error) => store(error),
@@ -156,7 +139,7 @@ fn page(
     // The item budget alone bounds which publications can show, so only
     // those have their sources read before the byte budget is applied.
     let mut sources = gathered.sources()?;
-    let candidates = gathered.select(lane, sources.clone())?;
+    let candidates = gathered.select(lane, sources.clone(), paging.budget)?;
     if let Some(withheld) = candidates.continuation {
         sources.retain(|source| source.seq <= withheld);
     }
@@ -175,7 +158,7 @@ fn page(
             source.bytes = publication.to_string().len();
         }
     }
-    let selected = gathered.select(lane, sources)?;
+    let selected = gathered.select(lane, sources, paging.budget)?;
     let mut rooms = Vec::<usize>::new();
     let mut items = Vec::with_capacity(selected.items.len());
     for item in &selected.items {
@@ -192,6 +175,13 @@ fn page(
             publication,
         });
     }
+    let more = selected.continuation.is_some();
+    let continuation = more.then(|| {
+        let last = items
+            .last()
+            .expect("a bounded page shows its first owed publication");
+        paging.next(lane, last)
+    });
     let body = Unread {
         lane,
         through: selected.through,
@@ -200,7 +190,11 @@ fn page(
             .into_iter()
             .map(|index| gathered.listened(lane, &gathered.rooms[index]))
             .collect(),
-        more: selected.continuation.is_some(),
+        more,
+        continuation,
+        delivery: selected
+            .through
+            .map(|through| paging::closing(lane, through, resume)),
     };
     Ok((ReplyPosition::Snapshot(cursor), body))
 }
@@ -211,6 +205,7 @@ fn gather(
     read: &journal::JournalRead<'_>,
     lane: CanonicalUuid,
     only: Option<&BTreeSet<TaskStamp>>,
+    resume: Option<Seq>,
 ) -> Result<Gathered, Failure> {
     let after = read
         .room_cursor(lane)
@@ -223,7 +218,7 @@ fn gather(
         .map(|heads| entry(&heads))
         .transpose()?;
     let mut gathered = Gathered {
-        after,
+        after: after.max(resume),
         work,
         rooms: Vec::new(),
     };
@@ -280,7 +275,9 @@ fn gather(
         else {
             continue;
         };
-        let start = after.map_or(authority, |cursor| cursor.max(authority));
+        let start = gathered
+            .after
+            .map_or(authority, |cursor| cursor.max(authority));
         let (envelopes, more) =
             crate::board_command::read_room_publications(read, &anchor, Some(start))
                 .map_err(store)?;
@@ -361,20 +358,15 @@ impl Gathered {
         &self,
         lane: CanonicalUuid,
         sources: Vec<CatchUpSource>,
+        budget: CatchUpBudget,
     ) -> Result<spice::rooms::CatchUp, Failure> {
         let attention = self
             .rooms
             .iter()
             .map(|room| room.attention.clone())
             .collect::<Vec<_>>();
-        select_catch_up(
-            lane,
-            self.after,
-            &attention,
-            sources,
-            CatchUpBudget::STANDARD,
-        )
-        .map_err(|error| fault(FaultClass::Store, "room::unread-authority-invalid", error))
+        select_catch_up(lane, self.after, &attention, sources, budget)
+            .map_err(|error| fault(FaultClass::Store, "room::unread-authority-invalid", error))
     }
 
     /// `room` as a page names it, with why `lane` listens there.
@@ -445,7 +437,7 @@ fn refused(outcome: Outcome<wire::intent::CommandAnswer>) -> Failure {
 impl fmt::Display for Unread {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("room inbox")?;
-        let Some(through) = self.through else {
+        let Some(delivery) = &self.delivery else {
             return formatter.write_str("\nno unread room activity");
         };
         formatter.write_str("\nunread activity in the rooms this lane listens to:")?;
@@ -468,16 +460,12 @@ impl fmt::Display for Unread {
                 room.listening.join(", ")
             )?;
         }
-        if self.more {
-            formatter.write_str(
-                "\n\nmore unread activity remains: read the room inbox again after this page",
+        if let Some(next) = &self.continuation {
+            write!(
+                formatter,
+                "\n\nmore unread activity remains; continue: {next}"
             )?;
         }
-        write!(
-            formatter,
-            "\n\n{DELIVERY}{} through={}",
-            self.lane,
-            through.get()
-        )
+        write!(formatter, "\n\n{delivery}")
     }
 }

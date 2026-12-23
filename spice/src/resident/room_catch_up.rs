@@ -187,9 +187,11 @@ pub(in crate::resident) fn changes(
     .map_err(|error| store_fault("room::catch-up-changes-unreadable", &error.to_string()))
 }
 
-/// The cursor position and closing-line bytes of a page `lane` read, when
-/// `event` is the successful tool result that returned it.
-fn landed(event: &listen::Event, lane: CanonicalUuid) -> Option<(Seq, std::ops::Range<usize>)> {
+/// The delivery receipt of a page `lane` read in a successful tool result.
+fn landed(
+    event: &listen::Event,
+    lane: CanonicalUuid,
+) -> Option<crate::room_command::unread::Delivery> {
     let listen::Event::Tool(tool) = event else {
         return None;
     };
@@ -213,36 +215,45 @@ pub(in crate::resident) fn carries_delivery(record: &listen::Record, lane: Canon
     }
 }
 
-/// Advance a lane's cursor once the closing line of a page it read appears,
-/// as a tool result, in its accounted transcript. A line at or behind the
-/// cursor, in an unaccounted record, or naming a position the journal
-/// refuses advances nothing.
+/// Account page results in order. A continuation is a read position only;
+/// the skipped prefix must already have landed before its receipt advances.
 pub(in crate::resident) fn recognize(
     bus: &Bus,
     record: &lane::capture::CaptureRecord,
     source: CanonicalUuid,
 ) -> CommandResult<Option<bus::JournalCommit>> {
+    let mut last = None;
+    for (event, body) in record.decoded.events().iter().enumerate() {
+        if let Some(delivery) = landed(body, record.lane)
+            && let Some(commit) = recognize_delivery(bus, record, source, event, delivery)?
+        {
+            last = Some(commit);
+        }
+    }
+    Ok(last)
+}
+
+fn recognize_delivery(
+    bus: &Bus,
+    record: &lane::capture::CaptureRecord,
+    source: CanonicalUuid,
+    event: usize,
+    delivery: crate::room_command::unread::Delivery,
+) -> CommandResult<Option<bus::JournalCommit>> {
     let lane = record.lane;
-    let landed = record
-        .decoded
-        .events()
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(event, body)| {
-            let (through, bytes) = landed(body, lane)?;
-            Some((event, through, bytes))
-        });
-    let Some((event, through, bytes)) = landed else {
-        return Ok(None);
-    };
+    let through = delivery.through;
     let current = bus
         .read(move |read| read.room_cursor(lane))
-        .map_err(|error| store_fault("room::catch-up-cursor-unreadable", &error.to_string()))?;
-    if current.is_some_and(|head| head.body().through.get() >= through.get()) {
+        .map_err(|error| store_fault("room::catch-up-cursor-unreadable", &error.to_string()))?
+        .map(|head| head.body().through.get());
+    if current.is_some_and(|current| current >= through.get())
+        || delivery
+            .after
+            .is_some_and(|after| current.is_none_or(|current| current < after.get()))
+    {
         return Ok(None);
     }
-    let Some(hunk) = delivery_hunk(bus, lane, source, record.locus, event, bytes)? else {
+    let Some(hunk) = delivery_hunk(bus, lane, source, record.locus, event, delivery.bytes)? else {
         return Ok(None);
     };
     let at = current_instant()?;
