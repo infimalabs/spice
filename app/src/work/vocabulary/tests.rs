@@ -122,6 +122,7 @@ fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
             StatementItem::of("Who owns it?"),
             StatementItem::of("Who checks it?"),
         ],
+        contested: Vec::new(),
     });
     let steeped = design(2, "/phase/design");
     let proposed = design(3, "/phase/design");
@@ -197,6 +198,7 @@ fn a_track_marks_exactly_its_current_step_and_lineage_reads_apart_from_prerequis
     gathering.design_coverage = Some(DesignCoverage {
         covered: vec![StatementItem::of("Who defines it?")],
         missing: vec![StatementItem::of("Who owns it?")],
+        contested: Vec::new(),
     });
     let releasing = design(2, "/track/design");
     let mut output = task(3, "/track/output");

@@ -18,6 +18,9 @@ pub struct DesignCoverage {
     pub covered: Vec<StatementItem>,
     /// Items no item-specific nonzero charge has weighed.
     pub missing: Vec<StatementItem>,
+    /// Covered items whose contributors disagree, in statement order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contested: Vec<StatementItem>,
 }
 
 impl DesignCoverage {
@@ -31,34 +34,61 @@ impl DesignCoverage {
     /// Current-question research instruction, separate from pass readiness.
     #[must_use]
     pub fn research_guidance(&self, questions: &[String], design: &crate::TaskHandle) -> String {
-        if self.is_full() {
-            return "Design research: all current questions are covered; verify the findings before ending the pass. Coverage is not concurrence or proof of research quality.".to_owned();
-        }
-        let current = StatementItem::each(questions).collect::<Vec<_>>();
-        let mut guidance = String::from(
-            "Design research: investigate remaining questions before ending the pass: ",
-        );
-        for (offset, item) in self.missing.iter().enumerate() {
-            if offset != 0 {
-                guidance.push_str("; ");
-            }
+        let current = if self.is_full() && self.contested.is_empty() {
+            Vec::new()
+        } else {
+            StatementItem::each(questions).collect::<Vec<_>>()
+        };
+        let mut guidance = if self.is_full() {
+            String::from(
+                "Design research: all current questions are covered; verify the findings before \
+                 ending the pass. Coverage is not concurrence or proof of research quality.",
+            )
+        } else {
+            let mut guidance = String::from(
+                "Design research: investigate remaining questions before ending the pass: ",
+            );
+            write_questions(&mut guidance, questions, &current, &self.missing);
             write!(
                 guidance,
-                "{}: {}",
-                item.handle(&current),
-                item.text_in(questions)
-                    .expect("coverage belongs to the current statement")
+                ". Record source-backed findings with `spice room contribute {design} --question \
+                 HEX --charge=C --cite SOURCE` (nonzero charge, either sign; coverage is not \
+                 concurrence or proof of research quality)."
             )
             .expect("writing to a String succeeds");
+            guidance
+        };
+        if !self.contested.is_empty() {
+            guidance.push_str(" Contested questions: ");
+            write_questions(&mut guidance, questions, &current, &self.contested);
+            guidance.push_str(
+                ". Compare the evidence on both sides and say what would distinguish them. \
+                 Narrow or defer proposals that depend on a disputed premise; don't change \
+                 charges to reach a regime.",
+            );
+        }
+        guidance
+    }
+}
+
+fn write_questions(
+    guidance: &mut String,
+    questions: &[String],
+    current: &[StatementItem],
+    items: &[StatementItem],
+) {
+    for (offset, item) in items.iter().enumerate() {
+        if offset != 0 {
+            guidance.push_str("; ");
         }
         write!(
             guidance,
-            ". Record source-backed findings with `spice room contribute {design} --question \
-             HEX --charge=C --cite SOURCE` (nonzero charge, either sign; coverage is not \
-             concurrence or proof of research quality)."
+            "{}: {}",
+            item.handle(current),
+            item.text_in(questions)
+                .expect("coverage belongs to the current statement")
         )
         .expect("writing to a String succeeds");
-        guidance
     }
 }
 
@@ -73,6 +103,9 @@ impl DesignItems {
             if state == DesignItemState::Quiet {
                 coverage.missing.push(item);
             } else {
+                if state == DesignItemState::Contested {
+                    coverage.contested.push(item.clone());
+                }
                 coverage.covered.push(item);
             }
         }
@@ -104,6 +137,7 @@ mod tests {
             DesignCoverage {
                 covered: Vec::new(),
                 missing: vec![item(ITEMS[0]), item(ITEMS[1])],
+                contested: Vec::new(),
             }
         );
 
@@ -129,6 +163,7 @@ mod tests {
             DesignCoverage {
                 covered: vec![item(ITEMS[0]), item(ITEMS[1])],
                 missing: Vec::new(),
+                contested: vec![item(ITEMS[0])],
             }
         );
 
@@ -139,6 +174,7 @@ mod tests {
             DesignCoverage {
                 covered: vec![item(ITEMS[1]), item(ITEMS[0])],
                 missing: vec![item("Who reviews it?")],
+                contested: vec![item(ITEMS[0])],
             }
         );
     }

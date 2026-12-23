@@ -122,8 +122,8 @@ owns each rule summarized here.
   whole-Design documents contain the authored title, pitch, description, and
   acceptance or questions. An individual Design question instead reads that
   question with the Design pitch exactly once. A whole Design qualifies at the
-  wide 0.08 floor until
-  steeped and the narrow 0.16 floor after. While a completed pass awaits the
+  wide 0.08 floor while unsteeped or contested, and at the narrow 0.16 floor
+  when steeped without a contested item. While a completed pass awaits the
   operator's decision, the decision floor of 0.24 overrides both of those
   floors. Each current question qualifies alone against its own strongest
   unconsumed card at the same state-owned floor: ordinarily the 0.16 item
@@ -207,20 +207,18 @@ owns each rule summarized here.
   with no charge and contested while latest signs disagree. When they share one
   sign, it concurs at three lanes, or two with a strength-2 charge since its
   sign last changed, and is otherwise unopposed and needs more lanes of that
-  sign. A contested item needs a lane on the trailing side to join the leading
-  one. Zero charges and questions never enter a series. Steeping is judged
+  sign. Zero charges and questions never enter a series. Steeping is judged
   against the current statement's items: fresh means no contribution; steeped
   means at least `min(N, ceil(2 ln(1 + N)))` of the N current items have
-  received a nonzero charge, some item concurs, and none is contested;
-  unopposed items count as heard. Anything else is steeping and names the
-  lowest contested item, else the lowest quiet item, else the lowest unopposed
-  item, with the input it needs, and counts the items still quiet.
+  received a nonzero charge and at least one item is concurred or contested.
+  Unopposed items count as heard. A Design still steeping names the first
+  missing charge if below the heard cutoff; otherwise it names an unopposed
+  question that needs more independent input.
   `spice room awareness HANDLE` and the browser room show each item's state.
-  Maturity over the charges recorded since a Design's last pass, or since
-  creation before any, decides whether the Design is ready for a pass. Whole
-  maturity also narrows its invitation floor as Design awareness states.
-  Beyond those effects maturity is advisory: it never changes possession,
-  grouping, selection, or authorization.
+  Maturity over all retained charges decides whether the Design is ready for
+  a pass. Only uncontested steeping narrows invitation reach. Neither rule
+  decides what outputs the evidence supports or what work the operator may
+  authorize.
 
 - **Preparation.** `task add --intent plan` declares a Plan with a `plan,review`
   flow and `task add --intent design` a Design with one open `design` phase;
@@ -276,9 +274,10 @@ owns each rule summarized here.
   `preparation::questions-uncovered`, naming each gap and moving nothing.
   Coverage is not concurrence or proof of research; maturity's heard-question
   cutoff still decides readiness, and a statement naming no question is
-  covered. Open-pass acquisition, refresh and resumed context, refreshed by
-  edits and charges, name missing questions and direct source-backed findings;
-  `plan` and `review` keep their own deliverables.
+  covered. Acquisition, refresh, and resumed context name missing and contested
+  questions. Compare the evidence on both sides of a contest, say what would
+  distinguish them, and narrow or defer proposals that rely on a disputed
+  premise. `plan` and `review` keep their own deliverables.
 
   A Design is offered for a pass only when it is
   [ready](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass).
@@ -286,11 +285,11 @@ owns each rule summarized here.
   no released work still pending, the Design is ready exactly while every
   charge it has received steeps its current statement, by the maturity rule
   above; a pass boundary clears no charge. Readiness is never latched: an
-  unclaimed ready Design whose charges stop steeping, through a contested
-  item or a changed or added question, returns to gathering input and
-  allocation stops offering it. A single charge, an operator post, a
-  decision, released-work settlement, a Design request, a notice, a leave, or
-  a task prepared under the Design never readies a pass on its own.
+  unclaimed ready Design whose charges stop steeping, for example when an
+  edited question leaves too few items heard, returns to gathering input.
+  Opposing charges are a reason to investigate, not an allocation hold.
+  Operator posts, decisions, released-work settlement, requests, notices,
+  leaves, and prepared tasks do not substitute for steeping.
   Released work is the Design's lifecycle wait set: the accepted outputs
   retained preparation says it released. Preparation/controller views show
   that relation; dependency graphs and sheets show only editable statement

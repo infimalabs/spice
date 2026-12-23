@@ -28,8 +28,8 @@ pub struct DesignRequest {
     pub questions: Vec<String>,
     /// Distinctive shared terms that selected this Design.
     pub terms: Vec<String>,
-    /// The match that admitted the request; an unsteeped Design admits on a
-    /// wider cast.
+    /// The match that admitted the request; whole invitations stay wider
+    /// while a Design is unsteeped or contested.
     pub admission: crate::rooms::DesignNoticeMatch,
     /// Independently qualified questions in need, score and statement order;
     /// empty asks about the whole Design.

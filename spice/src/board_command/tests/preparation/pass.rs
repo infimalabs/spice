@@ -388,9 +388,8 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
         "preparation::pass-open",
     );
 
-    for seat in &seats[1..] {
-        charge(&bus, epoch, &root, Actor::Lane(seat.lane), &design, 1);
-    }
+    charge(&bus, epoch, &root, Actor::Lane(seats[1].lane), &design, 1);
+    charge(&bus, epoch, &root, Actor::Lane(seats[2].lane), &design, -1);
     assert_committed(complete_share(&bus, epoch, &seats[1], &design));
     let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     let born = design.born().expect("design stamp");
@@ -438,7 +437,7 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
     assert_eq!(
         returned.design_cycles.get(&born),
         Some(&wire::rooms::DesignCycle::ReadyForPass),
-        "charges recorded during the pass still steep the returned Design"
+        "opposing charges recorded during the pass still steep the returned Design"
     );
     assert!(
         matches!(
@@ -447,6 +446,10 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
         ),
         "allocation offers the returned Design's next pass"
     );
+    let row = at(&returned, &design);
+    let research = row.design_research().expect("Design research");
+    let question = &row.statement.body.term[0];
+    assert!(research.contains("Contested questions:") && research.contains(question));
     clean(&root, bus);
 }
 

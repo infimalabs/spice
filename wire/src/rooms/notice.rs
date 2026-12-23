@@ -22,17 +22,16 @@ pub const DESIGN_NOTICE_TERMS: usize = 12;
 pub const DESIGN_NOTICE_SHOWN_TERMS: usize = 6;
 
 /// How widely one Design request was cast: across the whole Design, judged
-/// from its maturity when selected, or at one quiet question item.
+/// from its current evidence, or at one independently matched question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DesignReach {
-    /// An unsteeped Design invites at the lower relevance floor.
+    /// An unsteeped or contested Design invites at the lower relevance floor.
     Wide,
-    /// A steeped or OOPS Design invites only at the higher floor.
+    /// An uncontested steeped Design or OOPS Design invites at the higher floor.
     Narrow,
-    /// No whole Design invited the lane, and one quiet question item, read
-    /// with its Design's pitch, cleared the item floor; the request asks
-    /// only that item.
+    /// No whole Design invited the lane, and a question item read with its
+    /// Design's pitch cleared the item floor.
     Item,
 }
 
