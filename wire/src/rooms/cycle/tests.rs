@@ -136,6 +136,7 @@ fn shared_design_guidance_asks_each_participant_for_done() {
         super::super::DesignCoverage {
             covered: vec![],
             missing: vec![StatementItem::of("Which work is warranted?")],
+            contested: vec![],
         },
     ] {
         for cycle in [DesignCycle::GatheringInput, DesignCycle::ReadyForPass] {
@@ -358,9 +359,9 @@ impl Journal {
     }
 }
 
-/// The first `posts` charges of the cheapest steep: A +1, B -1, A -2.
+/// The first `posts` charges of an uncontested steep with two lanes.
 fn steeping(journal: &mut Journal, posts: usize) {
-    for (by, value) in [(1, 1), (2, -1), (1, -2)].into_iter().take(posts) {
+    for (by, value) in [(1, -1), (2, -1), (1, -2)].into_iter().take(posts) {
         journal.fold(&charged(by, value));
     }
 }
@@ -495,11 +496,11 @@ fn a_ready_design_gathers_again_when_its_maturity_drops() {
         DesignCycle::GatheringInput,
         "an added question leaves too few items charged"
     );
-    journal.fold(&charged(3, 1));
+    let reworded = ["Who should own the result now?".to_owned()];
     assert_eq!(
-        journal.cycle(false),
+        journal.cycles.facts(&design(), &reworded).cycle(false),
         DesignCycle::GatheringInput,
-        "a contested item unsteeps the Design"
+        "a rewritten question starts unheard"
     );
 }
 
@@ -560,20 +561,32 @@ fn decisions_wait_on_released_work_until_it_settles() {
         "settlement alone opens no pass"
     );
 
-    let mut steeped_while_running = Journal::new();
-    steeped_while_running.passed(resolved(&[(OUTPUT, OutputVerdict::Accepted)]));
-    steeped_while_running.fold(&authorized(1, &[OUTPUT]));
-    steeping(&mut steeped_while_running, 3);
-    assert_eq!(
-        steeped_while_running.cycle(true),
-        DesignCycle::WaitingOnSelectedWork,
-        "steeping recorded while released work runs does not reopen a pass"
-    );
-    assert_eq!(
-        steeped_while_running.cycle(false),
-        DesignCycle::ReadyForPass,
-        "that steeping counts once the released work has settled"
-    );
+    for (positive, total) in [(1, 2), (6, 8)] {
+        let mut steeped_while_running = Journal::new();
+        steeped_while_running.passed(resolved(&[(OUTPUT, OutputVerdict::Accepted)]));
+        steeped_while_running.fold(&authorized(1, &[OUTPUT]));
+        for lane in 1..=total {
+            steeped_while_running.fold(&charged(lane, if lane <= positive { 1 } else { -1 }));
+        }
+        assert_eq!(
+            steeped_while_running.cycle(true),
+            DesignCycle::WaitingOnSelectedWork,
+            "steeping recorded while released work runs does not reopen a pass"
+        );
+        steeped_while_running.fold(&done(OUTPUT, TaskCompletionStatus::Pending));
+        assert_eq!(steeped_while_running.facts().settled, None);
+        steeped_while_running.fold(&reviewed(
+            OUTPUT,
+            Verdict::Clean,
+            TaskCompletionStatus::Completed,
+        ));
+        assert!(steeped_while_running.facts().settled.is_some());
+        assert_eq!(
+            steeped_while_running.cycle(false),
+            DesignCycle::ReadyForPass,
+            "opposing charges still ready the next pass after selected work clears review"
+        );
+    }
 }
 
 /// Work whose flow ends in review completes through its clean review: the

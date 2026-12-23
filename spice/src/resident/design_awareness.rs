@@ -54,16 +54,13 @@ pub(crate) fn match_score_floor(reach: DesignReach) -> f64 {
     }
 }
 
-/// The reach one Design's invitations clear, from its maturity alone: wide
-/// while its current items are unsteeped, narrow once they steep. A steeped
-/// Design is close, so it asks only closely matched lanes; the reach widens
-/// again as soon as a later charge contests an item or a statement edit
-/// un-steeps it. The notice records the reach that admitted the match.
+/// Whole-Design invitations stay wide while a Design needs input or any
+/// current item is contested. Only uncontested steeping narrows the reach.
 fn admitting_reach(facts: &bus::TaskFacts, design: &board::Entry) -> DesignReach {
-    let steeped = facts
+    let narrow = facts
         .design_items(design.born())
-        .is_some_and(|items| items.steeped(&design.statement().term));
-    if steeped {
+        .is_some_and(|items| items.narrows_outreach(&design.statement().term));
+    if narrow {
         DesignReach::Narrow
     } else {
         DesignReach::Wide

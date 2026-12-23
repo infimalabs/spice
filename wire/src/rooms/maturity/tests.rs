@@ -296,17 +296,8 @@ fn a_one_signed_item_concurs_at_the_agreement_floor() {
     for (lane, value) in [(4, 1), (5, -1)] {
         contested.observe_contribution(&charge(lane, ITEMS[1], value));
     }
-    assert_eq!(
-        contested.state(&current),
-        DesignMaturityState::Steeping {
-            next: need(
-                ITEMS[1],
-                DesignItemState::Contested,
-                DesignItemInput::NegativeAgreement
-            ),
-            quiet: 0,
-        }
-    );
+    assert_eq!(contested.state(&current), DesignMaturityState::Steeped);
+    assert!(!contested.items.narrows_outreach(&current));
 }
 
 #[test]
@@ -346,7 +337,7 @@ fn a_design_steeps_once_its_heard_cutoff_is_met() {
 }
 
 #[test]
-fn heard_cutoff_preserves_concurrence_and_contention_guards() {
+fn heard_cutoff_is_required_even_with_concurrence_or_contention() {
     let mut current = term(&[
         "Who defines the input?",
         "Who owns the state?",
@@ -362,9 +353,9 @@ fn heard_cutoff_preserves_concurrence_and_contention_guards() {
         maturity.state(&current),
         DesignMaturityState::Steeping {
             next: need(
-                &current[4],
-                DesignItemState::Quiet,
-                DesignItemInput::AnyCharge
+                &current[0],
+                DesignItemState::UnopposedFor,
+                DesignItemInput::PositiveLanes
             ),
             quiet: 1,
         }
@@ -395,21 +386,23 @@ fn heard_cutoff_preserves_concurrence_and_contention_guards() {
     );
 
     maturity.observe_contribution(&charge(2, &current[1], -1));
-    assert_eq!(
+    assert_eq!(maturity.state(&current), DesignMaturityState::Steeped);
+    current.push("Who handles cancellation?".to_owned());
+    current.push("Who handles retries?".to_owned());
+    assert!(matches!(
         maturity.state(&current),
         DesignMaturityState::Steeping {
-            next: need(
-                &current[1],
-                DesignItemState::Contested,
-                DesignItemInput::NegativeAgreement,
-            ),
-            quiet: 1,
+            next: Some(DesignItemNeed {
+                state: DesignItemState::Quiet,
+                ..
+            }),
+            ..
         }
-    );
+    ));
 }
 
 #[test]
-fn a_design_tracks_current_items_and_prioritizes_contested_input() {
+fn a_design_tracks_current_items_and_prioritizes_missing_input() {
     let mut maturity = DesignMaturity::default();
     let current = term(&ITEMS);
     assert_eq!(maturity.state(&current), DesignMaturityState::Fresh);
@@ -454,41 +447,24 @@ fn a_design_tracks_current_items_and_prioritizes_contested_input() {
         "a quiet item is named before a lower unopposed one"
     );
     maturity.observe_contribution(&charge(4, ITEMS[1], -1));
-    assert_eq!(
-        maturity.state(&current),
-        DesignMaturityState::Steeping {
-            next: need(
-                ITEMS[1],
-                DesignItemState::Contested,
-                DesignItemInput::NegativeAgreement
-            ),
-            quiet: 0,
-        }
-    );
+    assert_eq!(maturity.state(&current), DesignMaturityState::Steeped);
     assert_eq!(
         maturity.state(&term(&["Who else weighs it?", ITEMS[0], ITEMS[1]])),
         DesignMaturityState::Steeping {
             next: need(
-                ITEMS[1],
-                DesignItemState::Contested,
-                DesignItemInput::NegativeAgreement
+                "Who else weighs it?",
+                DesignItemState::Quiet,
+                DesignItemInput::AnyCharge
             ),
             quiet: 1,
         },
-        "a contested item is named before a lower quiet one"
+        "a quiet item below the heard cutoff still blocks a contested Design"
     );
 
     let reordered = term(&["  who ANSWERS\tit? ", ITEMS[0]]);
     assert_eq!(
         maturity.state(&reordered),
-        DesignMaturityState::Steeping {
-            next: need(
-                ITEMS[1],
-                DesignItemState::Contested,
-                DesignItemInput::NegativeAgreement
-            ),
-            quiet: 0,
-        },
+        DesignMaturityState::Steeped,
         "a reorder or respacing keeps each series"
     );
     let reworded = term(&[ITEMS[0], "Who answers it first?"]);

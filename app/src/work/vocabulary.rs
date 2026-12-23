@@ -20,7 +20,7 @@ pub enum DesignPhase {
     /// Gathering input: `answered` of its `questions` current questions have
     /// been weighed.
     Input { answered: usize, questions: usize },
-    /// Post-horizon charges steep the statement; a lane may claim it for a
+    /// The charges steep the current statement; a lane may claim it for a
     /// research pass.
     Steeped,
     /// A completed research pass waits on the operator and no output was

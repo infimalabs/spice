@@ -265,11 +265,18 @@ impl DesignItems {
             .collect()
     }
 
-    /// Whether at least [`design_heard_required`] current items have been
-    /// charged, one concurs, and none is contested.
+    /// Whether enough current items have been heard and at least one has
+    /// drawn either concurrence or opposing charges.
     #[must_use]
     pub fn steeped(&self, term: &[String]) -> bool {
-        steeped(&self.states(term))
+        steeping(&self.states(term)) != Steeping::Gathering
+    }
+
+    /// Whether whole-Design invitations can narrow. A dispute still benefits
+    /// from outside evidence even after the Design is ready for research.
+    #[must_use]
+    pub fn narrows_outreach(&self, term: &[String]) -> bool {
+        steeping(&self.states(term)) == Steeping::Uncontested
     }
 
     /// Whether the statement names at least one item and every current item
@@ -315,18 +322,31 @@ impl DesignItems {
     }
 }
 
-fn steeped(states: &[DesignItemState]) -> bool {
-    let mut quiet = 0;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Steeping {
+    Gathering,
+    Contested,
+    Uncontested,
+}
+
+fn steeping(states: &[DesignItemState]) -> Steeping {
+    let mut heard = 0;
     let mut concurred = false;
+    let mut contested = false;
     for state in states {
-        match state {
-            DesignItemState::Quiet => quiet += 1,
-            DesignItemState::Concurred => concurred = true,
-            DesignItemState::Contested => return false,
-            DesignItemState::UnopposedFor | DesignItemState::UnopposedAgainst => {}
+        if *state != DesignItemState::Quiet {
+            heard += 1;
         }
+        concurred |= *state == DesignItemState::Concurred;
+        contested |= *state == DesignItemState::Contested;
     }
-    concurred && states.len() - quiet >= design_heard_required(states.len())
+    if heard < design_heard_required(states.len()) || !(concurred || contested) {
+        Steeping::Gathering
+    } else if contested {
+        Steeping::Contested
+    } else {
+        Steeping::Uncontested
+    }
 }
 
 /// One recent statement head's request and contribution evidence.
@@ -459,24 +479,23 @@ pub struct DesignItemNeed {
 /// Advisory state judged per current question item.
 ///
 /// Steeped iff at least [`design_heard_required`] of the current items have
-/// been charged, some item concurs, and none is contested. Unopposed items
-/// count as heard. Steeped maturity narrows the Design's invitation reach.
+/// been charged and some item is concurred or contested. Unopposed items
+/// count as heard. Only uncontested steeping narrows invitation reach.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum DesignMaturityState {
     /// No contribution exists.
     Fresh,
-    /// Too few current items are charged, some item is contested, or none concurs.
+    /// Too few items are heard, or none drew concurrence or opposing charges.
     Steeping {
-        /// The lowest-index contested item, else the lowest-index quiet item,
-        /// else the lowest-index unopposed item; none when the statement names
-        /// no item.
+        /// The first missing charge when below the heard cutoff; otherwise
+        /// the first unopposed item. None when the statement has no items.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<DesignItemNeed>,
         /// Current items no charge has weighed.
         quiet: usize,
     },
-    /// Enough current items are charged, some concurs, and none is contested.
+    /// Enough current items are heard and some item is concurred or contested.
     Steeped,
 }
 
@@ -596,25 +615,32 @@ impl DesignMaturity {
             .iter()
             .filter(|state| **state == DesignItemState::Quiet)
             .count();
-        if steeped(&states) {
+        if steeping(&states) != Steeping::Gathering {
             return DesignMaturityState::Steeped;
         }
         let lowest = |wanted: fn(&DesignItemState) -> bool| states.iter().position(wanted);
-        let next = lowest(|state| *state == DesignItemState::Contested)
-            .or_else(|| lowest(|state| *state == DesignItemState::Quiet))
-            .or_else(|| lowest(|state| *state != DesignItemState::Concurred))
-            .and_then(|offset| {
-                let item = StatementItem::of(&term[offset]);
-                let needs = self
-                    .items
-                    .series(&item)
-                    .map_or(Some(DesignItemInput::AnyCharge), DesignItemSeries::needs)?;
-                Some(DesignItemNeed {
-                    item,
-                    state: states[offset],
-                    needs,
-                })
-            });
+        let next = if states.len() - quiet < design_heard_required(states.len()) {
+            lowest(|state| *state == DesignItemState::Quiet)
+        } else {
+            lowest(|state| {
+                matches!(
+                    state,
+                    DesignItemState::UnopposedFor | DesignItemState::UnopposedAgainst
+                )
+            })
+        };
+        let next = next.and_then(|offset| {
+            let item = StatementItem::of(&term[offset]);
+            let needs = self
+                .items
+                .series(&item)
+                .map_or(Some(DesignItemInput::AnyCharge), DesignItemSeries::needs)?;
+            Some(DesignItemNeed {
+                item,
+                state: states[offset],
+                needs,
+            })
+        });
         DesignMaturityState::Steeping { next, quiet }
     }
 

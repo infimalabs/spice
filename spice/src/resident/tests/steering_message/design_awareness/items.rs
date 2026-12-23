@@ -249,7 +249,7 @@ fn a_steeped_design_invites_narrow_until_an_item_contests() {
     assert_eq!(
         floor(&lanes, &design),
         expected(Wide),
-        "a contesting charge un-steeps the Design and widens its reach again"
+        "a contesting charge widens the reach even though the Design is still steeped"
     );
     lanes.finish();
 }
@@ -569,9 +569,8 @@ fn unopposed_and_concurred_questions_stay_open_to_new_evidence() {
     lanes.finish();
 }
 
-/// A contest stops its Design steeping, so a contested item clearing the item
-/// floor admits an item request of a lane outside its series, which the lanes
-/// already in it could not settle.
+/// A contested item clearing the item floor still admits a request to an
+/// outside lane even when the Design is ready for a pass.
 #[test]
 fn a_contested_item_admits_an_item_request_of_a_lane_outside_its_series() {
     let lanes = Lanes::new("design-request-item-contested");

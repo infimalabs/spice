@@ -31,6 +31,7 @@ fn research_coverage_belongs_only_to_open_design_passes() {
             Some(DesignCoverage {
                 covered: Vec::new(),
                 missing: wire::rooms::StatementItem::each(&questions).collect(),
+                contested: Vec::new(),
             }),
             "an open {intent} pass retains its current question"
         );
