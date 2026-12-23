@@ -62,7 +62,7 @@ impl DesignCoverage {
             guidance.push_str(" Contested questions: ");
             write_questions(&mut guidance, questions, &current, &self.contested);
             guidance.push_str(
-                ". Compare the evidence on both sides and say what would distinguish them. \
+                ". Examine the available evidence and identify what would clarify the disagreement. \
                  Narrow or defer proposals that depend on a disputed premise; don't change \
                  charges to reach a regime.",
             );
