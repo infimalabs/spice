@@ -40,11 +40,11 @@ owns each rule summarized here.
   occupied listener with unread activity queues that lane one fixed marker
   aside, and the lane renders the activity itself by reading
   `spice://room/inbox` or `spice room inbox`: one bounded page from its
-  delivery cursor. Recording is
-  not receipt, and neither is reading: the cursor moves only once a page's
-  closing line lands in the lane's accounted transcript, so a compaction or
-  renewed occupant before that is told and shown again. A vacant lane is
-  never woken.
+  delivery cursor. Follow the returned continuation to get the next page
+  without waiting for transcript accounting. A continuation is not a
+  receipt: the cursor moves only when the page lands in the lane's accounted
+  transcript and the earlier pages have landed. A fresh read starts at that
+  durable cursor. A vacant lane is never woken.
 - **Attention.** An authored room message or contribution makes its lane a
   participant; neither subscribes that lane, grants permission to post, nor
   restores listening. Routing a packet into a room and an owed receipt

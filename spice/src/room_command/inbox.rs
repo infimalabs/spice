@@ -87,13 +87,17 @@ pub(crate) fn run_at(
     let Some(lane) = lane else {
         return answer(&journal, matches, contract.path);
     };
+    let paging = match unread::Paging::parse(matches, lane) {
+        Ok(paging) => paging,
+        Err(refusal) => return Outcome::Refusal(refusal),
+    };
     let artifacts = artifact::Store::new(state.artifacts(), state.artifacts_lock());
     let owners = super::SourceOwners {
         tape: state.tape(),
         artifacts: &artifacts,
         git: repository.common_dir(),
     };
-    match unread::answer(&journal, owners, lane) {
+    match unread::answer(&journal, owners, lane, &paging) {
         Outcome::Reply(reply) => Outcome::Reply(Reply {
             position: reply.position,
             body: RoomInbox::Unread(reply.body),

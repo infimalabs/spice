@@ -446,17 +446,30 @@ pub(super) const NOTHING_UNREAD: &str = "room inbox\nno unread room activity";
 impl Lanes {
     /// The unread room page `lane` reads now, as its text.
     pub(super) fn unread(&self, lane: u8) -> String {
-        let journal =
-            journal::JournalReader::open(&self.paths.journal).expect("the journal opens to read");
-        let owners = crate::room_command::SourceOwners {
-            tape: &self.paths.tape,
-            artifacts: &self.paths.artifacts(),
-            git: &self.paths.common,
-        };
-        match crate::room_command::unread::answer(&journal, owners, test_uuid(lane)) {
+        let outcome = self.unread_page(lane, ["room", "inbox"]);
+        match outcome {
             Outcome::Reply(reply) => reply.body.to_string(),
             other => panic!("the unread page answered {other:?}"),
         }
+    }
+
+    fn unread_page<S: Into<std::ffi::OsString> + Clone>(
+        &self,
+        lane: u8,
+        words: impl IntoIterator<Item = S>,
+    ) -> Outcome<crate::room_command::inbox::RoomInbox> {
+        let matches = crate::cli::command()
+            .try_get_matches_from(
+                std::iter::once(std::ffi::OsString::from("spice"))
+                    .chain(words.into_iter().map(Into::into)),
+            )
+            .expect("room inbox parses");
+        crate::room_command::inbox::run_at(
+            &Repository::discover(&self.root).expect("fixture repository resolves"),
+            crate::cli::selected_matches(&matches),
+            crate::cli::selected_contract(&matches).expect("room inbox contract"),
+            Some(test_uuid(lane)),
+        )
     }
 }
 
@@ -512,9 +525,10 @@ fn a_lane_reads_unread_room_activity_and_only_a_landed_page_advances_its_cursor(
     assert_eq!(lanes.unread(FIRST), page, "an unlanded page reads again");
     assert_eq!(lanes.cursor(), before, "reading writes nothing");
 
-    let (through, closing) = crate::room_command::unread::delivery(&page, first_lane)
+    let delivery = crate::room_command::unread::delivery(&page, first_lane)
         .expect("a shown page closes with its delivery line");
-    let quoted = lanes.tool_result(FIRST, &format!("  | {}", &page[closing]));
+    let through = delivery.through;
+    let quoted = lanes.tool_result(FIRST, &format!("  | {}", &page[delivery.bytes]));
     // A `spice://` read reaches the lane with each line numbered.
     let numbered = page
         .lines()
@@ -594,6 +608,116 @@ fn a_lane_reads_unread_room_activity_and_only_a_landed_page_advances_its_cursor(
         "{}",
         String::from_utf8_lossy(&diagnostics)
     );
+    lanes.finish();
+}
+
+#[test]
+fn room_inbox_continuations_drain_before_delivery_without_skipping_the_unlanded_prefix() {
+    let lanes = Lanes::new("room-unread-continuation");
+    let room = lanes.held_room("dVrD245Kc", FIRST);
+    let lane = test_uuid(FIRST);
+    for message in [
+        "first publication",
+        "second publication",
+        "third publication",
+    ] {
+        lanes.author(SENDER, &format!("SYN #{room}: {message}"));
+    }
+    lanes.account(SENDER);
+    let _ = lanes.hear(SENDER, test_uuid(SENDER + 1));
+    let ambient = spice::ambient::capture();
+    let seat = crate::resource::Seat {
+        worktree: lanes.root.clone(),
+        lane,
+        environment: crate::session_environment(&ambient).rooted(lanes.root.clone()),
+        ambient,
+        graphs: Default::default(),
+    };
+    let read_url = |url: &str| {
+        seat.serve(url, crate::resource::Access::Read, |_| unreachable!())
+            .expect("resource reads")
+    };
+    let next = |text: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix("more unread activity remains; continue: "))
+            .expect("page has a continuation")
+            .to_owned()
+    };
+    let before = lanes.cursor();
+    let first = read_url("spice://room/inbox?limit=1");
+    let first_cli = lanes.unread_page(FIRST, ["room", "inbox", "--limit", "1"]);
+    let Outcome::Reply(first_cli) = first_cli else {
+        panic!("first CLI page refused: {first_cli:?}");
+    };
+    let first_cli = next(&first_cli.body.to_string());
+    let words = shell_words::split(&first_cli).expect("continuation is a command");
+    let second_cli = lanes.unread_page(FIRST, &words[1..]);
+    let rendered = crate::render::render_display(&second_cli, crate::render::Form::Json)
+        .expect("JSON answer renders");
+    let json = std::str::from_utf8(rendered.document()).expect("JSON is UTF-8");
+    let document: serde_json::Value = serde_json::from_str(json).expect("JSON answer");
+    let command: wire::SpiceCommand =
+        serde_json::from_value(document["body"]["continuation"].clone())
+            .expect("JSON continuation");
+    let second = read_url(&next(&first));
+    let third = read_url(&next(&second));
+    for (page, expected) in [
+        (first.as_str(), "first publication"),
+        (second.as_str(), "second publication"),
+        (json, "second publication"),
+        (third.as_str(), "third publication"),
+    ] {
+        for message in [
+            "first publication",
+            "second publication",
+            "third publication",
+        ] {
+            assert_eq!(page.contains(message), message == expected, "{page}");
+        }
+    }
+    assert!(!third.contains("more unread activity remains"), "{third}");
+    let Outcome::Reply(last) = lanes.unread_page(FIRST, command.arguments()) else {
+        panic!("the JSON continuation did not reach the last page");
+    };
+    assert!(last.body.to_string().contains("third publication"));
+    for refused in [
+        lanes.unread_page(SECOND, &words[1..]),
+        lanes.unread_page(FIRST, ["room", "inbox", "--after", "not-a-cursor"]),
+    ] {
+        assert!(
+            matches!(refused, Outcome::Refusal(refusal) if refusal.reason() == "room::cursor-invalid")
+        );
+    }
+    assert_eq!(
+        lanes.cursor(),
+        before,
+        "none of these reads delivered a page"
+    );
+
+    let out_of_order = lanes.tool_result(FIRST, &third);
+    let shell_result = format!("{json}\nWall time: 0.01 seconds\n");
+    let ordered = [first.as_str(), shell_result.as_str(), third.as_str()]
+        .map(|page| lanes.tool_result(FIRST, page));
+    lanes.account(FIRST);
+    let source = lanes
+        .tape(FIRST)
+        .source_id()
+        .expect("source reads")
+        .as_str()
+        .parse()
+        .expect("source UUID");
+    assert!(
+        room_catch_up::recognize(&lanes.bus, &out_of_order, source)
+            .expect("the result is readable")
+            .is_none(),
+        "landing the last page alone cannot discard the unread prefix"
+    );
+    for record in ordered {
+        room_catch_up::recognize(&lanes.bus, &record, source)
+            .expect("the result is readable")
+            .expect("each contiguous result advances the cursor");
+    }
+    assert_eq!(lanes.unread(FIRST), NOTHING_UNREAD);
     lanes.finish();
 }
 
@@ -1184,8 +1308,9 @@ fn a_page_read_live_advances_the_cursor_as_its_result_is_swept() {
     lanes.account(SENDER);
     let _ = lanes.hear(SENDER, test_uuid(SENDER + 1));
     let page = lanes.unread(FIRST);
-    let (through, _) = crate::room_command::unread::delivery(&page, first_lane)
-        .expect("a shown page closes with its delivery line");
+    let through = crate::room_command::unread::delivery(&page, first_lane)
+        .expect("a shown page closes with its delivery line")
+        .through;
     let landed = lanes.tool_result(FIRST, &page);
     let mut seats = Seats::new();
     seat(&mut seats, FIRST);
