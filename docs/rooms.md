@@ -275,9 +275,9 @@ owns each rule summarized here.
   Coverage is not concurrence or proof of research; maturity's heard-question
   cutoff still decides readiness, and a statement naming no question is
   covered. Acquisition, refresh, and resumed context name missing and contested
-  questions. Compare the evidence on both sides of a contest, say what would
-  distinguish them, and narrow or defer proposals that rely on a disputed
-  premise. `plan` and `review` keep their own deliverables.
+  questions. Examine the available evidence, identify what would clarify the
+  disagreement, and narrow or defer proposals that rely on a disputed premise.
+  `plan` and `review` keep their own deliverables.
 
   A Design is offered for a pass only when it is
   [ready](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass).
