@@ -449,6 +449,10 @@ pub(crate) fn toolchain_executable_authority(
         .into_iter()
         .flat_map(|declaration| declaration.tools)
         .collect::<Vec<_>>();
+    if !source.paths.iter().any(|path| path == "Cargo.toml") {
+        requirements
+            .retain(|requirement| requirement.selection != ToolSelection::RepositoryRustToolchain);
+    }
     if !crate::trunk::discover(source.root(), source.paths).is_ok_and(|apps| !apps.is_empty()) {
         requirements.retain(|requirement| requirement.program != "trunk");
     }

@@ -271,8 +271,9 @@ impl ChangeSelectionPolicy {
     /// Gates the repository's typed declarations select for `path`, before
     /// its extension is consulted.
     fn extend_declared_class_gates(&self, path: &str, gates: &mut BTreeSet<GateId>) {
-        if contains_exact(&self.declared_rust_sources, path)
-            || self.extensionless_compiler_input(path)
+        if self.rust_workspace()
+            && (contains_exact(&self.declared_rust_sources, path)
+                || self.extensionless_compiler_input(path))
         {
             gates.extend([GateId::RustTypecheck, GateId::AppWebTypecheck]);
         }
@@ -698,6 +699,41 @@ mod tests {
         assert!(!root.contains(&GateId::RustTypecheck));
         assert!(!root.contains(&GateId::AppWebTypecheck));
         assert!(policy.gates_for_path("docs/NOTICE").is_err());
+    }
+
+    #[test]
+    fn python_layout_does_not_select_rust_proofs() {
+        let tracked = [".gitignore", "pyproject.toml", "tests/test_main.py"].map(str::to_owned);
+        let policy = ChangeSelectionPolicy::new(ChangeSelectionPolicyInputs {
+            tracked_sources: &tracked,
+            policy_authorities: &[],
+            configured: false,
+            rules: &rules(),
+            file_shape_suffixes: None,
+            complexity_suffixes: None,
+            magic_suffixes: None,
+            package_roots: &[],
+            cargo_member_manifests: &[],
+            declared_rust_sources: &[],
+            generated_paths: &[],
+            test_paths: &[],
+        })
+        .expect("selection policy");
+        // Check direct reach and exhaustive reach after removing the last manifest.
+        for paths in [&[".gitignore"][..], &["Cargo.toml", "tests/test_main.py"]] {
+            let report = crate::select_change_gates(
+                wire::Digest::compute(wire::Domain::GateTree, b"Python sources"),
+                &paths
+                    .iter()
+                    .map(|path| (*path).to_owned())
+                    .collect::<Vec<_>>(),
+                &policy,
+            )
+            .expect("Python change selects");
+            assert!(report.gate_ids().contains(&GateId::RepoShape));
+            assert!(!report.gate_ids().contains(&GateId::RustTypecheck));
+            assert!(!report.gate_ids().contains(&GateId::AppWebTypecheck));
+        }
     }
 
     #[test]
