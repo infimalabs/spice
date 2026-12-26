@@ -34,7 +34,8 @@ pub(super) fn authority(
     ))?;
     let proof_tools = anchor.proof_tool_authority().map_err(ProveFailure::run)?;
     let tools = digest_encoded(Domain::GateTool, &(context.tools(), &proof_tools))?;
-    let needs_cargo = anchor.root().join("Cargo.lock").is_file();
+    let needs_cargo =
+        anchor.root().join("Cargo.toml").is_file() && anchor.root().join("Cargo.lock").is_file();
     // A running appliance can change these compiled contracts while the staged
     // tree and external tools stay fixed. Its cache must name that generation.
     let tools = digest_encoded(

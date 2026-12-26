@@ -54,6 +54,10 @@ input, is live-only; it never emits an under-keyed reusable receipt.
 
 ## Proof and admission
 
+Without a staged root `Cargo.toml`, proof and admission do not resolve Cargo
+or read `Cargo.lock`. A selected Cargo proof still requires the staged lockfile
+and its admitted dependency sources.
+
 Cargo test proof actions are planned by `plan_cargo_gate_shards_at` and executed
 by `run_cargo_gate_shard_at` against the selected source tree. Each shard retains
 its own action identity, input closure, and receipt.
