@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::measure::spawn;
 use sill::{Argv, Completion};
@@ -183,10 +183,10 @@ pub(super) fn formatter_inputs(
 /// The file is the whole locus a formatting refusal has: the fix is to run the
 /// formatter over it, and no region within it is more the cause than another.
 pub(super) fn differing_files(root: &Path, printed: &str) -> Vec<ArmFinding> {
-    let roots = reported_roots(root);
+    let roots = ReportedRoots::new(root);
     let named: BTreeSet<String> = printed
         .lines()
-        .filter_map(|line| relative_to(&roots, line.trim_end()))
+        .filter_map(|line| roots.relative_to(line.trim_end()))
         .collect();
     named
         .into_iter()
@@ -199,32 +199,6 @@ pub(super) fn differing_files(root: &Path, printed: &str) -> Vec<ArmFinding> {
             },
         })
         .collect()
-}
-
-/// Every spelling the formatter may report the selected tree under.
-///
-/// A tree reached through a symlinked ancestor is reported canonically by the
-/// formatter and handed here uncanonically, so both spellings are offered and a
-/// path matching neither is genuinely outside the tree. Offering only one would
-/// silently discard every finding and call an unformatted tree clean.
-pub(super) fn reported_roots(root: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![root.to_owned()];
-    if let Ok(canonical) = fs::canonicalize(root)
-        && canonical != root
-    {
-        roots.push(canonical);
-    }
-    roots
-}
-
-/// Re-express one absolute reported path relative to the selected tree.
-pub(super) fn relative_to(roots: &[PathBuf], reported: &str) -> Option<String> {
-    let reported = Path::new(reported);
-    let relative = roots
-        .iter()
-        .find_map(|root| reported.strip_prefix(root).ok())?
-        .to_str()?;
-    (!relative.is_empty()).then(|| relative.replace('\\', "/"))
 }
 
 /// Count the selected Rust sources the formatter check applies to.

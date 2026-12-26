@@ -9,7 +9,10 @@ use crate::measure::spawn;
 use serde::Deserialize;
 use sill::{Argv, Completion};
 
-use super::{Analysis, Captured, complete_output, extension, selected_changes, tool_environment};
+use super::{
+    Analysis, Captured, ReportedRoots, complete_output, extension, selected_changes,
+    tool_environment,
+};
 use crate::measure::Bounds;
 use crate::toolchain::{ArmFinding, ArmOutcome, ArmTiming, FindingDetail, ToolchainDeclaration};
 
@@ -185,24 +188,25 @@ fn pyright_findings(
             output.summary.error_count
         ));
     }
+    let roots = ReportedRoots::new(root);
     let mut findings = BTreeSet::new();
     for diagnostic in output
         .general_diagnostics
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == "error")
     {
-        let reported = Path::new(&diagnostic.file);
-        let relative = if reported.is_absolute() {
-            reported.strip_prefix(root).map_err(|_| {
+        let path = if Path::new(&diagnostic.file).is_absolute() {
+            roots.relative_to(&diagnostic.file).ok_or_else(|| {
                 format!(
                     "python-typecheck diagnostic escaped the selected tree: {}",
                     diagnostic.file
                 )
             })?
+        } else if diagnostic.file.contains('\\') {
+            diagnostic.file.replace('\\', "/")
         } else {
-            reported
+            diagnostic.file
         };
-        let path = relative.to_string_lossy().replace('\\', "/");
         if !reached.contains(path.as_str()) {
             return Err(format!(
                 "python-typecheck diagnostic {path:?} escaped the reached component"
@@ -301,13 +305,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn pyright_json_normalizes_only_reached_error_diagnostics() {
-        let root = exclusive_scratch_root("gate-pyright-json");
-        fs::create_dir_all(root.join("src")).expect("create Pyright fixture");
-        let file = root.join("src/subject.py");
-        fs::write(&file, "value: str = 1\n").expect("write Pyright fixture source");
-        let output = serde_json::json!({
+    fn diagnostic(file: &Path) -> String {
+        serde_json::json!({
             "generalDiagnostics": [{
                 "file": file,
                 "severity": "error",
@@ -316,9 +315,15 @@ mod tests {
                 "rule": "reportAssignmentType"
             }],
             "summary": {"errorCount": 1}
-        });
+        })
+        .to_string()
+    }
 
-        let findings = pyright_findings(&root, &["src/subject.py".to_owned()], &output.to_string())
+    #[test]
+    fn pyright_json_normalizes_only_reached_error_diagnostics() {
+        let root = exclusive_scratch_root("gate-pyright-json");
+        let output = diagnostic(&root.join("src/subject.py"));
+        let findings = pyright_findings(&root, &["src/subject.py".to_owned()], &output)
             .expect("Pyright diagnostics normalize");
 
         assert_eq!(findings.len(), 1);
@@ -336,21 +341,31 @@ mod tests {
     #[test]
     fn pyright_json_refuses_a_diagnostic_outside_reached_component() {
         let root = exclusive_scratch_root("gate-pyright-escape");
-        fs::create_dir_all(root.join("other")).expect("create Pyright escape fixture");
-        let file = root.join("other/peer.py");
-        let output = serde_json::json!({
-            "generalDiagnostics": [{
-                "file": file,
-                "severity": "error",
-                "message": "peer diagnostic",
-                "range": {"start": {"line": 0, "character": 0}},
-                "rule": "reportGeneralTypeIssues"
-            }],
-            "summary": {"errorCount": 1}
-        });
-
-        pyright_findings(&root, &["src/subject.py".to_owned()], &output.to_string())
+        let output = diagnostic(&root.join("other/peer.py"));
+        pyright_findings(&root, &["src/subject.py".to_owned()], &output)
             .expect_err("foreign diagnostic must refuse");
         fs::remove_dir_all(root).expect("remove Pyright escape fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pyright_reports_canonical_diagnostics_inside_a_linked_scratch_ancestor() {
+        let scratch = exclusive_scratch_root("gate-pyright-linked");
+        let target = scratch.join("canonical");
+        fs::create_dir_all(target.join("tree")).expect("create selected tree");
+        let linked = scratch.join("linked");
+        std::os::unix::fs::symlink(&target, &linked).expect("link selected tree's parent");
+        let root = linked.join("tree");
+        let canonical = root.canonicalize().expect("resolve selected tree");
+        let reached = ["src/subject.py".to_owned()];
+        let output = diagnostic(&canonical.join(&reached[0]));
+
+        let findings = pyright_findings(&root, &reached, &output).expect("admit canonical path");
+        assert_eq!(findings[0].path.as_deref(), Some(reached[0].as_str()));
+        let outside = diagnostic(&canonical.with_file_name("foreign").join(&reached[0]));
+        pyright_findings(&root, &reached, &outside).expect_err("refuse a foreign tree");
+        let unreached = diagnostic(&canonical.join("src/unreached.py"));
+        pyright_findings(&root, &reached, &unreached).expect_err("refuse an unreached path");
+        fs::remove_dir_all(scratch).expect("remove Pyright fixture");
     }
 }
