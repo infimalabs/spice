@@ -21,11 +21,12 @@
 //! unnamed, and that argument reads better beside itself than interleaved with
 //! arms that share none of it.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sill::Environment;
 
@@ -47,7 +48,6 @@ mod formatter;
 
 pub(super) use app::app_web_typecheck;
 pub(super) use formatter::{formatter_edition, formatter_sources, formatters};
-use formatter::{relative_to, reported_roots};
 
 mod compile;
 mod csharp;
@@ -62,6 +62,35 @@ pub(super) use csharp::csharp_unused;
 pub(super) use python::python_typecheck;
 pub(crate) use rust::RustWorkspace;
 pub(super) use rust::{rust_analysis_workspace, rust_typecheck};
+
+/// Translate diagnostic paths under either spelling of the selected tree.
+/// Resolve the canonical spelling only if a diagnostic needs it.
+struct ReportedRoots<'a> {
+    root: &'a Path,
+    canonical: OnceCell<Option<PathBuf>>,
+}
+
+impl<'a> ReportedRoots<'a> {
+    const fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            canonical: OnceCell::new(),
+        }
+    }
+
+    fn relative_to(&self, reported: &str) -> Option<String> {
+        let reported = Path::new(reported);
+        let relative = reported
+            .strip_prefix(self.root)
+            .ok()
+            .or_else(|| {
+                let canonical = self.canonical.get_or_init(|| self.root.canonicalize().ok());
+                reported.strip_prefix(canonical.as_ref()?).ok()
+            })?
+            .to_str()?;
+        (!relative.is_empty()).then(|| relative.replace('\\', "/"))
+    }
+}
 
 /// What one compiled analysis observed about one arm.
 ///
@@ -718,6 +747,7 @@ fn compile_findings(
     printed: &str,
     detail: fn(String, String) -> FindingDetail,
 ) -> Vec<ArmFinding> {
+    let roots = ReportedRoots::new(root);
     let mut pending: Option<(String, String)> = None;
     let mut findings = BTreeSet::new();
     for raw in printed.lines() {
@@ -732,7 +762,7 @@ fn compile_findings(
         let Some((code, message)) = pending.take() else {
             continue;
         };
-        let Some((path, line, column)) = app_locus(root, cwd, location) else {
+        let Some((path, line, column)) = app_locus(&roots, cwd, location) else {
             continue;
         };
         findings.insert(ArmFinding {
@@ -751,15 +781,15 @@ fn app_diagnostic(line: &str) -> Option<(String, String)> {
     (!code.is_empty() && !message.is_empty()).then(|| (code.to_owned(), message.to_owned()))
 }
 
-fn app_locus(root: &Path, cwd: &Path, location: &str) -> Option<(String, u32, u32)> {
+fn app_locus(roots: &ReportedRoots<'_>, cwd: &Path, location: &str) -> Option<(String, u32, u32)> {
     let (path_and_line, column) = location.rsplit_once(':')?;
     let (reported, line) = path_and_line.rsplit_once(':')?;
     let line = line.parse::<u32>().ok().filter(|line| *line > 0)?;
     let column = column.parse::<u32>().ok().filter(|column| *column > 0)?;
     let path = if Path::new(reported).is_absolute() {
-        relative_to(&reported_roots(root), reported)?
+        roots.relative_to(reported)?
     } else {
-        cwd.strip_prefix(root)
+        cwd.strip_prefix(roots.root)
             .ok()?
             .join(reported)
             .to_str()?
