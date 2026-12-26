@@ -258,10 +258,48 @@ fn timing(elapsed: Duration, bounds: &Bounds) -> ArmTiming {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use wire::{Digest, Domain};
 
     use crate::toolchain::exclusive_scratch_root;
+    use crate::toolchain::{ArmObservation, ToolEvidence, TreeInput, measure_toolchain_arm};
 
     use super::*;
+
+    #[test]
+    fn pyright_report_retains_only_bounded_analysis_timing() {
+        let timing = ArmTiming {
+            elapsed_ms: 10,
+            observation_bound_ms: 20,
+        };
+        let mut observation = ArmObservation {
+            gate_id: crate::GateId::PythonTypecheck,
+            tree_input: TreeInput::SelectedChanges,
+            outcome: ArmOutcome::Passed,
+            reason: "no Python type errors".to_owned(),
+            tools: vec![ToolEvidence::Identified {
+                name: "pyright".to_owned(),
+                requested_program: "pyright".to_owned(),
+                resolved_program: "/venv/bin/pyright".to_owned(),
+                version: "pyright 1.1.411\n".to_owned(),
+                digest: Digest::compute(Domain::GateTool, b"test Pyright launcher").to_string(),
+            }],
+            findings: Vec::new(),
+            exit_code: None,
+            timing: Some(timing),
+        };
+        let report = measure_toolchain_arm(observation.clone()).expect("admit timed Pyright");
+        assert_eq!(report.timing, Some(timing));
+        assert_eq!(report.tools, observation.tools);
+
+        observation.timing = Some(ArmTiming {
+            observation_bound_ms: timing.elapsed_ms - 1,
+            ..timing
+        });
+        assert!(matches!(
+            measure_toolchain_arm(observation),
+            Err(crate::toolchain::ToolchainError::InvalidTiming { .. })
+        ));
+    }
 
     #[test]
     fn pyright_json_normalizes_only_reached_error_diagnostics() {

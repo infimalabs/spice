@@ -938,7 +938,7 @@ fn validate_timing(
             | ArmOutcome::NonzeroAnalysis
     );
     let valid = match (gate, timing) {
-        (GateId::RustTypecheck, Some(timing)) => {
+        (GateId::RustTypecheck | GateId::PythonTypecheck, Some(timing)) => {
             timing.observation_bound_ms > 0
                 && timing.elapsed_ms <= timing.observation_bound_ms
                 && !matches!(
@@ -949,7 +949,7 @@ fn validate_timing(
                         | ArmOutcome::Excluded
                 )
         }
-        (GateId::RustTypecheck, None) => !invoked,
+        (GateId::RustTypecheck | GateId::PythonTypecheck, None) => !invoked,
         (_, None) => true,
         (_, Some(_)) => false,
     };
@@ -958,8 +958,9 @@ fn validate_timing(
     } else {
         Err(ToolchainError::InvalidTiming {
             gate,
-            evidence: "only an invoked rust-typecheck carries elapsed time within its bound"
-                .to_owned(),
+            evidence:
+                "only an invoked Rust or Python typecheck carries elapsed time within its bound"
+                    .to_owned(),
         })
     }
 }
