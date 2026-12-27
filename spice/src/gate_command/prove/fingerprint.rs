@@ -9,6 +9,66 @@ struct FingerprintEnvironments {
     cargo: Option<Digest>,
 }
 
+pub(super) struct Lookup {
+    pub(super) authority: ActionFingerprintAuthority,
+    versioned: Vec<gate::ToolEvidence>,
+}
+
+impl Lookup {
+    pub(super) fn verify_tools(
+        &self,
+        gate_id: GateId,
+        prepared: &[gate::ToolEvidence],
+    ) -> Result<(), ProveFailure> {
+        verify_versioned_tools(gate_id, &self.versioned, prepared)
+    }
+
+    pub(super) fn publish(
+        self,
+        store: &EvidenceStore,
+        staged: &StagedActionSelection,
+        actions: Vec<gate::ReceiptExpectation>,
+    ) -> Result<(), ProveFailure> {
+        let manifest = ActionFingerprintManifest::new(ActionFingerprintManifestFields {
+            authority: self.authority,
+            selection: staged.selection().clone(),
+            cargo_tests: staged.cargo_tests(),
+            actions,
+        })
+        .map_err(ProveFailure::store)?;
+        store
+            .publish_action_fingerprints(&manifest)
+            .map_err(ProveFailure::store)?;
+        Ok(())
+    }
+}
+
+pub(super) fn verify_versioned_tools(
+    gate_id: GateId,
+    lookup: &[gate::ToolEvidence],
+    prepared: &[gate::ToolEvidence],
+) -> Result<(), ProveFailure> {
+    if !prepared.is_empty()
+        && gate::TOOLCHAIN_ARMS
+            .iter()
+            .find(|arm| arm.id() == gate_id)
+            .is_some_and(|arm| {
+                arm.tools().iter().zip(prepared).any(|(requirement, tool)| {
+                    requirement.selection() == gate::ToolSelection::PathVersion
+                        && !lookup.contains(tool)
+                })
+            })
+    {
+        return Err(ProveFailure::refusal(
+            "gate::prove-tool-moved",
+            format!(
+                "{gate_id} tool authority changed between fingerprint lookup and action preparation"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) type PreparedActions = (
     Vec<ProveActionReport>,
     Vec<PreparedAction>,
@@ -21,18 +81,18 @@ pub(super) enum ActionResolution {
     Planned(PreparedActions),
 }
 
-pub(super) fn authority(
+fn authority(
     repository: &Repository,
     anchor: &spice::gate::PreparedArm<'_>,
     context: &gate::BatteryContext,
     candidate_tree: &str,
     policy: Digest,
     gate_set: Digest,
-) -> Result<ActionFingerprintAuthority, ProveFailure> {
+) -> Result<Lookup, ProveFailure> {
     let (_, gate_environment) = environment(&normalized_action_environment(
         anchor.compiler_environment(),
     ))?;
-    let proof_tools = anchor.proof_tool_authority().map_err(ProveFailure::run)?;
+    let (proof_tools, versioned) = anchor.proof_tool_authority().map_err(ProveFailure::run)?;
     let tools = digest_encoded(Domain::GateTool, &(context.tools(), &proof_tools))?;
     let needs_cargo =
         anchor.root().join("Cargo.toml").is_file() && anchor.root().join("Cargo.lock").is_file();
@@ -72,7 +132,7 @@ pub(super) fn authority(
         cargo: cargo_environment,
     };
     let environment = digest_encoded(Domain::GateConfiguration, &environments)?;
-    ActionFingerprintAuthority::new(ActionFingerprintAuthorityFields {
+    let authority = ActionFingerprintAuthority::new(ActionFingerprintAuthorityFields {
         candidate_tree: candidate_tree.to_owned(),
         baseline: anchor
             .staged_authority()
@@ -84,14 +144,18 @@ pub(super) fn authority(
         environment,
         cargo_source,
     })
-    .map_err(ProveFailure::store)
+    .map_err(ProveFailure::store)?;
+    Ok(Lookup {
+        authority,
+        versioned,
+    })
 }
 
 pub(super) fn current_authority(
     repository: &Repository,
     anchor: &spice::gate::PreparedArm<'_>,
     candidate_tree: &spice::gate::CandidateTree,
-) -> Result<ActionFingerprintAuthority, ProveFailure> {
+) -> Result<Lookup, ProveFailure> {
     let context = anchor.context().map_err(ProveFailure::run)?;
     let policy = context.policy().clone();
     let gate_set = gate::canonical_gate_set_digest()
@@ -122,6 +186,7 @@ pub(super) fn admission_authority(
         policy,
         gate_set,
     )
+    .map(|lookup| lookup.authority)
 }
 
 #[cfg(test)]

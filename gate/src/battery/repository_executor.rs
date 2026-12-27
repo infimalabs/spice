@@ -444,7 +444,7 @@ impl<'trace> RepositoryExecutor<'trace> {
     pub(super) fn proof_tool_authority(
         &self,
         compiler_environment: &[(OsString, OsString)],
-    ) -> Result<Digest, BatteryError> {
+    ) -> Result<(Digest, Vec<crate::ToolEvidence>), BatteryError> {
         let source = ToolchainSource::capture_with_baselines(
             &self.tree,
             self.rim.clone(),

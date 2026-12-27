@@ -164,9 +164,9 @@ fn executable_authority_moves_with_exact_bytes_without_launching() {
     fixture.write("index.html", "<link data-trunk rel=rust href=Cargo.toml>");
     fixture.program("trunk", b"first executable authority");
     let source = fixture.source(&[]);
-    let before = toolchain_executable_authority(&source, &bounds()).unwrap();
+    let (before, _) = toolchain_executable_authority(&source, &bounds()).unwrap();
     fixture.program("trunk", b"second and longer executable authority");
-    let after = toolchain_executable_authority(&source, &bounds()).unwrap();
+    let (after, _) = toolchain_executable_authority(&source, &bounds()).unwrap();
 
     assert_ne!(before, after);
 }
@@ -181,6 +181,7 @@ fn python_proof_authority_moves_when_the_same_launcher_reports_a_new_version() {
     let authority = |reported: &str| {
         toolchain_executable_authority_with(&source, &bounds(), &|_, _| Ok(reported.to_owned()))
             .expect("identify Python proof authority")
+            .0
     };
 
     assert_ne!(

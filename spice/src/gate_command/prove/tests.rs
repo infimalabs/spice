@@ -63,6 +63,35 @@ fn a_complete_fingerprint_resolves_without_entering_planning() {
 }
 
 #[test]
+fn python_fingerprint_refuses_a_different_prepared_analyzer() {
+    let evidence = |version: &str, bytes: &[u8]| gate::ToolEvidence::Identified {
+        name: "pyright".to_owned(),
+        requested_program: "pyright".to_owned(),
+        resolved_program: "/project/bin/pyright".to_owned(),
+        version: version.to_owned(),
+        digest: Digest::compute(Domain::GateTool, bytes).to_string(),
+    };
+    let stable = evidence("pyright 1.1.411", b"launcher");
+    let lookup = std::slice::from_ref(&stable);
+    let verify = |prepared: &[gate::ToolEvidence]| {
+        fingerprint::verify_versioned_tools(GateId::PythonTypecheck, lookup, prepared)
+    };
+    assert!(verify(lookup).is_ok());
+    for moved in [
+        evidence("pyright 1.1.412", b"launcher"),
+        evidence("pyright 1.1.411", b"replaced launcher"),
+        gate::ToolEvidence::Missing {
+            name: "pyright".to_owned(),
+            requested_program: "pyright".to_owned(),
+        },
+    ] {
+        let error = verify(std::slice::from_ref(&moved))
+            .expect_err("stale lookup must not bind the prepared action");
+        assert_eq!(error.reason(), "gate::prove-tool-moved");
+    }
+}
+
+#[test]
 fn cargo_selectors_are_explicit_and_keep_canonical_report_order() {
     assert!(cargo_request(Request {
         action: Some("rust-typecheck"),

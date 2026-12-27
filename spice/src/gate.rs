@@ -140,8 +140,8 @@ impl PreparedArm<'_> {
             .map_err(|error| RunError::refusal("gate::tool-authority-refused", error))
     }
 
-    /// Complete executable-file authority used by proof fingerprint lookup.
-    pub fn proof_tool_authority(&self) -> Result<Digest, RunError> {
+    /// Executable-file authority and versioned observations used by fingerprint lookup.
+    pub fn proof_tool_authority(&self) -> Result<(Digest, Vec<::gate::ToolEvidence>), RunError> {
         self.capture
             .proof_tool_authority(&self.compiler_environment)
             .map_err(|error| RunError::refusal("gate::tool-authority-refused", error))
