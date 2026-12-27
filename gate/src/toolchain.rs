@@ -141,6 +141,9 @@ pub enum MeasurementEngine {
 pub enum ToolSelection {
     /// Resolved on the rim search path and admitted only at this exact probe output.
     Exact(&'static str),
+    /// Resolved on the rim search path; its reported version participates in
+    /// proof lookup without requiring a particular release.
+    PathVersion,
     /// The toolchain-owned executable that `rustup which --toolchain` names for
     /// the channel the selected tree's `rust-toolchain.toml` declares.
     RepositoryRustToolchain,
@@ -186,7 +189,7 @@ impl ToolRequirement {
     pub const fn exact_version(self) -> Option<&'static str> {
         match self.selection {
             ToolSelection::Exact(version) => Some(version),
-            ToolSelection::RepositoryRustToolchain => None,
+            ToolSelection::PathVersion | ToolSelection::RepositoryRustToolchain => None,
         }
     }
 
@@ -1355,10 +1358,8 @@ fn identified_version(evidence: &ToolEvidence) -> Option<&str> {
 
 /// Whether identified evidence satisfies the declaration's version authority.
 ///
-/// A repository Rust toolchain declaration admits whatever version the
-/// toolchain-owned executable printed, because the selected tree's
-/// `rust-toolchain.toml` chose that executable. Missing and unprobed evidence
-/// is handled separately by the outcome validator.
+/// An unpinned declaration admits the version its chosen executable printed.
+/// Missing and unprobed evidence is handled separately by the outcome validator.
 fn identified_version_matches(evidence: &ToolEvidence, requirement: &ToolRequirement) -> bool {
     identified_version(evidence).is_none_or(|version| {
         requirement

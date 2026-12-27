@@ -27,6 +27,11 @@ unaffected entry does not block those checks. Plain HTML does not require
 Trunk. The packaged web check refuses to run hooks or install Node packages;
 those commands need a separately trusted verifier.
 
+For Python type checks, put the project's `pyright` on `PATH`. Spice does not
+pin a Pyright release; it records the resolved executable, its bytes, and its
+reported version. Changing the bytes or version invalidates the old proof.
+A missing or unusable analyzer, a failed analysis, or malformed output refuses.
+
 The battery manifest's canonical order owns report order. Independent arms may
 run concurrently; scheduling never changes evidence identity or order. A
 compiler failure without parsed findings keeps its bounded captured output in

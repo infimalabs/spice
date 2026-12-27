@@ -171,6 +171,24 @@ fn executable_authority_moves_with_exact_bytes_without_launching() {
     assert_ne!(before, after);
 }
 
+#[test]
+fn python_proof_authority_moves_when_the_same_launcher_reports_a_new_version() {
+    let mut fixture = Fixture::new("gate-pyright-version-authority");
+    fixture.write("pyproject.toml", "[tool.pyright]\n");
+    fixture.write("src/subject.py", "value: int = 1\n");
+    fixture.program("pyright", b"unchanged Pyright launcher");
+    let source = fixture.source(&["src/subject.py"]);
+    let authority = |reported: &str| {
+        toolchain_executable_authority_with(&source, &bounds(), &|_, _| Ok(reported.to_owned()))
+            .expect("identify Python proof authority")
+    };
+
+    assert_ne!(
+        authority("pyright 1.1.411\n"),
+        authority("pyright 1.1.412\n")
+    );
+}
+
 /// A Rust tree that declares no toolchain refuses its Rust arms with the exact
 /// reason, rather than measuring whatever proxy or default the host supplies.
 #[test]

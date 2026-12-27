@@ -845,7 +845,7 @@ pub(crate) fn tool_search_path<P: AsRef<Path>>(
 }
 
 /// Whether the selected tree satisfies the Python declaration's applicability.
-fn python_sources(root: &Path, analysis_paths: &[String]) -> Result<bool, String> {
+pub(super) fn python_sources(root: &Path, analysis_paths: &[String]) -> Result<bool, String> {
     if !root.join("pyproject.toml").is_file() {
         return Ok(false);
     }

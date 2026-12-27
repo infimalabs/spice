@@ -434,16 +434,24 @@ pub(crate) fn acquire_toolchain_arm_tools(
     Ok(tools)
 }
 
-/// Digest the complete executable-file closure used by reusable toolchain arms.
+/// Digest the executable-file closure used by reusable toolchain arms.
 ///
-/// Unlike the arm probe this runs no version probe, so a warm fingerprint lookup
-/// can reject stale tool bytes without paying action-planning cost. Repository
-/// Rust programs are the toolchain-owned files rustup names for the selected
-/// tree's channel, so an in-place toolchain update moves this authority even
-/// though the rustup proxies on the search path did not change.
+/// Only unpinned PATH tools also need their reported version before lookup: a
+/// launcher can dispatch to a different version without changing its own bytes.
+/// Repository Rust tools name their toolchain-owned files, not rustup proxies.
 pub(crate) fn toolchain_executable_authority(
     source: &ToolchainSource<'_>,
     bounds: &Bounds,
+) -> Result<Digest, String> {
+    toolchain_executable_authority_with(source, bounds, &|program, arguments| {
+        version_output(program, arguments, source.root, bounds)
+    })
+}
+
+fn toolchain_executable_authority_with(
+    source: &ToolchainSource<'_>,
+    bounds: &Bounds,
+    version: VersionProbe<'_>,
 ) -> Result<Digest, String> {
     let mut requirements = TOOLCHAIN_ARMS
         .into_iter()
@@ -456,13 +464,16 @@ pub(crate) fn toolchain_executable_authority(
     if !crate::trunk::discover(source.root(), source.paths).is_ok_and(|apps| !apps.is_empty()) {
         requirements.retain(|requirement| requirement.program != "trunk");
     }
+    if !analyze::python_sources(source.root(), source.paths)? {
+        requirements.retain(|requirement| requirement.selection != ToolSelection::PathVersion);
+    }
     requirements.sort_unstable_by_key(|requirement| (requirement.name, requirement.program));
     requirements.dedup_by_key(|requirement| (requirement.name, requirement.program));
     let records = requirements
         .into_iter()
         .map(|requirement| {
             let resolved = match requirement.selection {
-                ToolSelection::Exact(_) => resolve(
+                ToolSelection::Exact(_) | ToolSelection::PathVersion => resolve(
                     requirement.program,
                     source.rim().directory(),
                     source.rim().search_path(),
@@ -471,7 +482,24 @@ pub(crate) fn toolchain_executable_authority(
                     source.rust_program(requirement.program, bounds).ok()
                 }
             };
-            executable_authority_record(requirement.name, requirement.program, resolved)
+            let record = executable_authority_record(
+                requirement.name,
+                requirement.program,
+                resolved.as_deref(),
+            )?;
+            let observed = if requirement.selection == ToolSelection::PathVersion
+                && record
+                    .2
+                    .as_ref()
+                    .is_some_and(|(_, _, executable)| *executable)
+            {
+                resolved
+                    .as_deref()
+                    .map(|program| version(program, requirement.version_argv))
+            } else {
+                None
+            };
+            Ok((record, observed))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let git =
@@ -517,19 +545,19 @@ static EXECUTABLE_DIGEST_CACHE: LazyLock<Mutex<ExecutableDigestCache>> =
 fn executable_authority_record<'a>(
     name: &'a str,
     program: &'a str,
-    resolved: Option<PathBuf>,
+    resolved: Option<&Path>,
 ) -> Result<ExecutableAuthorityRecord<'a>, String> {
     let Some(resolved) = resolved else {
         return Ok((name, program, None));
     };
-    let metadata = fs::metadata(&resolved)
+    let metadata = fs::metadata(resolved)
         .map_err(|error| format!("inspect proof tool {}: {error}", resolved.display()))?;
     let stamp = executable_stamp(&metadata);
     #[cfg(unix)]
     if let Some((_, digest, executable)) = EXECUTABLE_DIGEST_CACHE
         .lock()
         .expect("executable digest cache is not poisoned")
-        .get(&resolved)
+        .get(resolved)
         .filter(|(cached, _, _)| cached == &stamp)
     {
         return Ok((
@@ -542,9 +570,9 @@ fn executable_authority_record<'a>(
             )),
         ));
     }
-    let bytes = fs::read(&resolved)
+    let bytes = fs::read(resolved)
         .map_err(|error| format!("read proof tool {}: {error}", resolved.display()))?;
-    let observed = fs::metadata(&resolved)
+    let observed = fs::metadata(resolved)
         .map_err(|error| format!("inspect proof tool {}: {error}", resolved.display()))?;
     let observed_stamp = executable_stamp(&observed);
     if observed_stamp != stamp {
@@ -553,13 +581,13 @@ fn executable_authority_record<'a>(
             resolved.display(),
         ));
     }
-    let executable = is_executable(&resolved, &observed);
+    let executable = is_executable(resolved, &observed);
     let digest = Digest::compute(Domain::GateTool, &bytes);
     #[cfg(unix)]
     EXECUTABLE_DIGEST_CACHE
         .lock()
         .expect("executable digest cache is not poisoned")
-        .insert(resolved.clone(), (stamp, digest.clone(), executable));
+        .insert(resolved.to_owned(), (stamp, digest.clone(), executable));
     Ok((
         name,
         program,
@@ -1052,7 +1080,9 @@ fn probe(
     let version: VersionProbe<'_> =
         &|program, arguments| version_output(program, arguments, source.root, bounds);
     match requirement.selection {
-        ToolSelection::Exact(_) => probe_with(requirement, source, read_program, version),
+        ToolSelection::Exact(_) | ToolSelection::PathVersion => {
+            probe_with(requirement, source, read_program, version)
+        }
         ToolSelection::RepositoryRustToolchain => {
             match source.rust_program(requirement.program, bounds) {
                 Ok(resolved) => probe_resolved_with(
