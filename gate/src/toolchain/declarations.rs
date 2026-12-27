@@ -191,7 +191,8 @@ const APP_TOOLS: &[ToolRequirement] = &[
 const PYRIGHT_TOOLS: &[ToolRequirement] = &[ToolRequirement {
     name: "pyright",
     program: "pyright",
-    version_argv: &["--version"],
+    // Pyright's plain version command can append an update notice to stdout.
+    version_argv: &["--version", "--outputjson"],
     selection: ToolSelection::Exact("pyright 1.1.411"),
     role: "Python type analyzer",
 }];
