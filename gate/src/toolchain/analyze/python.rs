@@ -284,7 +284,7 @@ mod tests {
                 name: "pyright".to_owned(),
                 requested_program: "pyright".to_owned(),
                 resolved_program: "/venv/bin/pyright".to_owned(),
-                version: "pyright 1.1.411\n".to_owned(),
+                version: "pyright 1.1.412\n".to_owned(),
                 digest: Digest::compute(Domain::GateTool, b"test Pyright launcher").to_string(),
             }],
             findings: Vec::new(),
