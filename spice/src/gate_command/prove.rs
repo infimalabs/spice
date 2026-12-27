@@ -587,14 +587,15 @@ fn prove_leased(
             &store,
             &candidate_tree,
             &anchor,
-            fingerprint
+            &fingerprint
                 .as_ref()
-                .expect("inspection always derives fingerprint authority"),
+                .expect("inspection always derives fingerprint authority")
+                .authority,
             snapshot,
         );
     }
-    let staged = if let Some(authority) = fingerprint.as_ref() {
-        match fingerprint::lookup_complete(&store, authority) {
+    let staged = if let Some(lookup) = fingerprint.as_ref() {
+        match fingerprint::lookup_complete(&store, &lookup.authority) {
             Ok(Some(mut actions)) => {
                 validate_source(repository, ambient, &anchor, &candidate_tree)?;
                 anchor.reject_state().map_err(ProveFailure::run)?;
@@ -613,7 +614,7 @@ fn prove_leased(
             }
         }
         match store
-            .lookup_action_fingerprints(authority)
+            .lookup_action_fingerprints(&lookup.authority)
             .map_err(ProveFailure::store)
         {
             Ok(Some(manifest)) => spice::change_gate::restore_staged_actions(
@@ -633,28 +634,21 @@ fn prove_leased(
         spice::change_gate::prepare_staged_actions_from_anchor(ambient, anchor)
             .map_err(ProveFailure::selection)?
     };
-    let (mut actions, pending, expectations) =
-        match prepare_actions(&staged, &store, request, repository.worktree_root()) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                let _ = staged.reject_state();
-                return Err(error);
-            }
-        };
-    if let Some(authority) = fingerprint.as_ref()
-        && let Err(error) = ActionFingerprintManifest::new(ActionFingerprintManifestFields {
-            authority: authority.clone(),
-            selection: staged.selection().clone(),
-            cargo_tests: staged.cargo_tests(),
-            actions: expectations.clone(),
-        })
-        .map_err(ProveFailure::store)
-        .and_then(|manifest| {
-            store
-                .publish_action_fingerprints(&manifest)
-                .map(|_| ())
-                .map_err(ProveFailure::store)
-        })
+    let (mut actions, pending, expectations) = match prepare_actions(
+        &staged,
+        &store,
+        request,
+        repository.worktree_root(),
+        fingerprint.as_ref(),
+    ) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            let _ = staged.reject_state();
+            return Err(error);
+        }
+    };
+    if let Some(lookup) = fingerprint
+        && let Err(error) = lookup.publish(&store, &staged, expectations)
     {
         let _ = staged.reject_state();
         return Err(error);
@@ -805,8 +799,9 @@ fn prepare_actions(
     store: &EvidenceStore,
     request: Request<'_>,
     writable_root: &Path,
+    fingerprint: Option<&fingerprint::Lookup>,
 ) -> Result<PreparedActions, ProveFailure> {
-    let prepared_actions = prepare_action_authorities(staged, request, writable_root)?;
+    let prepared_actions = prepare_action_authorities(staged, request, writable_root, fingerprint)?;
     let mut expectations = prepared_actions
         .iter()
         .map(PreparedAction::expectation)
@@ -839,6 +834,7 @@ fn prepare_action_authorities(
     staged: &StagedActionSelection,
     request: Request<'_>,
     writable_root: &Path,
+    fingerprint: Option<&fingerprint::Lookup>,
 ) -> Result<Vec<PreparedAction>, ProveFailure> {
     let requested = requested_actions(staged.selection(), request)?;
     let manifest = BatteryManifest::canonical()
@@ -858,6 +854,7 @@ fn prepare_action_authorities(
             baseline.as_deref(),
             gate_id,
             writable_root,
+            fingerprint,
         )?);
     }
 

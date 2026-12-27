@@ -143,11 +143,11 @@ impl<'trace> BatteryCapture<'trace> {
         self.executor.action_tools(gate_id, compiler_environment)
     }
 
-    /// Cheap complete executable-file authority for reusable action lookup.
+    /// Executable-file authority and versioned observations for reusable action lookup.
     pub fn proof_tool_authority(
         &self,
         compiler_environment: &[(OsString, OsString)],
-    ) -> Result<Digest, BatteryError> {
+    ) -> Result<(Digest, Vec<crate::ToolEvidence>), BatteryError> {
         self.executor.proof_tool_authority(compiler_environment)
     }
 

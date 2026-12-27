@@ -9,6 +9,7 @@ pub(super) fn prepare(
     baseline: Option<&str>,
     gate_id: GateId,
     writable_root: &Path,
+    fingerprint: Option<&fingerprint::Lookup>,
 ) -> Result<PreparedAction, ProveFailure> {
     let mut arm = staged
         .anchor()
@@ -34,6 +35,9 @@ pub(super) fn prepare(
         None
     };
     let (tools, action_tool_evidence, tool_authority) = tools::prepare(&arm, &context)?;
+    if let Some(lookup) = fingerprint {
+        lookup.verify_tools(gate_id, &action_tool_evidence)?;
+    }
     let app_base = (gate_id == GateId::AppWebTypecheck)
         .then(|| {
             staged
