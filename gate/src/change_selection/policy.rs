@@ -73,6 +73,8 @@ pub struct ChangeSelectionPolicy {
     web_inputs: BTreeSet<String>,
     generated_paths: Vec<String>,
     test_paths: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    repo_shape_tests: Option<Vec<crate::policy::PathPattern>>,
 }
 
 impl ChangeSelectionPolicy {
@@ -121,6 +123,11 @@ impl ChangeSelectionPolicy {
             web_inputs: BTreeSet::new(),
             generated_paths: selectors("policy.generated_paths", inputs.generated_paths)?,
             test_paths: selectors("policy.test_paths", inputs.test_paths)?,
+            #[cfg(not(target_arch = "wasm32"))]
+            repo_shape_tests: Some(
+                crate::core::shape::test_patterns(inputs.test_paths, None)
+                    .map_err(|error| ChangeSelectionError::new(error.to_string()))?,
+            ),
         })
     }
 
@@ -137,6 +144,20 @@ impl ChangeSelectionPolicy {
             })
             .cloned()
             .collect();
+        self
+    }
+
+    /// Use pytest's test roots from the retained tree unless tracked policy
+    /// already names them. Unreadable shape inputs are left to the shape arm.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_repo_shape_inputs(mut self, root: &Path) -> Self {
+        if self.python_project() && self.test_paths.is_empty() {
+            use crate::core::shape::{pyproject, test_patterns};
+            self.repo_shape_tests = pyproject(root)
+                .and_then(|document| test_patterns(&[], Some(&document)))
+                .ok();
+        }
         self
     }
 
@@ -324,21 +345,7 @@ impl ChangeSelectionPolicy {
             "txt" | "rst" => {
                 gates.insert(GateId::Taste);
             }
-            "py" | "pyi" => {
-                if self.python_project() {
-                    gates.insert(GateId::PythonTypecheck);
-                }
-                if self.python_source(path) {
-                    gates.extend(PYTHON_HYGIENE);
-                    if self.python_project() {
-                        gates.insert(GateId::RepoShape);
-                    }
-                }
-                if self.test_source(path) {
-                    gates.insert(GateId::AssertionFreeTests);
-                }
-                gates.extend([GateId::EnvPolicy, GateId::EnvNameLedger]);
-            }
+            "py" | "pyi" => self.extend_python_gates(path, gates),
             "cs" => {
                 gates.extend([
                     GateId::CsharpUnusedCandidates,
@@ -413,6 +420,33 @@ impl ChangeSelectionPolicy {
             }
             _ => {}
         }
+    }
+
+    fn extend_python_gates(&self, path: &str, gates: &mut BTreeSet<GateId>) {
+        let project = self.python_project();
+        let package_source = self.python_source(path);
+        if project {
+            gates.insert(GateId::PythonTypecheck);
+        }
+        if package_source {
+            gates.extend(PYTHON_HYGIENE);
+        }
+        if project && package_source {
+            gates.insert(GateId::RepoShape);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if (project || !self.package_roots.is_empty())
+            && self
+                .repo_shape_tests
+                .as_ref()
+                .is_none_or(|roots| roots.iter().any(|root| root.matches_ancestor(path)))
+        {
+            gates.insert(GateId::RepoShape);
+        }
+        if self.test_source(path) {
+            gates.insert(GateId::AssertionFreeTests);
+        }
+        gates.extend([GateId::EnvPolicy, GateId::EnvNameLedger]);
     }
 
     fn python_source(&self, path: &str) -> bool {
@@ -882,6 +916,63 @@ mod tests {
             .expect("Cargo member with a target outside checkout");
         assert!(gates.contains(&GateId::RustTypecheck));
         assert!(policy.gates_for_path("unregistered/Cargo.toml").is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn python_test_changes_select_shape_by_the_scanned_test_roots() {
+        let tree = crate::test_repository::Fixture::repository("shape-test-selection");
+        let tracked = [
+            "pyproject.toml",
+            "src/sample/feature.py",
+            "docs/results.md",
+            "suites/measured/nested/test_common_law.py",
+            "pytest/test_common_law.py",
+            "tests/test_common_law.py",
+            "tools/test_common_law.py",
+            "suites/measured/generated/test_common_law.py",
+            "suites/measured/nested/helper.js",
+        ]
+        .map(str::to_owned);
+        let metadata = "[tool.pytest.ini_options]\ntestpaths = [\"pytest\"]\n";
+        for (declared, pyproject, selected) in [
+            (Some("suites/*"), metadata, 3),
+            (None, metadata, 4),
+            (None, "[tool.pytest.ini_options]\n", 5),
+        ] {
+            tree.write("pyproject.toml", pyproject);
+            let test_paths = declared.map(str::to_owned);
+            let policy = ChangeSelectionPolicy::new(ChangeSelectionPolicyInputs {
+                tracked_sources: &tracked,
+                policy_authorities: &[],
+                configured: false,
+                rules: &rules(),
+                file_shape_suffixes: None,
+                complexity_suffixes: None,
+                magic_suffixes: None,
+                package_roots: &["src/sample".to_owned()],
+                cargo_member_manifests: &[],
+                declared_rust_sources: &[],
+                generated_paths: &["suites/measured/generated".to_owned()],
+                test_paths: test_paths.as_slice(),
+            })
+            .expect("compile Python selector")
+            .with_repo_shape_inputs(tree.path());
+            for (index, path) in tracked.iter().enumerate().skip(3) {
+                let report = crate::select_change_gates(
+                    wire::Digest::compute(wire::Domain::GateTree, b"staged test and docs"),
+                    &[tracked[2].clone(), path.clone()],
+                    &policy,
+                )
+                .expect("select test-only change");
+                assert_eq!(
+                    report.gate_ids().contains(&GateId::RepoShape),
+                    index == selected,
+                    "{path} with declared {declared:?} and pytest metadata {pyproject:?}",
+                );
+                assert!(!report.gate_ids().contains(&GateId::PythonUnused));
+            }
+        }
     }
 
     fn rules() -> crate::policy::Policy {

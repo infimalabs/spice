@@ -52,7 +52,7 @@ pub(super) fn repo_shape(
     let pyproject = pyproject(source.root())?;
     let boundary = boundary_pattern(policy)?;
     let generated = compile_patterns("policy.generated_paths", policy.generated_paths())?;
-    let tests = test_patterns(policy, &pyproject)?;
+    let tests = test_patterns(policy.test_paths(), Some(&pyproject))?;
     let declared = declared_roots(policy, &pyproject, &tree)?;
     if declared.is_empty() {
         return Ok(CoreObservation::Skipped {
@@ -112,7 +112,7 @@ pub(super) fn repo_shape(
 /// # Errors
 ///
 /// Returns the read or decode failure of a present `pyproject.toml`.
-fn pyproject(root: &Path) -> Result<Value, CoreInputError> {
+pub(crate) fn pyproject(root: &Path) -> Result<Value, CoreInputError> {
     let path = root.join(PYPROJECT);
     if !path.is_file() {
         return Ok(Value::Table(toml::Table::new()));
@@ -171,14 +171,14 @@ fn boundary_pattern(policy: &ShapePolicy) -> Result<Regex, CoreInputError> {
 /// Tracked policy wins; pytest's own configuration answers next, because a
 /// repository that already told pytest where its tests live has told this arm
 /// too; `tests` is the last resort rather than the only answer.
-fn test_patterns(
-    policy: &ShapePolicy,
-    pyproject: &Value,
+pub(crate) fn test_patterns(
+    tracked: &[String],
+    pyproject: Option<&Value>,
 ) -> Result<Vec<PathPattern>, CoreInputError> {
-    if !policy.test_paths().is_empty() {
-        return compile_patterns("policy.test_paths", policy.test_paths());
+    if !tracked.is_empty() {
+        return compile_patterns("policy.test_paths", tracked);
     }
-    let configured = pytest_testpaths(pyproject);
+    let configured = pyproject.map(pytest_testpaths).unwrap_or_default();
     if !configured.is_empty() {
         return compile_patterns(
             "pyproject.toml:tool.pytest.ini_options.testpaths",

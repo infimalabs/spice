@@ -48,7 +48,8 @@ pub(super) fn packaged_policy(
         generated_paths: policy.generated_paths(),
         test_paths: policy.test_paths(),
     })
-    .map_err(|error| ChangeGateError::refusal("change-selection-policy-refused", error))?;
+    .map_err(|error| ChangeGateError::refusal("change-selection-policy-refused", error))?
+    .with_repo_shape_inputs(root);
     Ok(PackagedPolicy {
         selection,
         test_engines: policy.test_engines().to_vec(),
