@@ -15,7 +15,7 @@ mod configuration_inventory;
 mod declaration;
 mod evaluate;
 #[cfg(not(target_arch = "wasm32"))]
-mod shape;
+pub(crate) mod shape;
 
 use std::error::Error;
 use std::fmt;

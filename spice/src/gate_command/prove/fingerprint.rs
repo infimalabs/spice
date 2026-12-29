@@ -2,6 +2,10 @@
 
 use super::*;
 
+// Old selection manifests did not require repo-shape for Python test roots.
+// Advance the plan identity without changing reusable individual action keys.
+const SELECTION_GENERATION: u64 = 2;
+
 #[derive(Serialize)]
 #[serde(deny_unknown_fields)]
 struct FingerprintEnvironments {
@@ -103,6 +107,7 @@ fn authority(
         &(
             tools,
             RUNNER_VERSION,
+            SELECTION_GENERATION,
             gate::MAGIC_RENAME_INPUT,
             needs_cargo.then_some((
                 cargo::RUNNER,

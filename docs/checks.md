@@ -31,6 +31,8 @@ For Python type checks, put the project's `pyright` on `PATH`. Spice does not
 pin a Pyright release; it records the resolved executable, its bytes, and its
 reported version. Changing the bytes or version invalidates the old proof.
 A missing or unusable analyzer, a failed analysis, or malformed output refuses.
+Test-only Python changes under a scanned test root also select `repo-shape`,
+so an invalid test module name is reported before the commit.
 
 The battery manifest's canonical order owns report order. Independent arms may
 run concurrently; scheduling never changes evidence identity or order. A
