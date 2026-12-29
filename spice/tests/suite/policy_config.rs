@@ -128,7 +128,7 @@ fn every_policy_shape_round_trips_without_losing_order_or_templates() {
     assert_eq!(decoded.vendor().omp().auto_compact_window_tokens(), 250_000);
     assert_eq!(
         decoded.vendor().omp().auto_compact_threshold_tokens(),
-        212_500
+        233_616
     );
 
     let rendered = toml::to_string_pretty(&decoded).expect("the typed policy renders as TOML");
@@ -146,26 +146,26 @@ fn omp_window_defaults_to_the_boundary_of_the_provider_its_model_reaches() {
     );
     assert_eq!(
         openai.vendor().omp().auto_compact_threshold_tokens(),
-        231_200
+        255_616
     );
     let pinned =
         decode("[vendor.omp]\nmodel = \"gpt-5.6-sol\"\nauto_compact_window_tokens = 200000\n")
             .expect("a named window is valid");
     assert_eq!(
         pinned.vendor().omp().auto_compact_threshold_tokens(),
-        170_000
+        183_616
     );
     let anthropic = decode("[vendor.omp]\nmodel = \"anthropic/claude-sonnet-5\"\n")
         .expect("an Anthropic model selection is valid");
     assert_eq!(
         anthropic.vendor().omp().auto_compact_threshold_tokens(),
-        231_200
+        255_616
     );
     let haiku =
         decode("[vendor.omp]\nmodel = \"claude-haiku-4-5\"\n").expect("a Haiku selection is valid");
     assert_eq!(
         haiku.vendor().omp().auto_compact_threshold_tokens(),
-        187_000
+        203_616
     );
 }
 
