@@ -21,17 +21,15 @@ const CLAUDE_HAIKU_CONTEXT_TOKENS: u64 = 200_000;
 /// 166,418 and 175,600 tokens.
 const CLAUDE_LEAST_SHORTFALL_TOKENS: u64 = 20_000;
 /// The window oh-my-pi is asked to compact against for a Claude Haiku, or
-/// for a spelling that names no model spice knows: what a 200,000-token
-/// window tolerates, since omp clamps a threshold beneath the model's window
-/// and past that compacts only once a request has overflowed.
+/// for a spelling that names no model Spice knows. OMP applies its own budget
+/// if the resulting trigger reaches or exceeds the model's actual window.
 pub const DEFAULT_OMP_AUTO_COMPACT_WINDOW_TOKENS: u64 =
     CLAUDE_HAIKU_CONTEXT_TOKENS + CLAUDE_LEAST_SHORTFALL_TOKENS;
 /// The window oh-my-pi is asked to compact against for a million-token
 /// model, OpenAI's or Anthropic's: OpenAI's boundary, the window omp's own
 /// registry declares for the Codex-served GPT models whose long-context
-/// price it does know, so a Claude compacts where a GPT does. Left to itself
-/// omp compacts against the model's full window, 850,000 tokens into a
-/// million-token model.
+/// price it does know, so a Claude compacts where a GPT does. Without the fixed
+/// trigger, OMP derives one from its own model window and policy.
 pub const DEFAULT_OMP_LONG_CONTEXT_AUTO_COMPACT_WINDOW_TOKENS: u64 = OPENAI_LONG_CONTEXT_TOKENS;
 /// Provider prefixes omp resolves ahead of the slash in a `provider/model`
 /// spelling, and bare model families it matches fuzzily, that reach OpenAI.
@@ -42,9 +40,9 @@ const OMP_OPENAI_FAMILIES: [&str; 2] = ["gpt", "codex"];
 const OMP_ANTHROPIC_PROVIDER: &str = "anthropic";
 const OMP_ANTHROPIC_FAMILIES: [&str; 4] = ["claude", "opus", "sonnet", "fable"];
 const OMP_ANTHROPIC_HAIKU: &str = "haiku";
-/// The share of a window omp holds back for the reply, as omp computes it.
-const OMP_RESERVE_PERCENT: u64 = 15;
-/// The least reserve omp holds back, whatever the window.
+/// The share of the configured window Spice keeps in reserve before compaction.
+const OMP_RESERVE_PERCENT: u64 = 6;
+/// The minimum headroom Spice keeps even when its proportional reserve is lower.
 const OMP_RESERVE_FLOOR_TOKENS: u64 = 16_384;
 
 /// A configured executable spelling.
@@ -194,8 +192,7 @@ impl OmpConfig {
             .unwrap_or_else(|| omp_default_auto_compact_window_tokens(model))
     }
 
-    /// The fixed token limit omp is handed, derived from the window the way
-    /// omp derives its own threshold from a model's window.
+    /// The fixed compaction trigger Spice hands OMP, below the chosen budget.
     #[must_use]
     pub fn auto_compact_threshold_tokens(&self) -> u64 {
         omp_auto_compact_threshold_tokens(self.auto_compact_window_tokens())
@@ -264,8 +261,7 @@ pub fn omp_default_auto_compact_window_tokens(model: &str) -> u64 {
     }
 }
 
-/// Derive the threshold omp would compute for a window of this size: the
-/// window less the larger of its proportional and floor reserves.
+/// Subtract the larger of Spice's proportional reserve and its token floor.
 #[must_use]
 pub const fn omp_auto_compact_threshold_tokens(window: u64) -> u64 {
     let hundreds = window / 100;
@@ -291,16 +287,16 @@ mod tests {
 
     #[test]
     fn omp_threshold_is_the_window_less_the_larger_reserve() {
-        // The floor wins for windows under roughly 109,000 tokens.
-        assert_eq!(omp_auto_compact_threshold_tokens(200_000), 170_000);
-        assert_eq!(omp_auto_compact_threshold_tokens(1_000_000), 850_000);
+        assert_eq!(omp_auto_compact_threshold_tokens(200_000), 183_616);
+        assert_eq!(omp_auto_compact_threshold_tokens(1_000_000), 940_000);
         assert_eq!(omp_auto_compact_threshold_tokens(100_000), 83_616);
         assert_eq!(omp_auto_compact_threshold_tokens(16_385), 1);
         assert_eq!(omp_auto_compact_threshold_tokens(16_384), 0);
         assert_eq!(omp_auto_compact_threshold_tokens(0), 0);
+        let largest = u128::from(u64::MAX);
         assert_eq!(
-            omp_auto_compact_threshold_tokens(u64::MAX),
-            u64::MAX - u64::MAX / 100 * 15 - u64::MAX % 100 * 15 / 100
+            u128::from(omp_auto_compact_threshold_tokens(u64::MAX)),
+            largest - largest * 6 / 100
         );
         assert_eq!(
             omp(16_385)
@@ -311,7 +307,7 @@ mod tests {
         assert!(omp(16_384).is_err());
         assert_eq!(
             OmpConfig::default().auto_compact_threshold_tokens(),
-            231_200
+            255_616
         );
     }
 
@@ -354,15 +350,15 @@ mod tests {
         let sol: OmpConfig = serde_json::from_value(serde_json::json!({"model": "gpt-5.6-sol"}))
             .expect("an OpenAI model admits");
         assert_eq!(sol.auto_compact_window_tokens(), 272_000);
-        assert_eq!(sol.auto_compact_threshold_tokens(), 231_200);
+        assert_eq!(sol.auto_compact_threshold_tokens(), 255_616);
         assert_eq!(
             sol.auto_compact_threshold_tokens_for("claude-haiku-4-5"),
-            187_000,
+            203_616,
             "a seat's own model selection governs its window"
         );
         assert_eq!(
             OmpConfig::default().auto_compact_threshold_tokens_for("gpt-5.6-sol"),
-            231_200
+            255_616
         );
         let pinned: OmpConfig = serde_json::from_value(
             serde_json::json!({"model": "gpt-5.6-sol", "auto_compact_window_tokens": 200_000}),
@@ -371,7 +367,7 @@ mod tests {
         assert_eq!(pinned.auto_compact_window_tokens(), 200_000);
         assert_eq!(
             pinned.auto_compact_threshold_tokens_for("claude-haiku-4-5"),
-            170_000,
+            183_616,
             "a named window wins over every model selection"
         );
         let unset: OmpConfig =
