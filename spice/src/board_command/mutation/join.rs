@@ -185,7 +185,8 @@ fn invited_join(
             .expect("current invitation has a lane sender"),
         control.claim(),
     );
-    if let Err(outcome) = asking.admit(bus, Some(head.body().directive), at) {
+    let recipient = head.body().recipient.lane().expect("current recipient");
+    if let Err(outcome) = asking.admit(bus, recipient, Some(head.body().directive), at) {
         return outcome;
     }
     finish_join(
@@ -292,7 +293,12 @@ fn finish_join(
     );
     prepared.guard(&mut write, &snapshot, command);
     if let Some((head, asking)) = invitation.as_ref() {
-        asking.guard(&mut write, Some(head.body().directive), prepared.at());
+        asking.guard(
+            &mut write,
+            head.body().recipient.lane().expect("current recipient"),
+            Some(head.body().directive),
+            prepared.at(),
+        );
     }
     let (accepted, cause) = match stage_join(
         &mut write,
