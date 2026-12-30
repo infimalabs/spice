@@ -196,21 +196,20 @@ visible context.
 
 ## Browser branding
 
-The tab title and menu use the lowercase brand `spice`, trailing any changing
-state. Once a board snapshot arrives, the title and pepper icon count the
-global execution Work rail while it has open work, otherwise the global Design
-rail, never their sum: `5 tasks - spice` or `1 design - spice`. The badge is
-green for execution and plum for Design, exact through 99, then `99+`; the
-title always retains the exact count. When both rails are empty on a current
-connection, the icon drops the badge and shows the pepper alone, large and
-centred, and the title reads `No open work - spice`.
-Its upper-right dot takes the shown rail's work mark first (blocked, decision,
-pass, or deferred), otherwise the Spice button's neutral inbox-waiting dot,
-and disappears when neither applies. The icon uses the dark palette on its
-own dark ground. Reconnect keeps the last kind and count marked stale in amber,
-for example `7 designs (stale) - spice`, even when that count is zero;
-`Loading - spice` and `Disconnected - spice` retain their distinct badges.
-Before the app loads the title is `spice`. Speech never retitles the tab.
+An authenticated tab leads with its project, for example `Atlas - 5 tasks`
+or `Atlas - 1 design`. Its icon uses the project's initial and a stable colour.
+The `serve.project_name` setting in Git-common Spice config or its worktree
+override wins at resident startup. Otherwise Spice uses the Git origin's
+repository name, then root `package.json`, `pyproject.toml`, or `Cargo.toml`
+package metadata, then the repository folder. No remote service is contacted.
+The menu and the unauthenticated shell keep the `spice` brand.
+
+The title and icon count open execution work, otherwise open Design work,
+never both. The badge is green or plum respectively, with `99+` above 99;
+the title keeps the exact count. A current empty board drops the badge.
+The dot follows the shown rail's work mark, then the inbox. Reconnect keeps
+the last count and marks it stale in amber; loading and disconnected have
+distinct badges. Speech never retitles the tab.
 
 ## Image interaction
 

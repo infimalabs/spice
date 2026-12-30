@@ -299,6 +299,7 @@ struct AppUpdate {
 struct AppIdentity {
     version: wire::Version,
     loaded_app: wire::Digest,
+    project_name: Option<Rc<str>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -845,7 +846,14 @@ fn use_app_effects(
             view::chrome::waiting_messages(runtime) > 0,
         )
     });
-    use_browser_branding(CountState::resolve(state.connection.branding_state(), tab));
+    let project_name = state
+        .identity
+        .as_ref()
+        .and_then(|identity| identity.project_name.clone());
+    use_browser_branding(
+        CountState::resolve(state.connection.branding_state(), tab),
+        project_name,
+    );
     let unload = use_unload_guard(state);
     use_deferred_app_reload(state, &unload);
     use_surface_connection(

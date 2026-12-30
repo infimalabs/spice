@@ -15,6 +15,8 @@ use crate::reply::{Fault, FaultClass, Refusal, RefusalDiagnostic};
 pub const APP_PROTOCOL_VERSION_HEADER: &str = "x-spice-app-protocol-version";
 /// HTTP response header carrying the immutable browser-app generation identity.
 pub const APP_GENERATION_HEADER: &str = "x-spice-app-generation";
+/// Optional bootstrap header with the UTF-8 project label encoded in base64.
+pub const APP_PROJECT_NAME_HEADER: &str = "x-spice-app-project-name";
 
 /// The browser/resident protocol version, independent of durable journal wire.
 ///

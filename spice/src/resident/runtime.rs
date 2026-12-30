@@ -117,7 +117,7 @@ where
 fn startup_surface_from_loaded(loaded: &spice::config::Loaded, ambient: Ambient) -> StartupSurface {
     StartupSurface {
         config: SurfaceConfig {
-            serve: *loaded.resolved().root().serve(),
+            serve: loaded.resolved().root().serve().clone(),
             steering: loaded.resolved().root().steer().clone(),
             taste: loaded.resolved().root().taste().bag().clone(),
             judge_enabled: loaded.resolved().root().judge().enabled().unwrap_or(false),
