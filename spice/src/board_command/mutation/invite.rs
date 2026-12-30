@@ -1,7 +1,7 @@
 //! Holder invitations: one eligible partner chosen and reached in one write.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wire::intent::{TaskInvite, TaskInviteAnswer, TaskInviteDelivery};
 
@@ -17,10 +17,10 @@ use crate::resident::InvitationMessage;
 /// held claim. An occupied recipient receives one durable typed steering
 /// invitation, and its staffing changes only when it accepts. Without an
 /// address the command recruits only from the inviter's own team and follows
-/// allocation there: launchable vacant teammates are tried in wake rank until
-/// one claim commits, and a running teammate is asked only as the last resort
-/// when none did. An address may name a lane on any team. Exactly one lane is
-/// bound or asked. Answers the lane whose inbox the committed write addressed.
+/// allocation there: it skips lanes already offered a place by this claim,
+/// tries launchable vacant teammates in wake rank until one claim commits,
+/// and asks a running teammate only when none did. An address may name a lane
+/// on any team. Exactly one lane is bound or asked; the answer names that lane.
 ///
 /// `message` is the requester's own words as its tape proved them. The write
 /// that reaches the recipient admits them to the outbox for that lane, so a
@@ -74,7 +74,6 @@ fn invite(
     };
     let inviter_claim = held.claimed();
     let offer = read_guard::AskingOffer::new(&snapshot, &selected, inviter, inviter_claim);
-    offer.admit(bus, None, current_instant()?)?;
     if let Some(message) = message {
         refuse_moved_author(&snapshot, inviter, message)?;
     }
@@ -106,8 +105,15 @@ fn invite(
         environment: &environment,
     };
     let rows = match intent.recipient {
-        Some(address) => vec![candidates.addressed(bus, address)?],
-        None => candidates.ranked(inviter, profiles)?,
+        Some(address) => {
+            let row = candidates.addressed(bus, address)?;
+            offer.admit(bus, row.lane, None, current_instant()?)?;
+            vec![row]
+        }
+        None => {
+            let outstanding = offer.outstanding_recipients(bus, current_instant()?)?;
+            candidates.ranked(inviter, profiles, &outstanding)?
+        }
     };
     let mut last = None;
     for row in rows {
@@ -212,6 +218,7 @@ enum Blocked {
     Busy,
     Unlaunchable,
     Ineligible,
+    Invited,
 }
 
 impl Blocked {
@@ -221,6 +228,7 @@ impl Blocked {
             Self::Busy => "task::invite-busy",
             Self::Unlaunchable => "task::invite-unlaunchable",
             Self::Ineligible => "task::invite-ineligible",
+            Self::Invited => "task::invite-outstanding",
         }
     }
 
@@ -236,6 +244,10 @@ impl Blocked {
             Self::Ineligible => (
                 "lane is ineligible for this task",
                 "lanes are ineligible for this task",
+            ),
+            Self::Invited => (
+                "lane already has a live offer from this claim",
+                "lanes already have live offers from this claim",
             ),
         };
         format!("{lanes} {}", if lanes == 1 { one } else { many })
@@ -278,12 +290,14 @@ impl<'a> Candidates<'a> {
 
     /// Why no teammate could take an unaddressed invitation: each reason that
     /// blocked a teammate and how many teammates it blocked.
-    fn exhausted(&self, inviter: wire::CanonicalUuid) -> String {
+    fn exhausted(
+        &self,
+        inviter: wire::CanonicalUuid,
+        unavailable: impl Fn(&wire::LaneResidency) -> Option<Blocked>,
+    ) -> String {
         let mut blocked = BTreeMap::<Blocked, usize>::new();
-        for row in self.teammates(inviter) {
-            if let Some(reason) = self.refusal(row) {
-                *blocked.entry(reason).or_default() += 1;
-            }
+        for reason in self.teammates(inviter).filter_map(unavailable) {
+            *blocked.entry(reason).or_default() += 1;
         }
         if blocked.is_empty() {
             return "no other lane is on your team".to_owned();
@@ -364,6 +378,7 @@ impl<'a> Candidates<'a> {
         &self,
         inviter: wire::CanonicalUuid,
         profiles: OccupantProfiles<'_>,
+        outstanding: &BTreeSet<wire::CanonicalUuid>,
     ) -> Result<Vec<&'a wire::LaneResidency>, Outcome<CommandAnswer>> {
         let residency = &self.snapshot.answer.residency.body;
         let matcher = RetainedMatch::open(profiles, residency, &self.snapshot.entries)?;
@@ -379,16 +394,20 @@ impl<'a> Candidates<'a> {
                 .map(|(claim, _)| claim),
             lane: row.lane,
         };
+        let unavailable = |row: &wire::LaneResidency| {
+            self.refusal(row)
+                .or_else(|| outstanding.contains(&row.lane).then_some(Blocked::Invited))
+        };
         let mut ranked = self
             .teammates(inviter)
-            .filter(|row| self.refusal(row).is_none())
+            .filter(|row| unavailable(row).is_none())
             .map(|row| (rank(row), row))
             .collect::<Vec<_>>();
         if ranked.is_empty() {
             return Err(refusal(
                 "task::invite-none",
                 Some(self.selected.handle().to_string()),
-                self.exhausted(inviter),
+                self.exhausted(inviter, unavailable),
             ));
         }
         ranked.sort_by(|(left, _), (right, _)| left.order(right));
@@ -458,7 +477,7 @@ fn claim_vacant(
     };
     let asking = selected.claim_of(command.actor()).expect("admitted holder");
     read_guard::AskingOffer::new(snapshot, selected, inviter, asking.claimed())
-        .guard(&mut write, None, at);
+        .guard(&mut write, row.lane, None, at);
     let grown = target
         .map(|target| {
             let mut completion = selected.completion().clone();
@@ -556,7 +575,7 @@ fn steer_occupied(
         },
     );
     read_guard::AskingOffer::new(snapshot, selected, inviter, inviter_claim)
-        .guard(&mut write, None, at);
+        .guard(&mut write, lane, None, at);
     let workflow = selected.workflow();
     let text = format!(
         "Join {} in {}: {}",

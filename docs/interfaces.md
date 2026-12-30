@@ -34,8 +34,10 @@ review HANDLE` records a review verdict; `spice task done --validation TEXT`
 records a share in the other phases. Joining does not record a share, and a
 lane can record its share and ask for next work without waiting for partners.
 See the [phase-target contract](invariants/identity.md#work-a-phase-target-seats-distinct-lanes).
-`spice task join --invite` still opens at most one live offer per claim.
-Accepting joins; declining, sender cancellation, and expiry retire the offer.
+Each `spice task join --invite` reaches one lane. A claim can keep one live
+offer per recipient lane; unaddressed recruitment skips those recipients.
+Accepting joins; declining, sender cancellation, and expiry retire only that
+offer.
 
 ## The JSON outcome
 

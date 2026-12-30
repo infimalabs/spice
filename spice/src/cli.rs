@@ -535,11 +535,12 @@ team. A vacant lane joins at once: the result is `joined`, it receives the
 claim, and the phase target grows if needed, before its launch. An occupied
 lane is `invited`: the result names its steering KEY, cancellation directive
 UUID and ten-minute expiry. ACK or `task join KEY` joins; NAK declines; either
-answer is relayed to you. Each asking claim may have only one live offer,
-addressed or not: another request refuses naming it. `spice steer cancel UUID`
-cancels your own offer immediately, permitting a replacement; canceled keys
-cannot join. Acceptance, decline, expiry or lost asking authority also permits
-a fresh request. Vacant joins fill immediately and permit successive requests.
+answer is relayed to you. A claim can keep one live offer per recipient lane.
+An addressed duplicate refuses naming the live offer; without an address,
+recruitment skips recipients with live offers from this claim.
+`spice steer cancel UUID` cancels your own offer immediately; canceled keys
+cannot join. Acceptance, decline, expiry, and lost asking authority retire the
+offer. Vacant joins fill immediately and permit successive requests.
 Expiry follows ten minutes, claim/seat loss, or phase/generation change, not
 recipient reseating. `task show HANDLE` projects invited/joined/declined/expired.";
 
