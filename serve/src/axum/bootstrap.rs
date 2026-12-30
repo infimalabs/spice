@@ -62,6 +62,11 @@ pub(super) async fn bootstrap(
         HeaderValue::from_str(app_generation.as_str())
             .expect("the canonical app generation is a valid header value"),
     );
+    if let Some(name) = &state.project_name {
+        response
+            .headers_mut()
+            .insert(wire::hello::APP_PROJECT_NAME_HEADER, name.clone());
+    }
     install_browser_headers(&mut response);
     response
 }

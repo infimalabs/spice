@@ -195,6 +195,7 @@ fn layer_policy_kind_and_flag_metadata_are_complete() {
         [
             "vendor.omp.model",
             "vendor.omp.effort",
+            "serve.project_name",
             "say.voices",
             "proof.runner",
         ]
@@ -219,6 +220,7 @@ fn layer_policy_kind_and_flag_metadata_are_complete() {
             "lock.<name>.directory",
             "lock.<name>.shards",
             "serve.pack.rows",
+            "serve.project_name",
             "say.backend",
             "say.voices",
             "say.words_per_minute",

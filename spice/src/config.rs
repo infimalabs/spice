@@ -155,7 +155,7 @@ impl Root {
         &self.lock
     }
 
-    /// App-server packing limits.
+    /// App-server presentation and packing settings.
     #[must_use]
     pub const fn serve(&self) -> &serve::Config {
         &self.serve

@@ -100,17 +100,47 @@ fn worktree_voices_override_the_shared_local_voices() {
 }
 
 #[test]
+fn project_names_can_be_overridden_per_worktree() {
+    let shared = "[serve]\nproject_name = 'Shared project'\n";
+    let worktree = "[serve]\nproject_name = '  Lane project  '\n";
+    for (override_document, expected) in
+        [(None, "Shared project"), (Some(worktree), "Lane project")]
+    {
+        let resolved = resolve(worktree_documents(None, override_document, Some(shared))).unwrap();
+        assert_eq!(
+            resolved.root().serve().project_name().unwrap().as_str(),
+            expected
+        );
+    }
+    let malformed = "[serve]\nproject_name = '    '\n";
+    let error = resolve(worktree_documents(None, Some(malformed), Some(shared))).unwrap_err();
+    assert!(error.issues().iter().any(|issue| {
+        issue.kind() == IssueKind::Malformed
+            && issue.source() == ConfigSource::Worktree
+            && issue
+                .path()
+                .is_some_and(|path| path.to_string() == "serve.project_name")
+    }));
+}
+
+#[test]
 fn tracked_policy_cannot_pin_worktree_preferences() {
     let error = resolve(worktree_documents(
         Some(concat!(
             "[vendor.omp]\nmodel = 'tracked-model'\neffort = 'low'\n",
             "[say]\nvoices = ['Zoe (Premium)']\n",
+            "[serve]\nproject_name = 'Tracked project'\n",
         )),
         None,
         None,
     ))
     .expect_err("tracked policy never pins a worktree preference");
-    for path in ["vendor.omp.model", "vendor.omp.effort", "say.voices"] {
+    for path in [
+        "vendor.omp.model",
+        "vendor.omp.effort",
+        "say.voices",
+        "serve.project_name",
+    ] {
         assert_policy_issue(&error, ConfigSource::Tracked, path);
     }
 }
@@ -662,6 +692,9 @@ shards = 2
 
 [lock.single]
 path = "locks/single.lock"
+
+[serve]
+project_name = "Local project"
 
 [serve.pack]
 rows = 50

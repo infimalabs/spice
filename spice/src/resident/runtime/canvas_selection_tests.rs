@@ -7,10 +7,10 @@ use super::*;
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "spice-canvas-selection-{}-{}",
             std::process::id(),
@@ -20,7 +20,7 @@ impl Scratch {
         Self(path)
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }

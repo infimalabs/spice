@@ -3,6 +3,7 @@ mod capabilities;
 mod control_dispatch;
 mod input;
 mod launch_completion;
+mod project;
 mod remote_completion;
 
 use std::sync::Arc;
@@ -176,7 +177,8 @@ async fn start_surface<'a>(
         kind,
         token,
     } = access;
-    let generation = serve::axum::Generation::new(epoch, capabilities.clone(), version, app);
+    let generation = serve::axum::Generation::new(epoch, capabilities.clone(), version, app)
+        .with_project_name(project::name(repository, &config.serve).as_ref());
     let quote_presenter =
         spice::quote::presenter(paths.tape.clone(), bus.reader(), quote_agent_prose);
     let (server, control) = serve::axum::Server::bind_streaming(

@@ -730,6 +730,13 @@ configuration_registry! {
         class: MachineLocal,
         flag: None,
     }
+    fixed "serve.project_name" {
+        kind: String,
+        builtin: Some(Builtin::Absent),
+        layers: LOCAL_WORKTREE,
+        class: WorktreeLocal,
+        flag: None,
+    }
     fixed "say.backend" {
         kind: String,
         builtin: Some(Builtin::String("system")),

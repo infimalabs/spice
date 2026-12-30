@@ -1,19 +1,13 @@
-//! Product-branded browser title and favicon state.
+//! Browser title and favicon state.
 //!
-//! The icon keeps the spice pepper mark in its upper-left corner and
-//! gives the changing state one large lower-right badge, so a count stays
-//! readable at the 16px tab size. The badge counts one kind of work, never
-//! both: open execution work on the execution rail's green while there is any,
-//! else open Design work on the Design rail's plum, so a glance at the tab
-//! tells running from planning and by how much. Counts are exact through 99;
-//! larger values use `99+` in the tiny icon while the title retains the exact
-//! total. A current connection with nothing open shows the pepper alone, with
-//! no badge.
+//! The project comes first in the title and gives the icon its initial and
+//! colour. A lower-right badge shows one kind of work: open execution work
+//! in green, otherwise open Design work in plum. The icon shows `99+` beyond
+//! its two-digit budget while the title keeps the exact count.
 
 use crate::work::{WorkCounts, WorkMark};
 
-/// The compact brand: short, lowercase, and last, so the tab's few visible
-/// characters carry the changing state first.
+/// Fallback before authenticated bootstrap supplies a project label.
 const BRAND: &str = "spice";
 const MAX_EXACT_BADGE_COUNT: usize = 99;
 const MINUTE_MILLIS: i64 = 60_000;
@@ -124,7 +118,7 @@ enum Dot {
 impl Dot {
     /// The dark theme's colour for the same dot on the rail tab or the Spice
     /// button; the icon always draws on the dark ground.
-    #[cfg(any(target_arch = "wasm32", rust_analyzer))]
+    #[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
     const fn color(self) -> &'static str {
         match self {
             Self::Mark(WorkMark::Blocked) => "#ee8f88",
@@ -201,7 +195,7 @@ enum Tone {
 }
 
 impl Tone {
-    #[cfg(any(target_arch = "wasm32", rust_analyzer))]
+    #[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
     const fn color(self) -> &'static str {
         match self {
             Self::Loading => "#9aa29b",
@@ -241,23 +235,25 @@ pub(crate) struct BrowserBranding {
 
 impl BrowserBranding {
     #[must_use]
-    pub(crate) fn for_state(state: CountState) -> Self {
+    pub(crate) fn for_state(state: CountState, project: Option<&str>) -> Self {
         let (title, badge, dot) = match state {
             CountState::Loading => (
-                format!("Loading - {BRAND}"),
+                tab_title(project, format_args!("Loading")),
                 Some(Badge::new("…", Tone::Loading)),
                 None,
             ),
             CountState::Disconnected => (
-                format!("Disconnected - {BRAND}"),
+                tab_title(project, format_args!("Disconnected")),
                 Some(Badge::new("!", Tone::Disconnected)),
                 None,
             ),
-            CountState::Current(work) if work.count == 0 => {
-                (format!("No open work - {BRAND}"), None, work.dot)
-            }
+            CountState::Current(work) if work.count == 0 => (
+                tab_title(project, format_args!("No open work")),
+                None,
+                work.dot,
+            ),
             CountState::Current(work) => (
-                remaining_title(work, false),
+                remaining_title(project, work, false),
                 Some(Badge::new(
                     badge_count(work.count),
                     match work.kind {
@@ -268,7 +264,7 @@ impl BrowserBranding {
                 work.dot,
             ),
             CountState::Stale(work) => (
-                remaining_title(work, true),
+                remaining_title(project, work, true),
                 Some(Badge::new(badge_count(work.count), Tone::Stale)),
                 work.dot,
             ),
@@ -282,60 +278,88 @@ impl BrowserBranding {
     }
 
     /// Standalone SVG document for the favicon.
-    #[cfg(any(target_arch = "wasm32", rust_analyzer))]
-    #[must_use]
-    pub(crate) fn icon(&self) -> String {
-        let Some(badge) = &self.badge else {
-            // Nothing open: the pepper alone, large and centred, with the
-            // waiting-message dot in the upper-right corner.
-            let dot = self.dot.map_or_else(String::new, |dot| {
-                format!(
-                    "<circle cx=\"52\" cy=\"12\" r=\"7.5\" fill=\"{}\" stroke=\"#101411\" stroke-width=\"3\"/>",
-                    dot.color()
-                )
-            });
-            return format!(
-                concat!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">",
-                    "<rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#101411\"/>",
-                    "<text x=\"32\" y=\"47\" text-anchor=\"middle\" font-family=\"Apple Color Emoji,Segoe UI Emoji,sans-serif\" font-size=\"44\">🌶️</text>",
-                    "{dot}",
-                    "</svg>"
-                ),
-                dot = dot
-            );
-        };
-        let (font_size, baseline) = label_metrics(&badge.label);
-        // The dot sits on the badge's upper-right rim, ringed in the ground
-        // colour so it reads apart from the badge at 16px.
-        let dot = self.dot.map_or_else(String::new, |dot| {
-            format!(
-                "<circle cx=\"55\" cy=\"24\" r=\"7.5\" fill=\"{}\" stroke=\"#101411\" stroke-width=\"3\"/>",
-                dot.color()
-            )
+    #[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
+    fn icon(&self, project: Option<&str>) -> String {
+        use std::fmt::Write as _;
+
+        let ground = project.map_or("#101411", project_color);
+        let mut glyph = [0; 4];
+        let mark = project.map_or("🌶️", |name| {
+            project_initial(name).encode_utf8(&mut glyph)
         });
-        format!(
+        let (x, y, size) = match (self.badge.is_some(), project.is_some()) {
+            (true, true) => (14, 23, 26),
+            (true, false) => (16, 29, 28),
+            (false, _) => (32, 47, 44),
+        };
+        let mut svg = format!(
             concat!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">",
-                "<rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#101411\"/>",
-                "<text x=\"16\" y=\"29\" text-anchor=\"middle\" font-family=\"Apple Color Emoji,Segoe UI Emoji,sans-serif\" font-size=\"28\">🌶️</text>",
-                "<rect x=\"13.5\" y=\"21.5\" width=\"{width}\" height=\"41\" rx=\"13\" fill=\"{color}\" stroke=\"#101411\" stroke-width=\"3\"/>",
-                "<text x=\"38\" y=\"{baseline}\" text-anchor=\"middle\" font-family=\"ui-monospace,SFMono-Regular,Menlo,monospace\" font-size=\"{font_size}\" font-weight=\"800\" fill=\"#101411\">{label}</text>",
-                "{dot}",
-                "</svg>"
+                "<rect width=\"64\" height=\"64\" rx=\"14\" fill=\"{ground}\"/>",
+                "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" font-family=\"system-ui,Apple Color Emoji,Segoe UI Emoji,sans-serif\" font-size=\"{size}\" font-weight=\"800\" fill=\"white\">{mark}</text>"
             ),
-            width = BADGE_WIDTH,
-            color = badge.tone.color(),
-            baseline = baseline,
-            font_size = font_size,
-            label = badge.label,
-            dot = dot
-        )
+            ground = ground,
+            x = x,
+            y = y,
+            size = size,
+            mark = mark,
+        );
+        if let Some(badge) = &self.badge {
+            let (font_size, baseline) = label_metrics(&badge.label);
+            let _ = write!(
+                svg,
+                concat!(
+                    "<rect x=\"13.5\" y=\"21.5\" width=\"{width}\" height=\"41\" rx=\"13\" fill=\"{color}\" stroke=\"#101411\" stroke-width=\"3\"/>",
+                    "<text x=\"38\" y=\"{baseline}\" text-anchor=\"middle\" font-family=\"ui-monospace,SFMono-Regular,Menlo,monospace\" font-size=\"{font_size}\" font-weight=\"800\" fill=\"#101411\">{label}</text>"
+                ),
+                width = BADGE_WIDTH,
+                color = badge.tone.color(),
+                baseline = baseline,
+                font_size = font_size,
+                label = badge.label,
+            );
+        }
+        if let Some(dot) = self.dot {
+            let (x, y) = if self.badge.is_some() {
+                (55, 24)
+            } else {
+                (52, 12)
+            };
+            let _ = write!(
+                svg,
+                "<circle cx=\"{x}\" cy=\"{y}\" r=\"7.5\" fill=\"{}\" stroke=\"#101411\" stroke-width=\"3\"/>",
+                dot.color()
+            );
+        }
+        svg.push_str("</svg>");
+        svg
     }
 }
 
+#[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
+fn project_initial(name: &str) -> char {
+    name.chars()
+        .find(|ch| ch.is_alphanumeric())
+        .and_then(|ch| ch.to_uppercase().next())
+        .unwrap_or('◆')
+}
+
+#[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
+fn project_color(name: &str) -> &'static str {
+    const PALETTE: &[&str] = &[
+        "#9c342e", "#8a4c19", "#766016", "#4e6e25", "#206849", "#16706f", "#205f83", "#384e9e",
+        "#644697", "#844576", "#985075", "#635752",
+    ];
+    const FNV_OFFSET: u32 = 2_166_136_261;
+    const FNV_PRIME: u32 = 16_777_619;
+    let hash = name.bytes().fold(FNV_OFFSET, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
+    });
+    PALETTE[hash as usize % PALETTE.len()]
+}
+
 /// The shown kind and its exact count, so the tab never rests on colour.
-fn remaining_title(work: TabWork, stale: bool) -> String {
+fn remaining_title(project: Option<&str>, work: TabWork, stale: bool) -> String {
     let count = work.count;
     let noun = match (work.kind, count) {
         (WorkKind::Execution, 1) => "task",
@@ -344,7 +368,14 @@ fn remaining_title(work: TabWork, stale: bool) -> String {
         (WorkKind::Design, _) => "designs",
     };
     let suffix = if stale { " (stale)" } else { "" };
-    format!("{count} {noun}{suffix} - {BRAND}")
+    tab_title(project, format_args!("{count} {noun}{suffix}"))
+}
+
+fn tab_title(project: Option<&str>, status: std::fmt::Arguments<'_>) -> String {
+    match project {
+        Some(project) => format!("{project} - {status}"),
+        None => format!("{status} - {BRAND}"),
+    }
 }
 
 fn badge_count(count: usize) -> String {
@@ -363,14 +394,17 @@ fn label_metrics(label: &str) -> (usize, usize) {
 
 #[cfg(any(target_arch = "wasm32", rust_analyzer))]
 #[yew::hook]
-pub(crate) fn use_browser_branding(state: CountState) {
+pub(crate) fn use_browser_branding(state: CountState, project: Option<std::rc::Rc<str>>) {
     use yew::prelude::use_effect_with;
 
-    use_effect_with(state, |state| apply(&BrowserBranding::for_state(*state)));
+    use_effect_with((state, project), |(state, project)| {
+        let project = project.as_deref();
+        apply(&BrowserBranding::for_state(*state, project), project);
+    });
 }
 
 #[cfg(any(target_arch = "wasm32", rust_analyzer))]
-fn apply(branding: &BrowserBranding) {
+fn apply(branding: &BrowserBranding, project: Option<&str>) {
     use base64::Engine as _;
 
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
@@ -395,7 +429,7 @@ fn apply(branding: &BrowserBranding) {
     let Some(icon) = icon else {
         return;
     };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(branding.icon().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(branding.icon(project));
     let _ = icon.set_attribute("rel", "icon");
     let _ = icon.set_attribute("type", "image/svg+xml");
     let _ = icon.set_attribute("href", &format!("data:image/svg+xml;base64,{encoded}"));
@@ -466,19 +500,19 @@ mod tests {
     fn the_tab_counts_open_execution_work_and_else_design_work_never_their_sum() {
         let running = TabWork::select(rail(3, None), rail(5, None), false);
         assert_eq!(running, execution(3), "execution wins; Design is not added");
-        let branding = BrowserBranding::for_state(CountState::Current(running));
+        let branding = BrowserBranding::for_state(CountState::Current(running), None);
         assert_eq!(badge(&branding), Some(("3", Tone::Execution)));
 
         let planning = TabWork::select(rail(0, None), rail(5, None), false);
         assert_eq!(planning, design(5));
-        let branding = BrowserBranding::for_state(CountState::Current(planning));
+        let branding = BrowserBranding::for_state(CountState::Current(planning), None);
         assert_eq!(badge(&branding), Some(("5", Tone::Design)));
     }
 
     #[test]
     fn only_a_current_empty_board_drops_the_badge() {
         let idle = TabWork::select(rail(0, None), rail(0, None), true);
-        let branding = BrowserBranding::for_state(CountState::Current(idle));
+        let branding = BrowserBranding::for_state(CountState::Current(idle), None);
         assert_eq!(badge(&branding), None);
         assert_eq!(
             branding.dot,
@@ -486,7 +520,7 @@ mod tests {
             "a waiting message still shows"
         );
         assert_eq!(
-            badge(&BrowserBranding::for_state(CountState::Stale(idle))),
+            badge(&BrowserBranding::for_state(CountState::Stale(idle), None)),
             Some(("0", Tone::Stale)),
             "a stale empty count keeps reporting its freshness"
         );
@@ -518,10 +552,13 @@ mod tests {
             let work = TabWork::select(execution, design, inbox);
             assert_eq!(work.dot, dot, "{work:?}");
             assert_eq!(
-                BrowserBranding::for_state(CountState::Current(work)).dot,
+                BrowserBranding::for_state(CountState::Current(work), None).dot,
                 dot
             );
-            assert_eq!(BrowserBranding::for_state(CountState::Stale(work)).dot, dot);
+            assert_eq!(
+                BrowserBranding::for_state(CountState::Stale(work), None).dot,
+                dot
+            );
         }
     }
 
@@ -560,24 +597,47 @@ mod tests {
     }
 
     #[test]
-    fn titles_name_the_shown_kind_and_its_exact_count() {
+    fn titles_keep_the_project_first_without_losing_live_or_stale_counts() {
+        let project = Some("Atlas");
         for (state, expected) in [
-            (CountState::Loading, "Loading - spice"),
-            (CountState::Disconnected, "Disconnected - spice"),
-            (CountState::Current(design(2)), "2 designs - spice"),
-            (CountState::Current(design(1)), "1 design - spice"),
-            (CountState::Current(execution(1)), "1 task - spice"),
+            (CountState::Loading, "Atlas - Loading"),
+            (CountState::Disconnected, "Atlas - Disconnected"),
+            (CountState::Current(design(2)), "Atlas - 2 designs"),
+            (CountState::Current(design(1)), "Atlas - 1 design"),
+            (CountState::Current(execution(1)), "Atlas - 1 task"),
             (
                 CountState::Current(execution(LARGE_TITLE_COUNT)),
-                "1234 tasks - spice",
+                "Atlas - 1234 tasks",
             ),
             (
                 CountState::Stale(design(KNOWN_COUNT)),
-                "7 designs (stale) - spice",
+                "Atlas - 7 designs (stale)",
             ),
         ] {
-            assert_eq!(BrowserBranding::for_state(state).title(), expected);
+            assert_eq!(BrowserBranding::for_state(state, project).title(), expected);
         }
+        assert_eq!(
+            BrowserBranding::for_state(CountState::Loading, None).title(),
+            "Loading - spice"
+        );
+    }
+
+    #[test]
+    fn project_icons_distinguish_projects_with_the_same_initial_and_keep_the_work_badge() {
+        let state = CountState::Current(execution(1));
+        let atlas = BrowserBranding::for_state(state, Some("Atlas")).icon(Some("Atlas"));
+        let aurora = BrowserBranding::for_state(state, Some("Aurora")).icon(Some("Aurora"));
+        assert_ne!(atlas, aurora);
+        for icon in [atlas, aurora] {
+            assert!(icon.contains(">A</text>") && icon.contains(">1</text>"));
+        }
+        let name = "<équipe>";
+        let icon = BrowserBranding::for_state(state, Some(name)).icon(Some(name));
+        assert!(icon.contains(">É</text>"));
+        assert!(
+            !icon.contains(name),
+            "project names must not introduce SVG markup"
+        );
     }
 
     #[test]
@@ -602,7 +662,7 @@ mod tests {
                 Tone::Execution,
             ),
         ] {
-            let branding = BrowserBranding::for_state(state);
+            let branding = BrowserBranding::for_state(state, None);
             assert_eq!(badge(&branding), Some((badge_label, tone)));
             let (font_size, _) = label_metrics(badge_label);
             let advance =

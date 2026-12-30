@@ -2,6 +2,8 @@
 
 use super::*;
 
+use base64::Engine as _;
+
 /// Establish every prerequisite of the resident event loop as one boundary.
 pub(super) async fn establish_connection(
     connection: &UseStateHandle<Connection>,
@@ -89,6 +91,13 @@ async fn open_socket(
             fault.reason, fault.detail
         ));
     }
+    let project_name = response
+        .headers()
+        .get(wire::hello::APP_PROJECT_NAME_HEADER)
+        .and_then(|value| base64::engine::general_purpose::STANDARD.decode(value).ok())
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .filter(|name| !name.is_empty())
+        .map(Rc::<str>::from);
     let discovery: wire::AppBootstrap = response
         .json()
         .await
@@ -99,6 +108,7 @@ async fn open_socket(
         app_protocol,
         &generation,
         loaded_generation,
+        project_name,
     )?));
     let session = Session::open(discovery.capability, discovery.epoch);
     let endpoint = discovery
@@ -125,6 +135,7 @@ fn admit_bootstrap_identity(
     app_protocol: wire::AppProtocolVersion,
     generation: &wire::Digest,
     loaded_app: wire::Digest,
+    project_name: Option<Rc<str>>,
 ) -> Result<AppIdentity, String> {
     if discovery.version.app_protocol != app_protocol {
         return Err("bootstrap body app protocol disagreed with its header".to_owned());
@@ -138,6 +149,7 @@ fn admit_bootstrap_identity(
     Ok(AppIdentity {
         version: discovery.version.clone(),
         loaded_app,
+        project_name,
     })
 }
 

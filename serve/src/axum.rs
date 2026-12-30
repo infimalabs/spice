@@ -77,6 +77,7 @@ struct SurfaceState {
     capabilities: Capabilities,
     version: wire::Version,
     app: CanvasAssets,
+    project_name: Option<HeaderValue>,
     history: history::HistoryLimits,
     admission: Mutex<Admission>,
     admission_changed: watch::Sender<Admission>,
@@ -430,6 +431,7 @@ pub struct Generation {
     capabilities: Capabilities,
     version: wire::Version,
     app: CanvasAssets,
+    project_name: Option<HeaderValue>,
 }
 
 impl Generation {
@@ -446,7 +448,18 @@ impl Generation {
             capabilities,
             version,
             app,
+            project_name: None,
         }
+    }
+
+    /// Set the display label exposed by authenticated app bootstrap.
+    #[must_use]
+    pub fn with_project_name(mut self, name: Option<&crate::ProjectName>) -> Self {
+        self.project_name = name.map(|name| {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(name.as_str());
+            HeaderValue::from_str(&encoded).expect("base64 is a valid HTTP header value")
+        });
+        self
     }
 }
 impl Server {
@@ -525,6 +538,7 @@ impl Server {
             capabilities,
             version,
             app,
+            project_name,
         } = generation;
         if !requested.ip().is_loopback() && !access.allows_non_loopback() {
             return Err(std::io::Error::new(
@@ -560,6 +574,7 @@ impl Server {
                     capabilities,
                     version,
                     app,
+                    project_name,
                     history: history::HistoryLimits::new(),
                     admission: Mutex::new(Admission::Open),
                     admission_changed,

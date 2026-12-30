@@ -49,12 +49,13 @@ async fn server_binds_ipv4_loopback_and_publishes_that_endpoint() {
 async fn a_wildcard_bind_answers_the_dialed_address_and_refuses_a_foreign_origin() {
     let app = TestApp::new();
     let capabilities = operator_capabilities();
+    let project = crate::ProjectName::new("Équipe Atlas").unwrap();
     let (server, _control) = Server::bind_with_capacity(
         Binding::new(
             SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
             Access::authenticated(REMOTE_TOKEN.to_owned()),
         ),
-        generation(&app, capabilities),
+        generation(&app, capabilities).with_project_name(Some(&project)),
         None,
         1,
     )
@@ -84,6 +85,10 @@ async fn a_wildcard_bind_answers_the_dialed_address_and_refuses_a_foreign_origin
 
     let unauthenticated = request(dial, &remote, "/bootstrap").await;
     assert!(unauthenticated.starts_with(b"HTTP/1.1 401 Unauthorized\r\n"));
+    assert_eq!(
+        response_header(&unauthenticated, wire::hello::APP_PROJECT_NAME_HEADER),
+        None
+    );
     let wrong = request(dial, &remote, "/bootstrap?auth=wrong-token-value").await;
     assert!(wrong.starts_with(b"HTTP/1.1 401 Unauthorized\r\n"));
 
@@ -101,6 +106,11 @@ async fn a_wildcard_bind_answers_the_dialed_address_and_refuses_a_foreign_origin
     let bootstrap: wire::AppBootstrap =
         wire::decode(response_body(&admitted)).expect("bootstrap decodes");
     assert_eq!(bootstrap.endpoint, format!("http://{remote}"));
+    let encoded = response_header(&admitted, wire::hello::APP_PROJECT_NAME_HEADER)
+        .expect("authenticated bootstrap names its project");
+    let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
+        .expect("the project label crosses as base64");
+    assert_eq!(decoded, project.as_str().as_bytes());
 
     let local_origin = format!("http://{remote}");
     let rejected = remote_websocket(dial, &remote, &local_origin, None)

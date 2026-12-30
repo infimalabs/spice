@@ -8,11 +8,64 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 const ROWS: &str = "serve.pack.rows";
 const DEFAULT_ROWS: u32 = 40;
+const PROJECT_NAME_LIMIT: usize = 80;
+
+/// One trimmed project label suitable for the browser's title.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ProjectName(String);
+
+impl ProjectName {
+    /// Admit a nonempty, single-line label without bidirectional controls.
+    #[must_use]
+    pub fn new(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.is_empty()
+            || value.chars().count() > PROJECT_NAME_LIMIT
+            || value.chars().any(|ch| {
+                ch.is_control()
+                    || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+        {
+            return None;
+        }
+        Some(Self(value.to_owned()))
+    }
+
+    /// The label with surrounding whitespace removed.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for ProjectName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Label;
+        impl Visitor<'_> for Label {
+            type Value = ProjectName;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    formatter,
+                    "a nonempty single-line label of at most {PROJECT_NAME_LIMIT} characters without controls"
+                )
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<ProjectName, E> {
+                ProjectName::new(value)
+                    .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(value), &self))
+            }
+        }
+        deserializer.deserialize_str(Label)
+    }
+}
 
 /// Effective app-server configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
     pack: Pack,
+    project_name: Option<ProjectName>,
 }
 
 impl Config {
@@ -27,13 +80,20 @@ impl Config {
             pack: Pack {
                 rows: Rows::new(rows)?,
             },
+            project_name: None,
         })
     }
 
     /// Runtime-ready ranked-row limit.
     #[must_use]
-    pub const fn rows(self) -> usize {
+    pub const fn rows(&self) -> usize {
         self.pack.rows.get() as usize
+    }
+
+    /// Operator override for the derived project name.
+    #[must_use]
+    pub const fn project_name(&self) -> Option<&ProjectName> {
+        self.project_name.as_ref()
     }
 }
 
@@ -45,8 +105,12 @@ impl Default for Config {
 
 impl Serialize for Config {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("ServeConfig", 1)?;
+        let mut state = serializer
+            .serialize_struct("ServeConfig", 1 + usize::from(self.project_name.is_some()))?;
         state.serialize_field("pack", &self.pack)?;
+        if let Some(name) = &self.project_name {
+            state.serialize_field("project_name", name)?;
+        }
         state.end()
     }
 }
@@ -67,25 +131,31 @@ impl<'de> Visitor<'de> for ConfigVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut pack = None;
+        let mut config = Config::default();
+        let mut pack_seen = false;
         while let Some(field) = map.next_key::<String>()? {
-            if field == "pack" {
-                if pack.is_some() {
-                    return Err(serde::de::Error::custom(
-                        "duplicate configuration field serve.pack",
-                    ));
+            match field.as_str() {
+                "pack" if !pack_seen => {
+                    config.pack = map.next_value()?;
+                    pack_seen = true;
                 }
-                pack = Some(map.next_value::<Pack>()?);
-            } else {
-                map.next_value::<IgnoredAny>()?;
-                return Err(serde::de::Error::custom(format!(
-                    "unknown configuration field serve.{field}"
-                )));
+                "project_name" if config.project_name.is_none() => {
+                    config.project_name = Some(map.next_value()?);
+                }
+                "pack" | "project_name" => {
+                    return Err(serde::de::Error::custom(format_args!(
+                        "duplicate configuration field serve.{field}"
+                    )));
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                    return Err(serde::de::Error::custom(format_args!(
+                        "unknown configuration field serve.{field}"
+                    )));
+                }
             }
         }
-        Ok(Self::Value {
-            pack: pack.unwrap_or_default(),
-        })
+        Ok(config)
     }
 }
 
