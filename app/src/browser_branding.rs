@@ -1,7 +1,7 @@
 //! Browser title and favicon state.
 //!
-//! The project comes first in the title and gives the icon its initial and
-//! colour. A lower-right badge shows one kind of work: open execution work
+//! The project comes first in the title and gives the icon its initial,
+//! colour and tile pattern. The lower-right badge shows open execution work
 //! in green, otherwise open Design work in plum. The icon shows `99+` beyond
 //! its two-digit budget while the title keeps the exact count.
 
@@ -282,7 +282,8 @@ impl BrowserBranding {
     fn icon(&self, project: Option<&str>) -> String {
         use std::fmt::Write as _;
 
-        let ground = project.map_or("#101411", project_color);
+        let hash = project.map(project_hash);
+        let ground = hash.map_or("#101411", project_color);
         let mut glyph = [0; 4];
         let mark = project.map_or("🌶️", |name| {
             project_initial(name).encode_utf8(&mut glyph)
@@ -304,6 +305,9 @@ impl BrowserBranding {
             size = size,
             mark = mark,
         );
+        if let Some(hash) = hash {
+            draw_project_pattern(&mut svg, hash.to_be_bytes()[0], self.badge.is_some());
+        }
         if let Some(badge) = &self.badge {
             let (font_size, baseline) = label_metrics(&badge.label);
             let _ = write!(
@@ -345,17 +349,40 @@ fn project_initial(name: &str) -> char {
 }
 
 #[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
-fn project_color(name: &str) -> &'static str {
+fn project_color(hash: u32) -> &'static str {
     const PALETTE: &[&str] = &[
         "#9c342e", "#8a4c19", "#766016", "#4e6e25", "#206849", "#16706f", "#205f83", "#384e9e",
         "#644697", "#844576", "#985075", "#635752",
     ];
+    PALETTE[hash as usize % PALETTE.len()]
+}
+
+#[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
+fn project_hash(name: &str) -> u32 {
     const FNV_OFFSET: u32 = 2_166_136_261;
     const FNV_PRIME: u32 = 16_777_619;
-    let hash = name.bytes().fold(FNV_OFFSET, |hash, byte| {
+    name.bytes().fold(FNV_OFFSET, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
-    });
-    PALETTE[hash as usize % PALETTE.len()]
+    })
+}
+
+#[cfg(any(test, target_arch = "wasm32", rust_analyzer))]
+fn draw_project_pattern(svg: &mut String, pattern: u8, badged: bool) {
+    use std::fmt::Write as _;
+
+    // Keep the tiles above the badge or below the large unbadged initial.
+    let (left, top) = if badged { (24, 2) } else { (17, 48) };
+    for tile in 0..u8::BITS {
+        if pattern & (1 << tile) == 0 {
+            continue;
+        }
+        let x = left + tile % 4 * 8;
+        let y = top + tile / 4 * 8;
+        let _ = write!(
+            svg,
+            "<rect x=\"{x}\" y=\"{y}\" width=\"6\" height=\"6\" fill=\"white\"/>"
+        );
+    }
 }
 
 /// The shown kind and its exact count, so the tab never rests on colour.
@@ -623,14 +650,25 @@ mod tests {
     }
 
     #[test]
-    fn project_icons_distinguish_projects_with_the_same_initial_and_keep_the_work_badge() {
-        let state = CountState::Current(execution(1));
-        let atlas = BrowserBranding::for_state(state, Some("Atlas")).icon(Some("Atlas"));
-        let aurora = BrowserBranding::for_state(state, Some("Aurora")).icon(Some("Aurora"));
-        assert_ne!(atlas, aurora);
-        for icon in [atlas, aurora] {
-            assert!(icon.contains(">A</text>") && icon.contains(">1</text>"));
+    fn project_icons_distinguish_an_initial_and_colour_collision() {
+        for state in [
+            CountState::Current(execution(0)),
+            CountState::Current(execution(1)),
+            CountState::Stale(execution(1)),
+        ] {
+            let icon =
+                |project| BrowserBranding::for_state(state, Some(project)).icon(Some(project));
+            let aa = icon("Aa");
+            let am = icon("Am");
+            assert_ne!(aa, am);
+            for icon in [aa, am] {
+                assert!(icon.contains(">A</text>"));
+                if state != CountState::Current(execution(0)) {
+                    assert!(icon.contains(">1</text>"));
+                }
+            }
         }
+        let state = CountState::Current(execution(1));
         let name = "<équipe>";
         let icon = BrowserBranding::for_state(state, Some(name)).icon(Some(name));
         assert!(icon.contains(">É</text>"));

@@ -197,7 +197,9 @@ visible context.
 ## Browser branding
 
 An authenticated tab leads with its project, for example `Atlas - 5 tasks`
-or `Atlas - 1 design`. Its icon uses the project's initial and a stable colour.
+or `Atlas - 1 design`. Its icon uses the project's initial, stable colour,
+and tile pattern. The pattern can distinguish projects that share an initial
+and colour without changing the work badge.
 The `serve.project_name` setting in Git-common Spice config or its worktree
 override wins at resident startup. Otherwise Spice uses the Git origin's
 repository name, then root `package.json`, `pyproject.toml`, or `Cargo.toml`
