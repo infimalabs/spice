@@ -45,7 +45,6 @@
   --app-type-detail: .76rem;
   --app-type-body: .78rem;
   --app-type-summary: .8rem;
-  --app-type-version: .8rem;
   --app-type-prose: .8125rem;
   --app-type-identity: .82rem;
   --app-type-message: .84rem;
@@ -746,12 +745,8 @@ a.app-horn-tab { text-decoration: none; cursor: pointer; }
   place-items: center;
   transition: var(--app-side-view-fade);
 }
-/* With the Spice controls anchored in the header, its height is fixed: a row
-   level with the round controls holds the kicker with the product version on
-   its baseline, and a foot as tall as the weekly percentage beneath the Spice
-   button holds the status line. The status line runs under the theme selector
-   and TURBO and truncates just before the Spice button, so the percentage
-   stays clear of it. */
+/* The anchored header has a title row level with the controls and a status
+   row extending underneath them, ending before the weekly percentage. */
 .app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header {
   container: spice-header / inline-size;
   padding-block: var(--app-spice-anchor-inset-block) 0;
@@ -759,7 +754,8 @@ a.app-horn-tab { text-decoration: none; cursor: pointer; }
 }
 .app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header > div {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--app-header-control) var(--app-spice-header-foot);
   align-items: baseline;
   min-width: 0;
@@ -773,40 +769,10 @@ a.app-horn-tab { text-decoration: none; cursor: pointer; }
   white-space: nowrap;
   text-transform: lowercase;
 }
-.app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header .app-resident-summary { display: contents; }
-.app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header .app-product-version {
-  grid-area: 1 / 2;
-  justify-self: start;
-  max-inline-size: calc(100% - 10px);
-  margin-inline-start: 10px;
-  font-size: var(--app-type-version);
-}
-.app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header .app-resident-status {
-  grid-area: 2 / 1 / 3 / -1;
+.app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header .app-resident-summary {
+  grid-row: 2;
   align-self: center;
   margin-inline-end: calc(-1 * var(--app-spice-status-overhang));
-}
-/* A header too narrow for the version beside the kicker, on a phone or beside
-   the Windows caption buttons, hides the plain version. An available update
-   stays actionable by taking the status line's place, and the status stays
-   announced. */
-@container spice-header (max-width: 12rem) {
-  .app-sidebar-header .app-resident-summary > strong.app-product-version { display: none; }
-  .app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header .app-product-version--update {
-    grid-area: 2 / 1 / 3 / -1;
-    align-self: center;
-    max-inline-size: calc(100% + var(--app-spice-status-overhang));
-    margin-inline-start: 0;
-    font-size: inherit;
-  }
-  .app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header > div:has(.app-product-version--update) .app-resident-status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-  }
 }
 :root:has(dialog:modal) .app-sidebar-backdrop {
   background: transparent;
