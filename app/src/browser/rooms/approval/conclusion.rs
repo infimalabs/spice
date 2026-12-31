@@ -1,4 +1,4 @@
-//! A completed pass with no offered output: finish with a note or return it.
+//! A completed pass with no offered output: finish or return it.
 
 use super::*;
 use web_sys::HtmlSelectElement;
@@ -27,7 +27,7 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
             {render_final_word(context, true)}
             <p class="work-decision-summary">
                 {if can_finish {
-                    "Finishing records the outcome and note, withdraws remaining Drafts, and leaves released work and history intact."
+                    "Finishing records the outcome, withdraws remaining Drafts, and leaves released work and history intact."
                 } else {
                     "Return this pass to research. The final holder finishes an accepted nested Design."
                 }}
@@ -38,7 +38,7 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
             </div>
             {render_witnesses(context)}
             <label class="work-decision-comment">
-                <span>{"Note"}</span>
+                <span>{if can_finish { "Note (optional for Finish)" } else { "Return feedback" }}</span>
                 <textarea
                     rows="2"
                     value={draft.comment().to_owned()}
@@ -99,14 +99,12 @@ fn render_actions(
         })
     };
     let finish = {
-        let send = outcome
-            .filter(|_| can_finish && !locked && reasoned)
-            .map(|outcome| {
-                send_prepared(
-                    context,
-                    &prepare_submission(context, draft, Choice::Finish(outcome)),
-                )
-            });
+        let send = outcome.filter(|_| can_finish && !locked).map(|outcome| {
+            send_prepared(
+                context,
+                &prepare_submission(context, draft, Choice::Finish(outcome)),
+            )
+        });
         Callback::from(move |event: SubmitEvent| {
             event.prevent_default();
             if let Some(send) = &send {
@@ -137,7 +135,7 @@ fn render_actions(
                 <button
                     type="submit"
                     class="app-compact-control work-decision-verdict"
-                    disabled={locked || !reasoned || outcome.is_none()}
+                    disabled={locked || outcome.is_none()}
                 >
                     {if waiting { "Sending…" } else { "Finish" }}
                 </button>

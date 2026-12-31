@@ -24,23 +24,19 @@ pub(super) fn client_done(
         },
         None => None,
     };
-    let validation = matches
-        .get_one::<String>("validation")
-        .cloned()
-        .unwrap_or_else(|| "completed by the authenticated lane".to_owned());
     let design_outcome = match matches.get_one::<String>("finish").map(String::as_str) {
         Some("delivered") => Some(body::DesignOutcome::Delivered),
         Some("failed") => Some(body::DesignOutcome::Failed),
         None => None,
         Some(_) => unreachable!("CLI admits the two named finish outcomes"),
     };
-    if design_outcome.is_some() && matches.get_one::<String>("validation").is_none() {
-        return refusal(
-            "task::finish-note-empty",
-            None,
-            "give --validation TEXT explaining the selected finish outcome",
-        );
-    }
+    let validation = matches
+        .get_one::<String>("validation")
+        .cloned()
+        .unwrap_or_else(|| match design_outcome {
+            Some(_) => String::new(),
+            None => "completed by the authenticated lane".to_owned(),
+        });
     let disposition = match requested_disposition(repository, matches) {
         Ok(disposition) => disposition,
         Err(outcome) => return outcome,

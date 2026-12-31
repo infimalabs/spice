@@ -148,10 +148,16 @@ fn terminal_standing_outranks_retained_group_membership() {
     );
     assert_eq!(light(vec![collapsed]), DesignStanding::Collapsed);
     assert_eq!(
-        concluded(design(true), wire::WorkflowStatus::closed, None).design_standing(),
+        concluded(design(true), wire::WorkflowStatus::closed, Some("")).design_standing(),
         Some(wire::intent::DesignStanding::Collapsed { reason: None }),
         "a retained negative conclusion that recorded no reason invents none",
     );
+    let closed = concluded(design(true), wire::WorkflowStatus::closed, None);
+    assert_eq!(
+        closed.design_standing(),
+        Some(wire::intent::DesignStanding::Closed)
+    );
+    assert_eq!(light(vec![closed]), DesignStanding::Closed);
 
     let mut deleted = design(false);
     deleted.workflow.body.status = wire::WorkflowStatus::deleted(

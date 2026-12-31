@@ -111,22 +111,6 @@ pub fn close(text: &str) -> Result<String, Refusal> {
     Ok(text.to_owned())
 }
 
-/// Compose the note retained on either Design finish outcome.
-///
-/// # Errors
-///
-/// Returns [`Refusal::Missing`] when the note is blank.
-pub fn finish_note(text: &str) -> Result<String, Refusal> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err(Refusal::Missing {
-            field: "Note",
-            hint: "type a note explaining the Design's outcome",
-        });
-    }
-    Ok(text.to_owned())
-}
-
 /// A refusal held for display, or nothing while the last submission stood.
 ///
 /// The form keeps one of these rather than a bare [`Option<String>`] so that

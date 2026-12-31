@@ -187,7 +187,8 @@ fn local_outcome(arrival: &TaskArrived, outcome: &DecisionOutcome) -> bool {
                     .all(|output| output.verdict == wire::rooms::OutputVerdict::Accepted)
         }
         (Some(wire::body::DesignOutcome::Delivered), DecisionOutcome::Concluded { note }) => {
-            note.as_deref() == Some(arrival.validation.trim())
+            let text = arrival.validation.trim();
+            note.as_deref() == (!text.is_empty()).then_some(text)
         }
         (Some(wire::body::DesignOutcome::Failed), DecisionOutcome::Collapsed { reason }) => {
             reason == arrival.validation.trim()

@@ -221,12 +221,17 @@ fn conclusion_remains_design_only_while_ordinary_close_can_settle_a_design() {
         transition_witnesses(heads),
         &TaskClose {
             task: design.clone(),
-            validation: "closed".to_owned(),
+            validation: " \t".to_owned(),
             force_claimed: true,
         },
     );
     assert_committed(closed);
     assert!(workflow(&bus, epoch, &design).status.is_completed());
+    let settled = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(
+        at(&settled, &design).design_standing(),
+        Some(wire::intent::DesignStanding::Closed)
+    );
     clean(&root, bus);
 }
 
@@ -257,10 +262,6 @@ fn failed_finish_tombstones_unselected_tree_without_retracting_selected_output()
         );
     }
 
-    for blank in ["", "  \n"] {
-        let refused = conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, collapse(blank));
-        assert_eq!(refusal_reason(&refused), "task::finish-note-empty");
-    }
     let answer = assert_committed(conclude(
         &bus,
         epoch,
@@ -325,8 +326,13 @@ fn failed_finish_tombstones_unselected_tree_without_retracting_selected_output()
 }
 
 #[test]
-fn an_outputless_pass_accepts_either_outcome_and_note_through_both_routes() {
-    for by_decision in [false, true] {
+fn an_outputless_pass_accepts_either_outcome_with_or_without_a_note_through_both_routes() {
+    for (by_decision, written) in [
+        (false, ""),
+        (true, " \t"),
+        (false, "Reviewed the evidence."),
+        (true, "Reviewed the evidence."),
+    ] {
         for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
             let (root, bus, epoch, seats) = fixture("design-finish-pass", 1);
             let design = add_controller(
@@ -352,20 +358,11 @@ fn an_outputless_pass_accepts_either_outcome_and_note_through_both_routes() {
                     conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, finish)
                 }
             };
-            let facts = fact_count(&bus);
+            let finish = body::DesignConclusion::finish(outcome, written.to_owned());
             assert_eq!(
-                refusal_reason(&submit(body::DesignConclusion::Done { note: None })),
-                "task::finish-note-empty",
+                finish.note(),
+                (!written.trim().is_empty()).then(|| written.trim())
             );
-            let blank = body::DesignConclusion::finish(outcome, " \t".to_owned());
-            if by_decision {
-                assert_blank_decision_refused(&bus, epoch, &design, blank);
-            } else {
-                assert_eq!(refusal_reason(&submit(blank)), "task::finish-note-empty");
-            }
-            assert_eq!(fact_count(&bus), facts);
-            let finish =
-                body::DesignConclusion::finish(outcome, "Reviewed the evidence.".to_owned());
             assert_committed(submit(finish.clone()));
             assert_eq!(
                 workflow(&bus, epoch, &design).concluded_positively(),
@@ -375,47 +372,6 @@ fn an_outputless_pass_accepts_either_outcome_and_note_through_both_routes() {
             clean(&root, bus);
         }
     }
-}
-
-fn assert_blank_decision_refused(
-    bus: &Bus,
-    epoch: CanonicalUuid,
-    design: &TaskHandle,
-    blank: body::DesignConclusion,
-) {
-    let (source, basis) = read_pass(bus, epoch, design);
-    let request = PreparationDecide {
-        decision: PreparationDecision {
-            decision: DecisionRef {
-                controller: design.born().unwrap(),
-                decision: wire::SequenceCode::new(1),
-            },
-            source,
-            basis,
-            outcome: DecisionOutcome::finish(blank),
-        },
-    };
-    let mut expected = conclusion_witnesses(bus, epoch, design);
-    expected.push(Witness::Proposal {
-        proposal: ProposalRef::Decision {
-            decision: request.decision.decision.clone(),
-        },
-        head: None,
-    });
-    expected.push(Witness::Room {
-        room: request.decision.decision.controller.clone(),
-        head: request.decision.basis.room,
-    });
-    assert!(matches!(
-        admit_command(
-            epoch,
-            Actor::TEST_PRINCIPAL,
-            CommandKind::PreparationDecide,
-            expected,
-            &request,
-        ),
-        Err(wire::CommandRejection::Fault(fault)) if fault.reason == "command::body-undecodable"
-    ));
 }
 
 #[test]

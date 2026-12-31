@@ -394,11 +394,10 @@ impl DecisionDraft {
             Choice::Return => Ok(DecisionOutcome::Returned {
                 reason: self.return_reason(offered, comment),
             }),
-            Choice::Finish(outcome) => crate::compose::finish_note(comment)
-                .map(|note| DecisionOutcome::finish(DesignConclusion::finish(outcome, note)))
-                .map_err(|_| {
-                    "preparation::finish-note-empty: give a note explaining the outcome".to_owned()
-                }),
+            Choice::Finish(outcome) => Ok(DecisionOutcome::finish(DesignConclusion::finish(
+                outcome,
+                comment.to_owned(),
+            ))),
             Choice::Resolve => {
                 if self
                     .verdicts

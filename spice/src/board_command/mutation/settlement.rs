@@ -52,15 +52,6 @@ impl Settlement<'_> {
         }
     }
 
-    /// The text retained on this settlement.
-    fn text(&self) -> Option<&str> {
-        match self {
-            Self::Delete(delete) => Some(&delete.reason),
-            Self::Close(close) => Some(&close.validation),
-            Self::Conclude(conclude) => conclude.conclusion.note(),
-        }
-    }
-
     fn force_claimed(self) -> bool {
         match self {
             Self::Delete(delete) => delete.force_claimed,
@@ -84,20 +75,17 @@ impl Settlement<'_> {
         }
     }
 
-    fn empty_refusal(self) -> (&'static str, &'static str) {
+    fn require_text(self, design: bool) -> Result<(), (&'static str, &'static str)> {
         match self {
-            Self::Delete(_) => (
+            Self::Delete(delete) if delete.reason.trim().is_empty() => Err((
                 "task::delete-reason-empty",
                 "state why the task leaves the board",
-            ),
-            Self::Close(_) => (
+            )),
+            Self::Close(close) if !design && close.validation.trim().is_empty() => Err((
                 "task::close-validation-empty",
                 "state the evidence or reason the task is complete",
-            ),
-            Self::Conclude(_) => (
-                "task::finish-note-empty",
-                "give a note explaining the Design's outcome",
-            ),
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -138,7 +126,11 @@ impl Settlement<'_> {
             Self::Close(close) => write.fact(
                 body::TaskClosed {
                     task,
-                    validation: close.validation.clone(),
+                    validation: if close.validation.trim().is_empty() {
+                        String::new()
+                    } else {
+                        close.validation.clone()
+                    },
                     phase: entry.workflow().phase,
                     claimed,
                 },
@@ -147,7 +139,18 @@ impl Settlement<'_> {
             Self::Conclude(conclude) => write.fact(
                 body::TaskConcluded {
                     task,
-                    conclusion: conclude.conclusion.clone(),
+                    conclusion: match &conclude.conclusion {
+                        body::DesignConclusion::Done { note } => body::DesignConclusion::finish(
+                            body::DesignOutcome::Delivered,
+                            note.clone().unwrap_or_default(),
+                        ),
+                        body::DesignConclusion::Collapsed { reason } => {
+                            body::DesignConclusion::finish(
+                                body::DesignOutcome::Failed,
+                                reason.clone(),
+                            )
+                        }
+                    },
                 },
                 cause,
             ),
@@ -616,15 +619,21 @@ fn require_controlled_unheld(
 fn controlled_validation(controller: &Entry, settlement: Settlement<'_>) -> String {
     let detail = match settlement {
         Settlement::Delete(delete) => format!("was deleted: {}", delete.reason.trim()),
-        Settlement::Close(close) => format!("was closed: {}", close.validation.trim()),
+        Settlement::Close(close) if !close.validation.trim().is_empty() => {
+            format!("was closed: {}", close.validation.trim())
+        }
+        Settlement::Close(_) => "was closed".to_owned(),
         Settlement::Conclude(TaskConclude {
             conclusion: body::DesignConclusion::Done { .. },
             ..
         }) => "was concluded before selecting this output".to_owned(),
         Settlement::Conclude(TaskConclude {
-            conclusion: body::DesignConclusion::Collapsed { reason },
+            conclusion: conclusion @ body::DesignConclusion::Collapsed { .. },
             ..
-        }) => format!("was collapsed: {}", reason.trim()),
+        }) => conclusion.note().map_or_else(
+            || "finished with a failed premise".to_owned(),
+            |reason| format!("was collapsed: {}", reason.trim()),
+        ),
     };
     format!("Controller {} {detail}", controller.handle())
 }
@@ -642,14 +651,13 @@ fn admitted_entry<'a>(
             "read board and name one current task handle",
         ));
     };
-    if settlement.text().is_none_or(|text| text.trim().is_empty()) {
-        let (reason, remedy) = settlement.empty_refusal();
-        return Err(refusal(reason, Some(entry.handle().to_string()), remedy));
-    }
     let design = entry
         .statement()
         .intent
         .is_some_and(wire::TaskIntent::is_design);
+    if let Err((reason, remedy)) = settlement.require_text(design) {
+        return Err(refusal(reason, Some(entry.handle().to_string()), remedy));
+    }
     match settlement {
         Settlement::Conclude(_) if !design => {
             return Err(refusal(
@@ -758,7 +766,7 @@ pub(in crate::board_command) fn nested_finish_refusal(task: &TaskHandle) -> Outc
     refusal(
         "task::finish-nested",
         Some(task.to_string()),
-        "the final holder finishes an accepted nested Design with `spice task done --finish delivered|failed --validation TEXT`; return any retained pass to research",
+        "the final holder finishes an accepted nested Design with `spice task done --finish delivered|failed`; return any retained pass to research",
     )
 }
 

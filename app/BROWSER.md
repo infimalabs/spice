@@ -100,9 +100,10 @@ A Design whose completed pass offers no output opens it in its **Yours** row.
 Check the pass fact, accepted decision comment, released output commit and
 final-review evidence, Drafts finishing withdraws, and the
 statement/workflow/claim witnesses. **Finish** requires **Delivered** or
-**Premise failed** and a nonblank **Note**. **Return to the room** requires
-only the note. For each finish outcome, reopen the Design and verify its
-recorded outcome and note.
+**Premise failed**; the note is optional. **Return to the room** still needs
+feedback. Reopen after finishing with and without a note and verify the
+recorded outcome. The Design's observation composer offers one **Finish**
+with those same outcomes, and **Close** with no required note.
 
 The action bar and context disclosures are the complete GUI surface. They do
 not render a terminal command or serialized decision; the native actions own

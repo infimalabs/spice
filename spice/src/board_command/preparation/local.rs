@@ -67,21 +67,12 @@ impl<'a> LocalPass<'a> {
             body::DesignConclusion::finish(outcome, done.validation.trim().to_owned())
         });
         let outcome = match &finish {
-            Some(finish) if !done.validation.trim().is_empty() => {
-                DecisionOutcome::finish(finish.clone())
-            }
-            Some(_) => {
-                return Err(refusal(
-                    "task::finish-note-empty",
-                    Some(entry.handle().to_string()),
-                    "give --validation TEXT explaining the selected finish outcome",
-                ));
-            }
+            Some(finish) => DecisionOutcome::finish(finish.clone()),
             None if pass.proposal.outputs.is_empty() => {
                 return Err(refusal(
                     "preparation::local-outcome-required",
                     Some(entry.handle().to_string()),
-                    "file a Plan or Design to release, or use --finish delivered|failed with a validation note",
+                    "file a Plan or Design to release, or use --finish delivered|failed",
                 ));
             }
             None => DecisionOutcome::Resolved {

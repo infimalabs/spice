@@ -129,7 +129,7 @@ const SECTIONS: &[Section] = &[
             },
             Row {
                 keys: &[&[COMMAND, "Shift", "Enter"]],
-                action: "Finish a task note with its offered Close or Conclude",
+                action: "Use the offered Finish or Close action",
             },
             Row {
                 keys: &[&["+"], &["−"], &["0"]],
