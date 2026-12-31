@@ -202,12 +202,12 @@ fn round_completed(phase: &str) -> AnyFact {
     })
 }
 
-fn arrived() -> AnyFact {
+fn arrived(claimed: u64) -> AnyFact {
     any(TaskArrived {
         design_outcome: None,
         task: design(),
         operation: None,
-        claimed: Seq::new(1).expect("claim"),
+        claimed: Seq::new(claimed).expect("claim"),
         lane: lane(1),
         occupant: lane(3),
         phase: Phase::Design,
@@ -274,11 +274,15 @@ fn authorized(sequence: u64, outputs: &[i64]) -> AnyFact {
 
 /// Lane 1 wins `subject` in `phase`.
 fn won(subject: i64, phase: &str) -> AnyFact {
+    won_by(subject, phase, 1)
+}
+
+fn won_by(subject: i64, phase: &str, holder: u8) -> AnyFact {
     any(ClaimWon {
         task: task(subject),
-        actor: Actor::Lane(lane(1)),
-        lane: lane(1),
-        occupant: lane(3),
+        actor: Actor::Lane(lane(holder)),
+        lane: lane(holder),
+        occupant: lane(holder + 2),
         epoch: lane(4),
         cell: crate::ClaimCell {
             topic: Some("/spice/rooms".parse().expect("fixture topic")),
@@ -356,17 +360,22 @@ impl Journal {
         let seq = Seq::new(self.next).expect("seq");
         self.next += 1;
         if DesignCycles::observes(fact) {
-            self.cycles.observe(&Envelope {
-                v: WireVersion::CURRENT,
-                seq,
-                at: instant(),
-                actor: Actor::Lane(lane(1)),
-                origin: format!("task:{}", design())
-                    .parse()
-                    .expect("fixture origin"),
-                cause,
-                fact: fact.clone(),
-            });
+            self.cycles
+                .observe(
+                    &Envelope {
+                        v: WireVersion::CURRENT,
+                        seq,
+                        at: instant(),
+                        actor: Actor::Lane(lane(1)),
+                        origin: format!("task:{}", design())
+                            .parse()
+                            .expect("fixture origin"),
+                        cause,
+                        fact: fact.clone(),
+                    },
+                    |_| Ok::<_, std::convert::Infallible>(false),
+                )
+                .expect("fixture does not steal");
         }
         self
     }
@@ -381,7 +390,7 @@ impl Journal {
 
     fn submit(&mut self) -> &mut Self {
         let arrival = Seq::new(self.next);
-        self.fold(&arrived())
+        self.fold(&arrived(self.next - 1))
             .fold_after(&round_completed("design"), arrival)
     }
 
@@ -595,7 +604,7 @@ fn staffing_completions_in_retained_history_do_not_offer_new_decisions() {
     ] {
         let mut journal = Journal::new();
         steeping(&mut journal, 3);
-        journal.fold(&won(DESIGN, "design")).fold(&arrived());
+        journal.fold(&won(DESIGN, "design")).fold(&arrived(4));
         let staffing = Seq::new(journal.next);
         journal
             .fold(&cause)
@@ -693,6 +702,38 @@ fn a_clean_final_review_settles_released_work() {
 }
 
 #[test]
+fn replay_keeps_a_staffed_pass_open_through_an_arrival_and_release() {
+    let mut journal = Journal::new();
+    journal.fold(&won(DESIGN, "design"));
+    journal.fold(&won_by(DESIGN, "design", 2));
+    journal.fold(&arrived(1));
+    journal.fold_after(&freed(DESIGN), Seq::new(3));
+    assert_eq!(journal.facts().horizon, None);
+    assert_eq!(journal.facts().end, None);
+
+    journal.fold(&any(ClaimCarried {
+        task: design(),
+        lane: lane(2),
+        occupant: lane(5),
+        ancestor: lane(4),
+        epoch: lane(6),
+        source: crate::body::SourceBoundary::Proven { heads: Vec::new() },
+    }));
+    assert_eq!(journal.facts().horizon, None);
+    journal.fold(&any(ClaimLapsed {
+        task: design(),
+        occupant: lane(5),
+        expiry: instant(),
+        parked: None,
+        capture_failure: None,
+        capture_source: None,
+    }));
+    assert_eq!(journal.facts().horizon, Seq::new(6));
+    assert_eq!(journal.facts().end, Some(DesignPassEnd::Abandoned));
+    assert_eq!(journal.facts().pass, None);
+}
+
+#[test]
 fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
     let mut journal = Journal::new();
     steeping(&mut journal, 3);
@@ -708,7 +749,7 @@ fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
     journal.fold(&won(DESIGN, "design"));
     journal.fold(&any(ClaimLapsed {
         task: design(),
-        occupant: lane(1),
+        occupant: lane(3),
         expiry: instant(),
         parked: None,
         capture_failure: None,

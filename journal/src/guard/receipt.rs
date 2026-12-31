@@ -12,6 +12,49 @@ pub enum CommandReplay {
 }
 
 impl JournalRead<'_> {
+    /// Whether a Design-phase claim win replaced an existing holder.
+    ///
+    /// A steal at capacity retires the newest claim at the new win's own
+    /// position, without a separate release fact. The original command and
+    /// answer distinguish that transition from filling a vacant seat.
+    pub fn displacing_claim_win(
+        &self,
+        position: wire::Seq,
+        actor: &wire::Actor,
+    ) -> Result<bool, GuardError> {
+        let position = i64::try_from(position.get())
+            .map_err(|_| GuardError::Invalid("claim receipt position exceeds SQLite".to_owned()))?;
+        let kind = wire::CommandKind::ClaimWin;
+        // A named win in an already staffed Design opens its transaction.
+        let receipt = self
+            .connection
+            .query_row(
+                "SELECT request, response FROM command_receipts \
+                 WHERE command_kind = ?1 AND actor = ?2 AND first_seq = ?3",
+                rusqlite::params![kind.as_str(), actor.to_string(), position],
+                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()
+            .map_err(GuardError::Store)?;
+        let Some((request, response)) = receipt else {
+            return Ok(false);
+        };
+        let request: wire::Command<wire::intent::ClaimWin> = wire::decode(&request)
+            .map_err(|error| GuardError::Invalid(format!("claim receipt request: {error}")))?;
+        if !matches!(request.body.rule.as_str(), "steal" | "recoversteal") {
+            return Ok(false);
+        }
+        let response: wire::Response<wire::intent::ClaimAnswer> = wire::decode(&response)
+            .map_err(|error| GuardError::Invalid(format!("claim receipt answer: {error}")))?;
+        if let wire::Outcome::Reply(reply) = response.outcome {
+            Ok(!reply.body.nothing_stolen)
+        } else {
+            Err(GuardError::Invalid(
+                "durable claim receipt lacks a successful answer".to_owned(),
+            ))
+        }
+    }
+
     /// Recover the durable answer for an exact retry of one admitted command.
     pub fn command_replay(
         &self,

@@ -1,9 +1,9 @@
 //! Design pass cycle.
 //!
 //! An open Design alternates between passes and the steeping those passes
-//! need. A pass is a claim won in the design phase; releasing an intake claim
-//! ends none. A pass ends at its boundary: the round its final participant
-//! completed with `task done`, or a free or lapse that abandoned it. Every
+//! need. A pass stays open while a claim won in its design phase remains.
+//! Its final `task done` submits the round; losing the last holder without
+//! that completion abandons it. Releasing an intake claim ends no pass. Every
 //! pass, the first included, is ready exactly while every charge the Design
 //! has received steeps the current statement; readiness is never latched, so
 //! a Design that drops under that threshold gathers input again. A completed
@@ -25,10 +25,14 @@ use super::{
     DesignItems, ExecutionAuthorized, OutputControlled, PreparationDecided, RoomContributed,
 };
 use crate::body::{
-    ClaimFreed, ClaimLapsed, ClaimWon, TaskAdded, TaskArrived, TaskClosed, TaskCompletionStatus,
-    TaskConcluded, TaskDeleted, TaskDone, TaskReviewed, TaskRoundCompleted,
+    ClaimCarried, ClaimFreed, ClaimLapsed, ClaimRebound, ClaimWon, TaskAdded, TaskArrived,
+    TaskClosed, TaskCompletionStatus, TaskConcluded, TaskDeleted, TaskDone, TaskReviewed,
+    TaskRoundCompleted,
 };
-use crate::{AnyFact, Envelope, FactKind, Phase, Seq, SequenceCode, TaskHandle, TaskStamp};
+use crate::{
+    Actor, AnyFact, CanonicalUuid, Envelope, FactKind, Phase, Seq, SequenceCode, TaskHandle,
+    TaskStamp,
+};
 
 /// What one open Design's pass cycle waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,16 +426,29 @@ impl DesignCycleFacts {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PassHolder {
+    claim: Seq,
+    actor: Actor,
+    lane: CanonicalUuid,
+    occupant: CanonicalUuid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PassArrival {
+    fact: Seq,
+    round: Seq,
+    opened: Option<Seq>,
+}
+
 /// One Design's fold state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct DesignCycleFold {
     /// Each charged question item's series; steeping is judged against the
     /// current statement when the facts are read.
     items: DesignItems,
-    /// Most recent arrival (fact and round) for checking a completion's cause.
-    arrival: Option<(Seq, Seq)>,
-    /// The pass completed before its final holder released it.
-    completed: bool,
+    holders: Vec<PassHolder>,
+    arrival: Option<PassArrival>,
     proposal: Option<super::SubmittedPass>,
     facts: DesignCycleFacts,
 }
@@ -450,14 +467,28 @@ impl DesignCycleFold {
         self.items.steeped(term)
     }
 
-    fn completed(&mut self, seq: Seq, proposal: Option<&super::SubmittedPass>) {
+    fn arrived(&mut self, seq: Seq, arrived: &TaskArrived) {
+        self.arrival = Some(PassArrival {
+            fact: seq,
+            round: arrived.round,
+            opened: self.facts.horizon,
+        });
+        self.release(seq, |holder| holder.claim == arrived.claimed);
+    }
+
+    fn completed(&mut self, row: &Envelope<AnyFact>, completed: &TaskRoundCompleted) {
+        let Some(arrival) = self
+            .arrival
+            .filter(|arrival| row.cause == Some(arrival.fact) && completed.round == arrival.round)
+        else {
+            return;
+        };
         if self.facts.pass.is_none() {
-            self.facts.opened = self.facts.horizon;
-            self.facts.pass = Some(seq);
-            self.proposal = proposal.cloned();
+            self.facts.opened = arrival.opened;
+            self.facts.pass = Some(row.seq);
+            self.proposal.clone_from(&completed.proposal);
         }
-        self.boundary(seq);
-        self.completed = true;
+        self.boundary(row.seq);
         self.facts.end = Some(DesignPassEnd::Completed);
     }
 
@@ -468,23 +499,32 @@ impl DesignCycleFold {
         self.facts.decision = Some(seq);
     }
 
-    fn released(&mut self, seq: Seq) {
-        self.boundary(seq);
-        self.facts.end = Some(if self.completed {
-            DesignPassEnd::Completed
-        } else {
-            DesignPassEnd::Abandoned
-        });
-        self.completed = false;
+    fn release(&mut self, seq: Seq, matches: impl Fn(&PassHolder) -> bool) {
+        if let Some(index) = self.holders.iter().position(matches) {
+            self.holders.remove(index);
+            if self.holders.is_empty() {
+                self.boundary(seq);
+                self.facts.end = Some(DesignPassEnd::Abandoned);
+            }
+        }
+    }
+
+    fn transfer(&mut self, lane: CanonicalUuid, ancestor: CanonicalUuid, occupant: CanonicalUuid) {
+        if let Some(holder) = self
+            .holders
+            .iter_mut()
+            .find(|holder| holder.lane == lane && holder.occupant == ancestor)
+        {
+            holder.occupant = occupant;
+        }
     }
 }
 
 /// Pass-cycle evidence for every Design, folded from journal facts in order.
 ///
-/// A pass is a claim held in the design phase: only a release of a claim won
-/// there is a pass boundary, so releasing an intake claim, before or after the
-/// phase change into design, leaves the first pass gated on maturity. A settled
-/// task's fold is dropped. Released work maps each authorized
+/// Losing the last Design-phase holder ends a pass without a submission;
+/// intake claims do not open passes. A settled task's fold is dropped.
+/// Released work maps each authorized
 /// output or Plan-constructed task to its controlling Design so its settlement
 /// reaches that Design.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -493,8 +533,6 @@ pub struct DesignCycles {
     released_work: HashMap<TaskStamp, TaskStamp>,
     constructed_work: HashMap<TaskStamp, TaskStamp>,
     drafts: HashSet<TaskStamp>,
-    /// Tasks whose live claim was won in the design phase.
-    passes: HashSet<TaskStamp>,
 }
 
 impl DesignCycles {
@@ -512,6 +550,8 @@ impl DesignCycles {
                 | FactKind::OutputControlled
                 | FactKind::TaskPhased
                 | FactKind::ClaimWon
+                | FactKind::ClaimCarried
+                | FactKind::ClaimRebound
                 | FactKind::ClaimFreed
                 | FactKind::ClaimLapsed
                 | FactKind::TaskDone
@@ -585,8 +625,17 @@ impl DesignCycles {
         }
     }
 
-    /// Fold one retained journal fact, including its immediate cause.
-    pub fn observe(&mut self, row: &Envelope<AnyFact>) {
+    /// Fold one journal fact. On a win alongside another Design holder,
+    /// consult the retained receipt to distinguish a join from a full steal.
+    ///
+    /// # Errors
+    ///
+    /// Propagates failure to read the retained receipt.
+    pub fn observe<E>(
+        &mut self,
+        row: &Envelope<AnyFact>,
+        stole: impl FnOnce(&Actor) -> Result<bool, E>,
+    ) -> Result<(), E> {
         let fact = &row.fact;
         match fact.kind() {
             FactKind::RoomContributed => {
@@ -601,16 +650,25 @@ impl DesignCycles {
             FactKind::TaskAdded | FactKind::OutputControlled | FactKind::TaskPhased => {
                 self.observe_control(fact)
             }
-            FactKind::ClaimWon
-            | FactKind::ClaimFreed
+            FactKind::ClaimWon => {
+                if let Some(won) = fact.as_body::<ClaimWon>()
+                    && won.cell.phase == Phase::Design
+                {
+                    self.win(row, won, stole)?;
+                }
+            }
+            FactKind::ClaimFreed
             | FactKind::ClaimLapsed
-            | FactKind::TaskDone
+            | FactKind::ClaimCarried
+            | FactKind::ClaimRebound => self.observe_claim(row),
+            FactKind::TaskDone
             | FactKind::TaskReviewed
             | FactKind::TaskClosed
             | FactKind::TaskDeleted
             | FactKind::TaskConcluded => self.observe_task(row),
             _ => {}
         }
+        Ok(())
     }
 
     fn design(&mut self, design: &TaskStamp) -> &mut DesignCycleFold {
@@ -621,18 +679,15 @@ impl DesignCycles {
         let fact = &row.fact;
         if let Some(arrived) = fact.as_body::<TaskArrived>() {
             if arrived.phase == Phase::Design {
-                self.design(&arrived.task).arrival = Some((row.seq, arrived.round));
+                self.design(&arrived.task).arrived(row.seq, arrived);
             }
         } else if let Some(completed) = fact.as_body::<TaskRoundCompleted>() {
             // Retained releases and target edits could complete the round
             // without a final arrival. They never create an undecided pass.
             if completed.phase == Phase::Design
                 && let Some(fold) = self.designs.get_mut(&completed.task)
-                && row
-                    .cause
-                    .is_some_and(|cause| fold.arrival == Some((cause, completed.round)))
             {
-                fold.completed(row.seq, completed.proposal.as_ref());
+                fold.completed(row, completed);
             }
         } else if let Some(decided) = fact.as_body::<PreparationDecided>() {
             self.design(&decided.decision.decision.controller)
@@ -683,32 +738,51 @@ impl DesignCycles {
         }
     }
 
-    /// A claim won in the design phase opens a pass its release ends; a
-    /// completed `task::done` or `task::reviewed` positively settles its
-    /// task; a phase advance or a finding leaves released work pending.
+    fn win<E>(
+        &mut self,
+        row: &Envelope<AnyFact>,
+        won: &ClaimWon,
+        stole: impl FnOnce(&Actor) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        let holders = &mut self.design(&won.task).holders;
+        if let Some(index) = holders.iter().position(|holder| holder.actor == won.actor) {
+            holders.remove(index);
+        } else if !holders.is_empty() && row.cause.is_none() && stole(&won.actor)? {
+            let _ = holders.pop();
+        }
+        holders.push(PassHolder {
+            claim: row.seq,
+            actor: won.actor.clone(),
+            lane: won.lane,
+            occupant: won.occupant,
+        });
+        Ok(())
+    }
+
+    fn observe_claim(&mut self, row: &Envelope<AnyFact>) {
+        let fact = &row.fact;
+        if let Some(freed) = fact.as_body::<ClaimFreed>()
+            && let Some(fold) = self.designs.get_mut(&freed.task)
+        {
+            fold.release(row.seq, |holder| holder.actor == freed.actor);
+        } else if let Some(lapsed) = fact.as_body::<ClaimLapsed>()
+            && let Some(fold) = self.designs.get_mut(&lapsed.task)
+        {
+            fold.release(row.seq, |holder| holder.occupant == lapsed.occupant);
+        } else if let Some(carried) = fact.as_body::<ClaimCarried>()
+            && let Some(fold) = self.designs.get_mut(&carried.task)
+        {
+            fold.transfer(carried.lane, carried.ancestor, carried.occupant);
+        } else if let Some(rebound) = fact.as_body::<ClaimRebound>()
+            && let Some(fold) = self.designs.get_mut(&rebound.task)
+        {
+            fold.transfer(rebound.lane, rebound.ancestor, rebound.occupant);
+        }
+    }
+
+    /// A phase advance or a finding leaves released work pending.
     fn observe_task(&mut self, row: &Envelope<AnyFact>) {
         let fact = &row.fact;
-        let released = if let Some(won) = fact.as_body::<ClaimWon>() {
-            if won.cell.phase == Phase::Design {
-                self.passes.insert(won.task.clone());
-                if let Some(fold) = self.designs.get_mut(&won.task) {
-                    fold.completed = false;
-                }
-            } else {
-                self.passes.remove(&won.task);
-            }
-            return;
-        } else if let Some(freed) = fact.as_body::<ClaimFreed>() {
-            Some(&freed.task)
-        } else {
-            fact.as_body::<ClaimLapsed>().map(|lapsed| &lapsed.task)
-        };
-        if let Some(task) = released {
-            if self.passes.remove(task) {
-                self.design(task).released(row.seq);
-            }
-            return;
-        }
         let settled = if let Some(done) = fact.as_body::<TaskDone>() {
             if !done
                 .terminal
@@ -733,7 +807,6 @@ impl DesignCycles {
             return;
         };
         self.designs.remove(settled);
-        self.passes.remove(settled);
         self.drafts.remove(settled);
         self.constructed_work.remove(settled);
         if let Some(controller) = self.released_work.remove(settled)
