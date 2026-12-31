@@ -322,7 +322,8 @@ owns each rule summarized here.
   An earlier offer with execution or descendants must return to research;
   recorded decisions and released work keep their standing.
 
-  At a root, finish an outputless offer with a note as delivered or failed:
+  At a root, resolve or return an outstanding offer before finishing. An
+  outputless pass can finish with a note as delivered or failed:
   `spice task finish HANDLE --outcome delivered|failed --note TEXT`. In an
   accepted nested Design, the final holder uses
   `spice task done --finish delivered|failed --validation TEXT`. An empty

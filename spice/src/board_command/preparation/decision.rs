@@ -121,15 +121,10 @@ fn offered_outputs<'a>(
     snapshot: &'a bus::TaskSnapshot,
     design: &'a TaskStamp,
 ) -> impl Iterator<Item = &'a journal::TaskHeads> {
-    snapshot.tasks().iter().filter(move |heads| {
-        let statement = heads.statement().body();
-        heads.workflow().body().status.is_pending()
-            && heads.workflow().body().is_draft()
-            && !statement.term.is_empty()
-            && statement.preparation.as_ref().is_some_and(|preparation| {
-                preparation.controller == *design && !preparation.filing_required
-            })
-    })
+    snapshot
+        .tasks()
+        .iter()
+        .filter(move |heads| legacy_offer_includes(design, *heads))
 }
 
 pub(super) fn revision(heads: &journal::TaskHeads) -> OutputRevision {

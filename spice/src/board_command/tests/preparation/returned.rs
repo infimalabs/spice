@@ -256,17 +256,50 @@ fn feedback_remains_owed_when_the_claim_moves_before_consumption() {
 }
 
 #[test]
-fn a_failed_pass_decision_tombstones_its_unreleased_outputs() {
-    let fixture = Returnable::new("design-collapse", 1);
-    assert_committed(fixture.decide(DecisionOutcome::Collapsed {
-        reason: "the premise did not hold".to_owned(),
-    }));
-    let current = board(&fixture.bus, fixture.epoch, Actor::TEST_PRINCIPAL);
-    let workflow = &at(&current, &fixture.design).workflow.body;
-    assert!(workflow.status.is_completed());
-    assert!(!workflow.concluded_positively());
-    for output in &fixture.outputs {
-        assert!(at(&current, output).workflow.body.status.is_deleted());
+fn an_unresolved_offer_prevents_both_routes_to_finish() {
+    let fixture = Returnable::new("design-finish-unresolved-offer", 1);
+    let before = board(&fixture.bus, fixture.epoch, Actor::TEST_PRINCIPAL);
+    for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
+        let finish = body::DesignConclusion::finish(outcome, "Reviewed the evidence.".to_owned());
+        for refused in [
+            fixture.decide(DecisionOutcome::finish(finish.clone())),
+            conclude(
+                &fixture.bus,
+                fixture.epoch,
+                Actor::TEST_PRINCIPAL,
+                &fixture.design,
+                finish,
+            ),
+        ] {
+            assert_eq!(
+                refusal_reason(&refused),
+                "preparation::finish-offer-pending"
+            );
+        }
     }
+    let after = board(&fixture.bus, fixture.epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(
+        at(&after, &fixture.design).design_cycle.pass,
+        at(&before, &fixture.design).design_cycle.pass
+    );
+    assert!(
+        at(&after, &fixture.design)
+            .workflow
+            .body
+            .status
+            .is_pending()
+    );
+    assert!(fixture.decision_outcomes().is_empty());
+    for output in &fixture.outputs {
+        assert_eq!(at(&after, output).workflow, at(&before, output).workflow);
+    }
+    assert_committed(fixture.decide(Returnable::returned("Rework the offer.")));
+    assert_committed(conclude(
+        &fixture.bus,
+        fixture.epoch,
+        Actor::TEST_PRINCIPAL,
+        &fixture.design,
+        body::DesignConclusion::finish(body::DesignOutcome::Failed, "Premise failed.".to_owned()),
+    ));
     fixture.finish();
 }

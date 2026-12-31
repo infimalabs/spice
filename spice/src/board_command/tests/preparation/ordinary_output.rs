@@ -72,6 +72,19 @@ fn a_retained_offer_of_execution_or_descendants_can_return_but_cannot_resolve() 
             refusal_reason(&select_outputs(&bus, epoch, &design, &[], 1)),
             "preparation::offer-needs-return",
         );
+        assert_eq!(
+            refusal_reason(&conclude(
+                &bus,
+                epoch,
+                Actor::TEST_PRINCIPAL,
+                &design,
+                body::DesignConclusion::finish(
+                    body::DesignOutcome::Delivered,
+                    "The purpose was delivered.".to_owned(),
+                ),
+            )),
+            "preparation::finish-offer-pending",
+        );
         let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
         assert!(at(&before, &design).design_cycle.pass.is_some());
         assert_committed(decide(
