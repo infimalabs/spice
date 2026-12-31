@@ -80,11 +80,12 @@ async fn send_draft(
     respond: &crate::client_action::TaskResponse,
 ) -> Result<CanonicalUuid, String> {
     use crate::client_action::DraftRequest;
-    // An image set moves no journal head, so the Draft's detail is read again
-    // once it lands instead of waiting on a board change that never comes.
+    // The editor waits for a detail read after each Save, including images
+    // which move no journal head.
     let reread = match request {
         DraftRequest::Media { request, .. } => request.task.born().ok(),
-        DraftRequest::Create { .. } | DraftRequest::Edit { .. } | DraftRequest::File { .. } => None,
+        DraftRequest::Edit { request, .. } => request.task.born().ok(),
+        DraftRequest::Create { .. } | DraftRequest::File { .. } => None,
     };
     let pending = PendingKind::Draft {
         respond: respond.clone(),

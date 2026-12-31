@@ -199,6 +199,11 @@ impl AppRuntime {
             self.task_details.states.remove(task);
             return;
         }
+        // A mutation can owe a second read while this one is in flight.
+        // Keep the previous detail and its editor until that read settles.
+        if self.task_details.owed.contains(task) {
+            return;
+        }
         let state = TaskDetailState::settle(
             &admitted.get().outcome,
             |answer| (answer.task.statement.body.born == *task).then(|| Rc::new(answer.clone())),
