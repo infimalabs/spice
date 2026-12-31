@@ -87,8 +87,9 @@ pub(super) fn render_arrangement(
     })
 }
 
-/// Connection state, its current admitted journal cursor, and the product
-/// version, in the order they appear in the header's lower status line.
+/// The resident summary the open view's header carries beside its kicker:
+/// resident state and its current admitted journal cursor over the product
+/// version, which the kicker beside it already names.
 pub(super) fn render_resident_summary(
     connection: &Connection,
     now_millis: i64,
@@ -268,11 +269,6 @@ fn render_product_version(identity: Option<&AppIdentity>, update: Option<&AppUpd
             "Reload Spice to update; {}",
             update_identity.replace('\n', "; ")
         );
-        let update_label = if identity.is_some() {
-            label
-        } else {
-            "Update".to_owned()
-        };
         html! {
             <button
                 class="app-product-version app-product-version--update"
@@ -290,7 +286,7 @@ fn render_product_version(identity: Option<&AppIdentity>, update: Option<&AppUpd
                 data-app-update-generation={update.generation.to_string()}
                 onclick={reload}
             >
-                <span class="app-product-version-label">{update_label}</span>
+                <span class="app-product-version-label">{label}</span>
                 <span class="app-product-version-indicator" aria-hidden="true">{"↻"}</span>
             </button>
         }

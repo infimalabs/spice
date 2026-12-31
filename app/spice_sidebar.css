@@ -13,12 +13,9 @@
   min-width: 0;
   padding-inline: var(--app-spice-section-inset-inline);
 }
-/* Keep the version beside the connection readouts, outside their live status. */
+/* The resident summary lends its status and version their type; the header
+   places each one. */
 .app-resident-summary {
-  display: flex;
-  align-items: baseline;
-  gap: 1ch;
-  min-width: 0;
   color: var(--muted);
   font: var(--app-type-caption)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -31,11 +28,7 @@
   font-weight: 700;
   white-space: nowrap;
 }
-.app-resident-connection {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.app-resident-connection { flex: 0 0 auto; }
 .app-resident-journal {
   min-width: 0;
   overflow: hidden;
@@ -183,7 +176,6 @@
   stroke-linejoin: round;
 }
 .app-product-version {
-  flex: 0 1 auto;
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -196,7 +188,6 @@
 .app-product-version--update {
   display: inline-flex;
   max-width: 100%;
-  min-inline-size: 2ch;
   min-height: 0;
   align-items: baseline;
   gap: .5ch;

@@ -44,6 +44,7 @@ pub(super) struct Content {
 
 pub(super) struct SidebarRender<'a> {
     pub content: Content,
+    pub project_name: Option<&'a Rc<str>>,
     pub presented: bool,
     pub closing: bool,
     pub close_ref: &'a NodeRef,
@@ -95,7 +96,14 @@ pub(super) fn render(render: SidebarRender<'_>) -> Html {
                     <div class="app-sidebar-frame" data-sidebar-content={render.content.label.to_lowercase()}>
                         <header class="app-sidebar-header">
                             <div>
-                                <p id="app-sidebar-title" class="app-sidebar-kicker">{render.content.label}</p>
+                                if let Some(name) = render.project_name {
+                                    <p id="app-sidebar-title" class="app-sidebar-kicker app-sidebar-project-name" tabindex="0" title={name.clone()}>
+                                        <span>{name.clone()}</span>
+                                        <span class="app-sidebar-project-name-full" aria-hidden="true">{name.clone()}</span>
+                                    </p>
+                                } else {
+                                    <p id="app-sidebar-title" class="app-sidebar-kicker">{render.content.label}</p>
+                                }
                                 {render.content.heading}
                             </div>
                             if !anchored {

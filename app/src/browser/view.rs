@@ -209,6 +209,9 @@ fn render_sidebar(render: &AppRender<'_>, work: Option<&WorkProjection<'_>>) -> 
     };
     let surface = render.surface.read();
     let runtime = surface.as_ref();
+    let project_name = matches!(content, super::sidebar::Content::Spice)
+        .then(|| render.identity.as_ref()?.project_name.as_ref())
+        .flatten();
     let content = match content {
         super::sidebar::Content::Spice => render_spice_sidebar(render, runtime),
         super::sidebar::Content::Tasks(selection) => {
@@ -247,6 +250,7 @@ fn render_sidebar(render: &AppRender<'_>, work: Option<&WorkProjection<'_>>) -> 
     };
     sidebar::render(sidebar::SidebarRender {
         content,
+        project_name,
         presented: render.sidebar_presented,
         closing: render.sidebar_closing,
         close_ref: render.sidebar_close,
