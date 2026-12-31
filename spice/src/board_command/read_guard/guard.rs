@@ -1,5 +1,21 @@
 use super::*;
 
+impl ValidatedSnapshot {
+    /// A Design's last-arrival decision depends on its full staffing, not
+    /// just on the caller's own claim.
+    pub(in crate::board_command) fn guard_design_round(
+        &self,
+        write: &mut JournalWrite,
+        entry: &Entry,
+    ) {
+        if wire::intent::is_open_design(entry.statement().intent, entry.workflow()) {
+            let row = task_heads_by_stamp(&self.answer, entry.born())
+                .expect("validated entry has a corresponding task row");
+            guard(write, vec![completion_witness(row), claim_witness(row)]);
+        }
+    }
+}
+
 /// Refuse an allocator write when its exact witnesses, residency, compact
 /// projection cursor, or indexed one-active-claim invariant has moved.
 pub(in crate::board_command) fn guard_allocation(

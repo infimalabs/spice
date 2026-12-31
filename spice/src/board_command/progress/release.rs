@@ -192,6 +192,7 @@ pub(in crate::board_command) fn claim_free(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
+    snapshot.guard_design_round(&mut write, entry);
     let freed = match append_release(
         &mut write,
         entry,
@@ -203,7 +204,7 @@ pub(in crate::board_command) fn claim_free(
         Err(outcome) => return rollback_release(parked, outcome),
     };
     if let Some(retraction) = transition.retraction
-        && let Err(error) = retraction.append(&mut write, FactCause::Pending(freed))
+        && let Err(error) = retraction.append(&mut write, freed)
     {
         return rollback_release(
             parked,

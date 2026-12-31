@@ -434,8 +434,8 @@ impl Indexes {
         use journal::crossing::FactKind;
 
         let kind = row.fact.kind();
-        if journal::crossing::rooms::DesignCycles::concerns(kind) {
-            Arc::make_mut(&mut self.design_cycles).observe(row.seq, &row.fact);
+        if journal::crossing::rooms::DesignCycles::observes(&row.fact) {
+            Arc::make_mut(&mut self.design_cycles).observe(row);
         }
         match kind {
             FactKind::LaneSessionDeclared

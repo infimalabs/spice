@@ -59,8 +59,7 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
     Ok(())
 }
 
-/// The demo lane's room post and `task done` share that end `design`'s pass,
-/// so the decision card shows the finishing lane's final word.
+/// The demo lane's room post before it ends the Design pass.
 fn final_word(
     journal: &mut journal::Journal,
     design: &wire::TaskStamp,
@@ -90,21 +89,6 @@ fn final_word(
             FactCause::Root,
         )
         .map_err(build_failure)?;
-    write
-        .fact(
-            body::TaskDone {
-                task: design.clone(),
-                validation: "Charged every term, offered both outputs, and posted why they \
-                             deliver the Design."
-                    .to_owned(),
-                terminal: None,
-                git: None,
-                source: body::SourceBoundary::Proven { heads: Vec::new() },
-                disposition: None,
-            },
-            FactCause::Root,
-        )
-        .map_err(build_failure)?;
     journal.apply(write).map_err(commit_failure)?;
     Ok(())
 }
@@ -117,26 +101,58 @@ pub(super) fn complete_pass(
     round: wire::Seq,
     at: &str,
 ) -> DemoResult<wire::Seq> {
+    let lane = uuid(DEMO_LANE);
+    let occupant = uuid(DEMO_OCCUPANT);
+    let phase = wire::Phase::Design;
+    let validation = "Charged every term, offered the outputs, and posted why they deliver.";
+    let source = body::SourceBoundary::Proven { heads: Vec::new() };
+    let actor = Actor::Lane(lane);
     let mut completed = JournalWrite::new(
-        Actor::Spice,
+        actor.clone(),
         format!("task:{design}")
             .parse()
             .expect("demo Design origin is valid"),
         instant(at),
         Producer::CommandDoor,
     );
+    let arrived = completed
+        .fact(
+            body::TaskArrived {
+                task: design.clone(),
+                operation: None,
+                claimed: round,
+                lane,
+                occupant,
+                phase,
+                round,
+                validation: validation.to_owned(),
+                git: None,
+                source: source.clone(),
+                disposition: None,
+            },
+            FactCause::Root,
+        )
+        .map_err(build_failure)?;
     completed
         .fact(
             body::TaskRoundCompleted {
                 task: design.clone(),
-                phase: "design".parse().expect("demo design phase is valid"),
+                phase,
                 round,
-                participants: Vec::new(),
+                participants: vec![body::RoundParticipant {
+                    claimed: round,
+                    actor,
+                    lane,
+                    occupant,
+                    validation: validation.to_owned(),
+                    git: None,
+                    source,
+                }],
                 status: body::TaskCompletionStatus::Pending,
                 next: None,
                 disposition: None,
             },
-            FactCause::Root,
+            FactCause::Pending(arrived),
         )
         .map_err(build_failure)?;
     Ok(journal.apply(completed).map_err(commit_failure)?.last())
