@@ -28,7 +28,7 @@ fn description_lines(description: Option<&str>) -> usize {
 
 pub(super) fn render_available(
     render: &WorkDetailRender<'_, '_>,
-    answer: &wire::intent::TaskDetailAnswer,
+    answer: &std::rc::Rc<wire::intent::TaskDetailAnswer>,
     views: &TaskViews,
 ) -> Html {
     let statement = &answer.task.statement.body;
@@ -150,7 +150,7 @@ fn render_link(view: TaskView, count: Option<usize>, views: &TaskViews) -> Html 
 /// composer, then the task's attachments.
 fn default_main(
     render: &WorkDetailRender<'_, '_>,
-    answer: &wire::intent::TaskDetailAnswer,
+    answer: &std::rc::Rc<wire::intent::TaskDetailAnswer>,
     cards: Option<&Cards>,
 ) -> Html {
     let row = &answer.task;

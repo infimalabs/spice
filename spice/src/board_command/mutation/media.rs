@@ -43,7 +43,9 @@ pub(in crate::board_command) fn task_media(
         Err(error) => return repository_state_failure(&error),
     };
     let store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
-    if let Err(outcome) = replace_images(bus, &store, entry.born(), &desired) {
+    if let Err(outcome) =
+        replace_images(bus, &store, entry.born(), &media.expected_images, &desired)
+    {
         return outcome;
     }
     Outcome::Reply(Reply {
@@ -118,6 +120,7 @@ fn replace_images(
     bus: &Bus,
     store: &artifact::Store,
     task: &wire::TaskStamp,
+    expected_images: &[String],
     desired: &[(&wire::Media, Vec<u8>)],
 ) -> Result<(), Outcome<CommandAnswer>> {
     let cited = cited_digests(&crate::board_command::room::room_publications(
@@ -136,10 +139,16 @@ fn replace_images(
     store
         .replace_images(artifact::ReplaceImagesRequest {
             task,
+            expected_images,
             images: &images,
             cited: &cited,
             created_at,
         })
-        .map_err(artifact_operation_failure)?;
+        .map_err(|error| match error.subject() {
+            "draft image revision" => {
+                refusal("task::media-moved", Some(task.to_string()), error.detail())
+            }
+            _ => artifact_operation_failure(error),
+        })?;
     Ok(())
 }

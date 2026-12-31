@@ -19,6 +19,16 @@ pub(in crate::browser) struct ComposerDrafts(
     Option<CreatorSummons>,
 );
 
+impl ComposerDrafts {
+    pub(in crate::browser) fn image_edit_basis<'a>(
+        &self,
+        target: &str,
+        admitted: Option<&'a [String]>,
+    ) -> Result<Option<&'a [String]>, &'static str> {
+        self.0.image_edit_basis(target, admitted)
+    }
+}
+
 /// The latest composer refusal. Its serial distinguishes a repeat of the same
 /// text, so every refusal is announced again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,12 +99,20 @@ pub(in crate::browser) enum ComposerAction {
         drawn: String,
         live: String,
     },
-    /// Draw a Draft composer from its admitted description and images unless
-    /// it already holds a draft.
+    /// Draw an opened Draft's description unless it already holds a draft.
     Hydrate {
         lane: String,
         body: String,
+    },
+    SeedDraft {
+        lane: String,
+        body: String,
         media: Vec<Media>,
+    },
+    RefreshDraftImages {
+        lane: String,
+        detail: Rc<wire::intent::TaskDetailAnswer>,
+        discard: bool,
     },
     /// Redraw a composer's text from a newer admitted revision.
     SetBody {
@@ -105,6 +123,7 @@ pub(in crate::browser) enum ComposerAction {
     Saved {
         lane: String,
         draft: ComposerDraft,
+        images_saved: bool,
     },
 }
 
@@ -206,9 +225,24 @@ impl Reducible for ComposerDrafts {
                 drawn,
                 live,
             } => next.0.keep_detached(lane, quote.as_deref(), &drawn, live),
-            ComposerAction::Hydrate { lane, body, media } => next.0.hydrate(lane, body, media),
+            ComposerAction::Hydrate { lane, body } => next.0.hydrate(lane, body, Vec::new()),
+            ComposerAction::SeedDraft { lane, body, media } => {
+                next.0.seed_draft(lane, body, media);
+            }
+            ComposerAction::RefreshDraftImages {
+                lane,
+                detail,
+                discard,
+            } => {
+                next.0
+                    .refresh_images(lane, detail.image_basis.as_deref(), &detail.media, discard);
+            }
             ComposerAction::SetBody { lane, body } => next.0.set_body(lane, body),
-            ComposerAction::Saved { lane, draft } => next.0.saved(lane, draft),
+            ComposerAction::Saved {
+                lane,
+                draft,
+                images_saved,
+            } => next.0.saved(lane, draft, images_saved),
         }
         Rc::new(next)
     }

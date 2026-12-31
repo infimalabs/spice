@@ -581,6 +581,10 @@ pub struct TaskPlaceAnswer {
 pub struct TaskMedia {
     /// Draft whose images are replaced.
     pub task: TaskHandle,
+    /// Image citation IDs read before the edit, in order. Empty means the
+    /// caller saw no images, including when attaching to a new Draft.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expected_images: Vec<String>,
     /// The Draft's complete image set, in presentation order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<crate::Media>,

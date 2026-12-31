@@ -47,7 +47,7 @@ pub(in crate::board_command) fn read_task_detail(
     {
         return outcome;
     }
-    let media = match task_media(repository, &detail.task) {
+    let (media, image_basis) = match task_media(repository, &detail.task) {
         Ok(media) => media,
         Err(outcome) => return outcome,
     };
@@ -79,6 +79,7 @@ pub(in crate::board_command) fn read_task_detail(
         CommandAnswer::TaskDetail(Box::new(wire::intent::TaskDetailAnswer {
             task,
             media,
+            image_basis,
             closure,
             deletion,
             finish,
@@ -441,24 +442,33 @@ fn steering_origin(
         }))
 }
 
+type TaskMediaSnapshot = (Vec<wire::Media>, Option<Vec<String>>);
+
 fn task_media(
     repository: Option<Host<'_>>,
     task: &wire::TaskStamp,
-) -> Result<Vec<wire::Media>, Outcome<CommandAnswer>> {
+) -> Result<TaskMediaSnapshot, Outcome<CommandAnswer>> {
     let Some(repository) = repository else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let state = repository
         .admit_state()
         .map_err(|error| repository_state_failure(&error))?;
+    let mut image_basis = Vec::new();
     let store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
     let mut encoded_bytes = 0_usize;
     let payloads = store
         .show_matching(task, |artifact| {
+            if !artifact.media_type.is_image() {
+                return false;
+            }
+            image_basis.push(artifact.id.clone());
             let Ok(bytes) = usize::try_from(artifact.bytes) else {
                 return false;
             };
-            if !artifact.media_type.is_image() || bytes == 0 || bytes > wire::media::MAX_MEDIA_BYTES
+            if image_basis.len() > wire::media::MAX_MEDIA_ITEMS
+                || bytes == 0
+                || bytes > wire::media::MAX_MEDIA_BYTES
             {
                 return false;
             }
@@ -484,8 +494,7 @@ fn task_media(
             )
             .ok()
         })
-        .take(wire::media::MAX_MEDIA_ITEMS)
         .collect::<Vec<_>>();
-    debug_assert!(wire::media::admit_media(&media).is_ok());
-    Ok(media)
+    let image_basis = (image_basis.len() == media.len()).then_some(image_basis);
+    Ok((media, image_basis))
 }

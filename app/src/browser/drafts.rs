@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use wasm_bindgen::{JsCast, JsValue};
 use wire::intent::{BoardTask, TaskAnswer, TaskFile};
-use wire::{CommandKind, Media, TaskIntent, TaskStamp, Witness};
+use wire::{CommandKind, TaskIntent, TaskStamp, Witness};
 use yew::prelude::*;
 
 use super::sender::{SenderHandle, admit_action};
@@ -211,7 +211,7 @@ fn create(
             };
             file_on_arrival.set(Some(state));
         }
-        controls.composer.dispatch(ComposerAction::Hydrate {
+        controls.composer.dispatch(ComposerAction::SeedDraft {
             lane: editor_key(&born),
             body: description.clone(),
             media: media.clone(),
@@ -220,7 +220,7 @@ fn create(
         if media.is_empty() {
             return;
         }
-        match media_request(&answer.task, media.clone()) {
+        match media_request(&answer.task, Vec::new(), media.clone()) {
             Ok(request) => {
                 let results = controls.results.clone();
                 let count = media.len();
@@ -275,7 +275,7 @@ pub(super) fn render_editor(
     controls: &Controls,
     sender: &SenderHandle,
     row: &BoardTask,
-    detail: &wire::intent::TaskDetailAnswer,
+    detail: &Rc<wire::intent::TaskDetailAnswer>,
 ) -> Html {
     if controls
         .file_on_arrival
@@ -289,7 +289,7 @@ pub(super) fn render_editor(
         <DraftEditor
             key={row.statement.body.born.to_string()}
             row={row.clone()}
-            media={detail.media.clone()}
+            detail={detail.clone()}
             current={detail.task.statement.position == row.statement.position
                 && runtime.is_some_and(|runtime| matches!(
                     runtime.task_detail(&row.statement.body.born),
@@ -306,8 +306,8 @@ pub(super) fn render_editor(
 #[derive(Properties)]
 struct EditorProps {
     row: BoardTask,
-    /// The image artifacts the Draft holds, as task detail returned them.
-    media: Vec<Media>,
+    /// One admitted detail receipt owns both media and its image basis.
+    detail: Rc<wire::intent::TaskDetailAnswer>,
     edits: bool,
     files: bool,
     /// The admitted image set belongs to the displayed statement, and is
@@ -320,7 +320,7 @@ struct EditorProps {
 impl PartialEq for EditorProps {
     fn eq(&self, other: &Self) -> bool {
         self.row == other.row
-            && self.media == other.media
+            && Rc::ptr_eq(&self.detail, &other.detail)
             && self.edits == other.edits
             && self.files == other.files
             && self.current == other.current
@@ -368,6 +368,16 @@ fn DraftEditor(props: &EditorProps) -> Html {
             }
         })
     };
+    let image_issue = props
+        .current
+        .then(|| {
+            props
+                .controls
+                .composer
+                .image_edit_basis(&key, props.detail.image_basis.as_deref())
+                .err()
+        })
+        .flatten();
     let submit = editor_submit(props, &key, &form);
     let context = render_context(
         &key,
@@ -406,6 +416,14 @@ fn DraftEditor(props: &EditorProps) -> Html {
             <form class="draft-form" onsubmit={submit}>
                 {content_fields(fields.fields(), &edit, context)}
                 <div class="draft-actions">
+                    if let Some(issue) = image_issue {
+                        <p role="status">{issue}
+                            <button type="button" class="app-compact-control"
+                                onclick={discard_local_images(props, &key)}>
+                                {"Use saved images"}
+                            </button>
+                        </p>
+                    }
                     <button type="submit" class="app-compact-control" disabled={!props.edits}>{"Save Draft"}</button>
                     {create}
                 </div>
@@ -502,15 +520,26 @@ fn use_context_composer(key: &str, props: &EditorProps, description: &str) {
     {
         let composer = props.controls.composer.clone();
         let body = admitted.clone();
-        let media = props.media.clone();
         use_effect_with(key.to_owned(), move |key| {
             composer.dispatch(ComposerAction::Hydrate {
                 lane: key.clone(),
                 body,
-                media,
             });
         });
     }
+    let composer = props.controls.composer.clone();
+    use_effect_with(
+        (key.to_owned(), props.current, props.detail.clone()),
+        move |(key, current, detail)| {
+            if *current {
+                composer.dispatch(ComposerAction::RefreshDraftImages {
+                    lane: key.clone(),
+                    detail: detail.clone(),
+                    discard: false,
+                });
+            }
+        },
+    );
     let composer = props.controls.composer.clone();
     let seen = use_mut_ref(|| None::<String>);
     let key = key.to_owned();
@@ -529,6 +558,24 @@ fn use_context_composer(key: &str, props: &EditorProps, description: &str) {
     });
 }
 
+fn discard_local_images(props: &EditorProps, key: &str) -> Callback<MouseEvent> {
+    let controls = props.controls.clone();
+    let task = props.row.statement.body.born.clone();
+    let key = key.to_owned();
+    let detail = props.detail.clone();
+    Callback::from(move |_| {
+        if !controls.saving.borrow().contains(&task) {
+            controls
+                .composer
+                .dispatch(ComposerAction::RefreshDraftImages {
+                    lane: key.clone(),
+                    detail: detail.clone(),
+                    discard: true,
+                });
+        }
+    })
+}
+
 /// Save persists changes. Both handoff buttons use the same clean-editor gate
 /// before sending the native request against the displayed row.
 fn editor_submit(
@@ -540,7 +587,7 @@ fn editor_submit(
     let controls = props.controls.clone();
     let sender = props.sender.clone();
     let row = props.row.clone();
-    let admitted = props.media.clone();
+    let detail = props.detail.clone();
     let current_detail = props.current;
     let key = key.to_owned();
     Callback::from(move |event: SubmitEvent| {
@@ -568,15 +615,25 @@ fn editor_submit(
                 return;
             }
         };
+        let image_basis = match controls
+            .composer
+            .image_edit_basis(&key, detail.image_basis.as_deref())
+        {
+            Ok(basis) => basis,
+            Err(problem) => {
+                results.settled(problem);
+                return;
+            }
+        };
         if files(&event) {
-            if form.borrow().matches_admitted(&context, &admitted) {
+            if form.borrow().matches_admitted(&context, &detail.media) {
                 send_filing(&controls, &sender, &row, Callback::from(|_: bool| {}));
             } else {
                 results.settled("Save Draft before handing off these changes.");
             }
             return;
         }
-        save_editor(&controls, &sender, &form, task, &key, context, &admitted);
+        save_editor(&controls, &sender, &form, task, &key, context, image_basis);
     })
 }
 
@@ -587,11 +644,14 @@ fn save_editor(
     task: &TaskStamp,
     key: &str,
     context: crate::composer_drafts::PreparedSubmission,
-    admitted: &[Media],
+    image_basis: Option<&[String]>,
 ) {
     form.borrow_mut()
         .edit(DraftField::Description, context.message);
-    let requests = form.borrow().save(context.attachments, admitted);
+    let images_saved = image_basis.is_some();
+    let requests = form
+        .borrow()
+        .save(image_basis.map(|basis| (basis.to_vec(), context.attachments)));
     let requests = match requests {
         Ok(requests) => requests,
         Err(problem) => {
@@ -612,6 +672,7 @@ fn save_editor(
         composer.dispatch(ComposerAction::Saved {
             lane: key.clone(),
             draft: draft.clone(),
+            images_saved,
         });
         results.settled(format!("Saved Draft {}.", answer.task));
     });

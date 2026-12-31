@@ -74,6 +74,20 @@ fn replace(
     task: &TaskHandle,
     media: Vec<wire::Media>,
 ) -> Outcome<CommandAnswer> {
+    let expected = detail(bus, repository, epoch, task)
+        .image_basis
+        .unwrap_or_default();
+    replace_from(bus, repository, epoch, task, expected, media)
+}
+
+fn replace_from(
+    bus: &Bus,
+    repository: &Repository,
+    epoch: CanonicalUuid,
+    task: &TaskHandle,
+    expected_images: Vec<String>,
+    media: Vec<wire::Media>,
+) -> Outcome<CommandAnswer> {
     let born = task.born().expect("fixture handle carries a birth stamp");
     dispatch(
         bus,
@@ -83,6 +97,7 @@ fn replace(
         vec![Witness::Existence { task: born }],
         &wire::intent::TaskMedia {
             task: task.clone(),
+            expected_images,
             media,
         },
     )
@@ -103,12 +118,12 @@ fn images(store: &artifact::Store, task: &TaskHandle) -> Vec<(String, Vec<u8>)> 
         .collect()
 }
 
-fn detail_media(
+fn detail(
     bus: &Bus,
     repository: &Repository,
     epoch: CanonicalUuid,
     task: &TaskHandle,
-) -> Vec<wire::Media> {
+) -> Box<wire::intent::TaskDetailAnswer> {
     let born = task.born().expect("fixture handle carries a birth stamp");
     let Outcome::Reply(Reply {
         body: CommandAnswer::TaskDetail(answer),
@@ -124,7 +139,7 @@ fn detail_media(
     else {
         panic!("task detail did not answer")
     };
-    answer.media
+    answer
 }
 
 fn replaced(
@@ -169,12 +184,12 @@ fn task_media_replaces_exactly_the_draft_image_set_and_keeps_other_artifacts() {
     );
     // Reopening rebuilds the editor from task detail, so detail must return
     // the replaced set itself in presentation order.
-    assert_eq!(detail_media(&bus, &repository, epoch, &task), first);
+    assert_eq!(detail(&bus, &repository, epoch, &task).media, first);
 
     // Reordering is a change: the stored order follows the sent order.
     let reordered = vec![first[1].clone(), first[0].clone()];
     replaced(&bus, &repository, epoch, &task, reordered.clone());
-    assert_eq!(detail_media(&bus, &repository, epoch, &task), reordered);
+    assert_eq!(detail(&bus, &repository, epoch, &task).media, reordered);
 
     replaced(&bus, &repository, epoch, &task, vec![first[1].clone()]);
     assert_eq!(
@@ -292,9 +307,50 @@ fn task_media_refuses_inadmissible_sets_and_non_draft_tasks_without_changing_art
             force_claimed: false,
         },
     ));
-    let outcome = replace(&bus, &repository, epoch, &task, Vec::new());
+    let outcome = replace_from(&bus, &repository, epoch, &task, Vec::new(), Vec::new());
     assert!(matches!(outcome, Outcome::Refusal(_)), "{outcome:?}");
     assert_eq!(images(&store, &task), before);
 
+    clean(&root, bus);
+}
+
+#[test]
+fn stale_image_replacements_cannot_erase_a_peers_addition_or_restore_a_removal() {
+    let (root, bus, epoch, _) = fixture("draft-media-concurrent-editors", 0);
+    let task = draft(&bus, epoch, "DRAFT-media003");
+    let (repository, store) = resident_store(&root);
+    let before = detail(&bus, &repository, epoch, &task);
+    let image = image("peer.png", "image/png", PNG);
+    replaced(&bus, &repository, epoch, &task, vec![image.clone()]);
+    let added = detail(&bus, &repository, epoch, &task);
+    assert_eq!(
+        before.task.statement.position,
+        added.task.statement.position
+    );
+    let stale = replace_from(
+        &bus,
+        &repository,
+        epoch,
+        &task,
+        before.image_basis.unwrap(),
+        Vec::new(),
+    );
+    assert_eq!(refusal_reason(&stale), "task::media-moved");
+    assert_eq!(
+        detail(&bus, &repository, epoch, &task).media,
+        vec![image.clone()]
+    );
+
+    replaced(&bus, &repository, epoch, &task, Vec::new());
+    let stale = replace_from(
+        &bus,
+        &repository,
+        epoch,
+        &task,
+        added.image_basis.unwrap(),
+        vec![image],
+    );
+    assert_eq!(refusal_reason(&stale), "task::media-moved");
+    assert!(images(&store, &task).is_empty());
     clean(&root, bus);
 }

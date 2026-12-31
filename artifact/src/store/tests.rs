@@ -366,6 +366,7 @@ fn interrupted_image_replacement_keeps_the_complete_preceding_set() {
         .replace_images_with_hook(
             ReplaceImagesRequest {
                 task: &task,
+                expected_images: &[before[0].id.clone()],
                 images: &images,
                 cited: &BTreeSet::new(),
                 created_at: instant("2030-01-01T00:00:02.000Z"),

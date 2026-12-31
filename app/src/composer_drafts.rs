@@ -18,6 +18,8 @@ use crate::composer_markdown::QuotedReply;
 use crate::image_annotation::Shape;
 use crate::runtime::LaneMember;
 
+mod draft_editor;
+
 /// Shared context for the global Message / Task / Plan / Design composer.
 pub(crate) const NEW_DRAFT_KEY: &str = "spice-draft:new";
 
@@ -84,6 +86,17 @@ pub(crate) struct ComposerDraft {
 }
 
 impl ComposerDraft {
+    fn images(&self) -> impl Iterator<Item = &DraftImage> {
+        self.quotes
+            .iter()
+            .flat_map(|quote| &quote.attachments)
+            .chain(&self.attachments)
+    }
+
+    fn media(&self) -> impl Iterator<Item = &Media> {
+        self.images().map(|image| image.media.as_ref())
+    }
+
     fn is_empty(&self) -> bool {
         self.body.is_empty()
             && self.continuation.is_empty()
@@ -134,13 +147,7 @@ pub(crate) fn prepare_submission(
     snapshot: ComposerDraft,
     placement: MediaPlacement,
 ) -> Result<PreparedSubmission, wire::media::MediaError> {
-    let attachments = snapshot
-        .quotes
-        .iter()
-        .flat_map(|quote| quote.attachments.iter())
-        .chain(snapshot.attachments.iter())
-        .map(|image| (*image.media).clone())
-        .collect::<Vec<_>>();
+    let attachments = snapshot.media().cloned().collect::<Vec<_>>();
     wire::media::admit_media(&attachments)?;
     let message = compose_for(&snapshot, placement);
     Ok(PreparedSubmission {
@@ -152,7 +159,7 @@ pub(crate) fn prepare_submission(
 
 /// Stable composer state keyed by the lane target rather than render order.
 ///
-/// The last field keeps what each target drawn from admitted content was
+/// The drawn baseline keeps what each target from admitted content was
 /// drawn, redrawn, or saved as. A draft still equal to it is no operator
 /// work: leaving discards nothing, so it is neither handed off nor listed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -160,6 +167,7 @@ pub(crate) struct DraftStore(
     BTreeMap<String, ComposerDraft>,
     u64,
     BTreeMap<String, ComposerDraft>,
+    BTreeMap<String, Vec<String>>,
 );
 
 impl DraftStore {
@@ -237,34 +245,6 @@ impl DraftStore {
         self.draft_mut(target).body = body;
     }
 
-    /// Record that admitted content now equals `saved`, as `target` held it
-    /// when a landed save read it.
-    pub(crate) fn saved(&mut self, target: String, saved: ComposerDraft) {
-        self.2.insert(target, saved);
-    }
-
-    /// Draw `target` from admitted content, unless it already holds a draft:
-    /// the body and each image, under fresh image identities, in order. A
-    /// draft the operator kept, such as text a closed editor handed back,
-    /// stays theirs.
-    pub(crate) fn hydrate(&mut self, target: String, body: String, media: Vec<Media>) {
-        if self.0.contains_key(&target) {
-            return;
-        }
-        let attachments = media
-            .into_iter()
-            .map(|media| DraftImage::new(self.issue_image(), media))
-            .collect();
-        let drawn = ComposerDraft {
-            body,
-            continuation: String::new(),
-            quotes: Vec::new(),
-            attachments,
-        };
-        self.2.insert(target.clone(), drawn.clone());
-        self.0.insert(target, drawn);
-    }
-
     pub(crate) fn add_quote(
         &mut self,
         lane: String,
@@ -317,6 +297,7 @@ impl DraftStore {
     pub(crate) fn clear(&mut self, target: &str) {
         self.0.remove(target);
         self.2.remove(target);
+        self.3.remove(target);
     }
 
     /// Keep text typed into a composer element the page is discarding.
@@ -451,7 +432,7 @@ impl DraftStore {
                 .map(|image| (*image.media).clone())
                 .collect()
         };
-        let Self(drafts, _, drawn) = store;
+        let Self(drafts, _, drawn, _) = store;
         drafts
             .into_iter()
             .filter(|(target, draft)| !draft.is_empty() && drawn.get(target) != Some(draft))
@@ -811,7 +792,7 @@ mod tests {
         );
         let mut saved = store.get(key).cloned().expect("drawn draft");
         saved.body = "saved".to_owned();
-        store.saved(key.to_owned(), saved);
+        store.saved(key.to_owned(), saved, true);
         assert!(store.hand_off(live("saved")).is_empty(), "as last saved");
         assert_eq!(store.hand_off(live("saved, then typed")).len(), 1);
 

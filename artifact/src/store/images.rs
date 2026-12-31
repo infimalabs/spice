@@ -14,6 +14,7 @@ pub struct ImageBytes<'a> {
 /// non-image citations.
 pub struct ReplaceImagesRequest<'a> {
     pub task: &'a TaskStamp,
+    pub expected_images: &'a [String],
     pub images: &'a [ImageBytes<'a>],
     pub cited: &'a BTreeSet<Digest>,
     pub created_at: Instant,
@@ -44,6 +45,15 @@ impl Store {
         create_private_directories(&task_dir)?;
         let current = read_manifest(&task_dir, request.task)?;
         validate_manifest(&task_dir, request.task, &current, true)?;
+        if !image_artifacts(&current)
+            .map(|artifact| &artifact.id)
+            .eq(request.expected_images)
+        {
+            return Err(Error::refused(
+                "draft image revision",
+                "the saved images changed; refresh the Draft before replacing them",
+            ));
+        }
         if let Some(images) = unchanged_images(&task_dir, &current, request.images) {
             return Ok((images, ArtifactBudget::of(current.artifacts.len())));
         }

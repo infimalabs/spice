@@ -117,11 +117,16 @@ pub(crate) fn creation(
 }
 
 /// Replace the image set of the landed Draft `task` with `media`.
-pub(crate) fn media_request(task: &TaskHandle, media: Vec<Media>) -> Result<DraftRequest, String> {
+pub(crate) fn media_request(
+    task: &TaskHandle,
+    expected_images: Vec<String>,
+    media: Vec<Media>,
+) -> Result<DraftRequest, String> {
     let born = task.born().map_err(|error| error.to_string())?;
     Ok(DraftRequest::Media {
         request: TaskMedia {
             task: task.clone(),
+            expected_images,
             media,
         },
         expected: vec![Witness::Existence { task: born }],
@@ -268,19 +273,15 @@ impl DraftForm {
             && context.attachments == media
     }
 
-    /// The Save of everything that differs from what the Draft holds, in the
-    /// order it is sent: the fields that moved from the basis, witnessing the
-    /// basis revision, then the prepared image set when it differs from the
-    /// `admitted` set.
+    /// Save only authored changes: statement fields and an optional media edit
+    /// against the separate image basis the composer was drawn from.
     pub(crate) fn save(
         &self,
-        media: Vec<Media>,
-        admitted: &[Media],
+        media: Option<(Vec<String>, Vec<Media>)>,
     ) -> Result<Vec<DraftRequest>, String> {
         let edit = self.statement_edit()?;
-        let changed = media.as_slice() != admitted;
-        let media = changed
-            .then(|| media_request(&self.basis.statement.body.handle, media))
+        let media = media
+            .map(|(basis, media)| media_request(&self.basis.statement.body.handle, basis, media))
             .transpose()?;
         let requests = edit.into_iter().chain(media).collect::<Vec<_>>();
         if requests.is_empty() {
