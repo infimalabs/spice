@@ -322,39 +322,46 @@ fn failed_finish_tombstones_unselected_tree_without_retracting_selected_output()
 }
 
 #[test]
-fn a_terminal_pass_decision_keeps_the_same_note_for_either_outcome() {
-    for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
-        let (root, bus, epoch, seats) = fixture("design-finish-pass", 1);
-        let design = add_controller(
-            &bus,
-            epoch,
-            "Finish from a pass",
-            wire::TaskIntent::Design,
-            None,
-        );
-        capture_for(&bus, epoch, &seats[0], &design);
-        post_observation(
-            &bus,
-            epoch,
-            Actor::Lane(seats[0].lane),
-            &design,
-            "The existing behavior was sufficient; nothing is offered.",
-        );
-        assert_committed(end_pass(&bus, epoch, &seats[0], &design));
-        let finish = body::DesignConclusion::finish(outcome, "Reviewed the evidence.".to_owned());
-        assert_committed(decide(
-            &bus,
-            epoch,
-            &design,
-            1,
-            DecisionOutcome::finish(finish.clone()),
-        ));
-        assert_eq!(
-            workflow(&bus, epoch, &design).concluded_positively(),
-            outcome == body::DesignOutcome::Delivered
-        );
-        assert_finish_detail(&bus, &design, finish);
-        clean(&root, bus);
+fn an_outputless_pass_accepts_either_outcome_and_note_through_both_routes() {
+    for by_decision in [false, true] {
+        for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
+            let (root, bus, epoch, seats) = fixture("design-finish-pass", 1);
+            let design = add_controller(
+                &bus,
+                epoch,
+                "Finish from a pass",
+                wire::TaskIntent::Design,
+                None,
+            );
+            capture_for(&bus, epoch, &seats[0], &design);
+            post_observation(
+                &bus,
+                epoch,
+                Actor::Lane(seats[0].lane),
+                &design,
+                "The existing behavior was sufficient; nothing is offered.",
+            );
+            assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+            let finish =
+                body::DesignConclusion::finish(outcome, "Reviewed the evidence.".to_owned());
+            assert_committed(if by_decision {
+                decide(
+                    &bus,
+                    epoch,
+                    &design,
+                    1,
+                    DecisionOutcome::finish(finish.clone()),
+                )
+            } else {
+                conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, finish.clone())
+            });
+            assert_eq!(
+                workflow(&bus, epoch, &design).concluded_positively(),
+                outcome == body::DesignOutcome::Delivered
+            );
+            assert_finish_detail(&bus, &design, finish);
+            clean(&root, bus);
+        }
     }
 }
 

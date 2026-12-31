@@ -43,6 +43,18 @@ fn require_statement_workflow_witnesses(
     Ok(())
 }
 
+/// Passes recorded before submission pinned a shortlist use the current
+/// acceptance-bearing Drafts of the recorded controller.
+pub(super) fn legacy_offer_includes(design: &TaskStamp, output: &impl TermRow) -> bool {
+    let workflow = output.workflow();
+    workflow.status.is_pending()
+        && workflow.is_draft()
+        && !output.term().is_empty()
+        && output.preparation().is_some_and(|preparation| {
+            preparation.controller == *design && !preparation.filing_required
+        })
+}
+
 fn design_controller(
     heads: &journal::TaskHeads,
     controller: &TaskStamp,

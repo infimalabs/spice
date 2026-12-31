@@ -687,18 +687,41 @@ fn admitted_entry<'a>(
         return Err(refusal(reason, Some(claim.actor.to_string()), remedy));
     }
     if matches!(settlement, Settlement::Conclude(_)) {
-        let pass = entry.design();
-        // A retained decision can have settled a historical staffing completion.
-        if pass.end == Some(wire::rooms::DesignPassEnd::Abandoned) && pass.decision <= pass.horizon
-        {
-            return Err(refusal(
-                "task::conclude-pass-interrupted",
-                Some(entry.handle().to_string()),
-                "resume research and submit the pass with the final `spice task done` arrival",
-            ));
-        }
+        require_finishable_pass(snapshot, entry)?;
     }
     Ok(entry)
+}
+
+fn require_finishable_pass(
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+) -> Result<(), Outcome<CommandAnswer>> {
+    let pass = entry.design();
+    // A retained decision can have settled a historical staffing completion.
+    if pass.end == Some(wire::rooms::DesignPassEnd::Abandoned) && pass.decision <= pass.horizon {
+        return Err(refusal(
+            "task::conclude-pass-interrupted",
+            Some(entry.handle().to_string()),
+            "resume research and submit the pass with the final `spice task done` arrival",
+        ));
+    }
+    if pass.pass.is_some()
+        && snapshot.facts.design_proposal(entry.born()).map_or_else(
+            || {
+                snapshot.entries.iter().any(|output| {
+                    crate::board_command::preparation::legacy_offer_includes(entry.born(), output)
+                })
+            },
+            |submitted| !submitted.outputs.is_empty(),
+        )
+    {
+        return Err(refusal(
+            "preparation::finish-offer-pending",
+            Some(entry.handle().to_string()),
+            "resolve the offered outputs or return the pass to research before finishing",
+        ));
+    }
+    Ok(())
 }
 
 fn projected_settled_entry(
