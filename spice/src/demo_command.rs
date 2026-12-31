@@ -1087,7 +1087,7 @@ fn finish_board_task(
             .fact(
                 body::TaskConcluded {
                     task: task.clone(),
-                    conclusion: body::DesignConclusion::Done {},
+                    conclusion: body::DesignConclusion::Done { note: None },
                 },
                 FactCause::Root,
             )

@@ -316,10 +316,6 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     ("task close", "Close a task with recorded validation"),
     (
-        "task conclude",
-        "Conclude an open, unheld Design done or collapsed",
-    ),
-    (
         "task decide",
         "Record the operator's decision on a completed Design pass",
     ),
@@ -337,6 +333,10 @@ const SUMMARIES: &[(&str, &str)] = &[
     (
         "task file",
         "File a Draft as ordinary work, optionally claiming it",
+    ),
+    (
+        "task finish",
+        "Finish an open, unheld Design with a note: delivered or failed",
     ),
     ("task free", "Release your claim on a task"),
     (

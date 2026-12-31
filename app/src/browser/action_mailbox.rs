@@ -532,15 +532,12 @@ impl ClientAction {
             Self::Conclude {
                 request, expected, ..
             } => {
-                let reason = match &request.conclusion {
-                    wire::body::DesignConclusion::Done {} => 0,
-                    wire::body::DesignConclusion::Collapsed { reason } => reason.len(),
-                };
+                let note = request.conclusion.note().map_or(0, str::len);
                 request
                     .task
                     .as_str()
                     .len()
-                    .saturating_add(reason)
+                    .saturating_add(note)
                     .saturating_add(expected.len() * std::mem::size_of::<wire::Witness>())
             }
             Self::Deferral {
@@ -666,7 +663,9 @@ fn preparation_bytes(request: &crate::client_action::PreparationRequest) -> usiz
     match request {
         crate::client_action::PreparationRequest::Decide { request, expected } => {
             let outcome = match &request.decision.outcome {
-                wire::rooms::DecisionOutcome::Concluded {} => 0,
+                wire::rooms::DecisionOutcome::Concluded { note } => {
+                    note.as_ref().map_or(0, String::len)
+                }
                 wire::rooms::DecisionOutcome::Returned { reason }
                 | wire::rooms::DecisionOutcome::Collapsed { reason } => reason.len(),
                 wire::rooms::DecisionOutcome::Resolved {

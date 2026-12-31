@@ -138,7 +138,7 @@ fn task_kind_for(verb: &str) -> Option<CommandKind> {
         "modify" | "require" => CommandKind::TaskEdit,
         "delete" => CommandKind::TaskDelete,
         "close" => CommandKind::TaskClose,
-        "conclude" => CommandKind::TaskConclude,
+        "finish" => CommandKind::TaskConclude,
         _ => return None,
     })
 }

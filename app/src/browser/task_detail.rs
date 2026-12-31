@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use wire::body::{DesignConclusion, DesignOutcome};
+
 use super::*;
 use crate::browser::clock::{TaskTimePresentation, task_time};
 use crate::work::TaskOverviewSelection;
@@ -389,8 +391,8 @@ pub(super) struct TaskClosure {
 }
 
 /// The settlement a composer offers for `heads`: none without the capability
-/// or once the task is settled. A task closes; an open Design concludes done
-/// or collapses instead; either remains directly withdrawable.
+/// or once settled. An open Design finishes with an explicit outcome; an
+/// ordinary task closes. Either remains directly withdrawable.
 pub(super) fn closure(
     can_close: bool,
     can_conclude: bool,
@@ -421,7 +423,7 @@ fn live_holder(heads: &wire::intent::BoardTask) -> Option<wire::Actor> {
 }
 
 /// The operator's closure or withdrawal of a task. Its text reads back here,
-/// beside the observations; the composer also publishes it as one.
+/// beside the observations.
 pub(super) fn render_settlement_record(
     record: Option<crate::work::SettlementRecord<'_>>,
     name: impl Fn(&wire::Actor) -> String,
@@ -439,7 +441,9 @@ pub(super) fn render_settlement_record(
                 <h4 title={record.author.to_string()}>{record.heading(&name(record.author))}</h4>
                 {task_time(record.at, TaskTimePresentation::Elapsed)}
             </header>
-            {render_task_text(record.text, &[], "work-note-body", resolves)}
+            if !record.text.is_empty() {
+                {render_task_text(record.text, &[], "work-note-body", resolves)}
+            }
             if let Some(displaced) = displaced {
                 <p class="work-closure-claim">{displaced}</p>
             }
@@ -526,8 +530,8 @@ impl ComposerSettlement {
     const fn verb(self) -> &'static str {
         match self {
             Self::Close => "Close",
-            Self::Conclude => "Conclude",
-            Self::Collapse => "Collapse",
+            Self::Conclude => "Finish: delivered",
+            Self::Collapse => "Finish: premise failed",
             Self::Delete => "Delete",
         }
     }
@@ -535,8 +539,7 @@ impl ComposerSettlement {
     const fn progress(self) -> &'static str {
         match self {
             Self::Close => "Closing…",
-            Self::Conclude => "Concluding…",
-            Self::Collapse => "Collapsing…",
+            Self::Conclude | Self::Collapse => "Finishing…",
             Self::Delete => "Deleting…",
         }
     }
@@ -550,8 +553,7 @@ impl ComposerSettlement {
         }
     }
 
-    /// The buttons this completion offers: a Design concludes done or
-    /// collapses with a reason; a task closes.
+    /// A Design offers both explicit outcomes; other work offers Close.
     const fn offered(self) -> &'static [Self] {
         match self {
             Self::Conclude | Self::Collapse => &[Self::Conclude, Self::Collapse],
@@ -643,9 +645,9 @@ pub(super) fn render_note_composer(
             .and_then(|closure| closure.holder.as_ref())
             .map(|holder| match settlement {
                 ComposerSettlement::Close => format!("Closing takes this task from {holder}"),
-                ComposerSettlement::Conclude | ComposerSettlement::Collapse => format!(
-                    "{holder} holds this Design; the resident refuses conclusion until it frees"
-                ),
+                ComposerSettlement::Conclude | ComposerSettlement::Collapse => {
+                    format!("{holder} holds this Design; finish requires the pass to be unheld")
+                }
                 ComposerSettlement::Delete => format!("Deleting takes this task from {holder}"),
             });
         let label = if composer.submission == settlement.submission() {
@@ -788,13 +790,9 @@ struct WitnessedSettlement {
     controlled: Vec<wire::TaskHandle>,
 }
 
-/// Validate and confirm one task settlement against the exact heads and
-/// controlled closure set the operator saw. Close, Delete, and a Conclude
-/// with a draft publish the draft as the task's observation and only once
-/// the room records it settle: Close and Delete on that same text as
-/// validation or reason, Conclude done. A blank Conclude and a Collapse,
-/// whose draft is the conclusion's own reason, settle directly. A refused
-/// observation settles nothing and keeps the draft.
+/// Validate and confirm settlement against the observed heads and controlled
+/// Drafts. Close and Delete publish an observation before settling; a Design
+/// finish records the note directly in the terminal command.
 fn queue_settlement(
     sender: &SenderHandle,
     notes: &NoteComposers,
@@ -806,8 +804,7 @@ fn queue_settlement(
 ) {
     let kind = settlement.kind;
     let composed = match kind {
-        ComposerSettlement::Conclude => Ok(text.trim().to_owned()),
-        ComposerSettlement::Collapse => compose::collapse(text),
+        ComposerSettlement::Conclude | ComposerSettlement::Collapse => compose::finish_note(text),
         ComposerSettlement::Close | ComposerSettlement::Delete => compose::close(text),
     };
     let text = match composed {
@@ -821,8 +818,7 @@ fn queue_settlement(
         return;
     }
     let direct = match kind {
-        ComposerSettlement::Conclude => text.is_empty(),
-        ComposerSettlement::Collapse => true,
+        ComposerSettlement::Conclude | ComposerSettlement::Collapse => true,
         ComposerSettlement::Close | ComposerSettlement::Delete => false,
     };
     let queued = if direct {
@@ -870,8 +866,7 @@ fn queue_settlement(
     });
 }
 
-/// Admit the settling action itself, carrying `text` as a close's validation,
-/// a deletion's reason, or a collapse's reason; a conclusion done carries none.
+/// Admit the settling action itself with its validation, reason, or finish note.
 fn admit_settlement(
     sender: &SenderHandle,
     notes: &NoteComposers,
@@ -904,15 +899,13 @@ fn admit_settlement(
             },
             ComposerSettlement::Conclude | ComposerSettlement::Collapse => {
                 let conclusion = match kind {
-                    ComposerSettlement::Collapse => {
-                        wire::body::DesignConclusion::Collapsed { reason: text }
-                    }
-                    _ => wire::body::DesignConclusion::Done {},
+                    ComposerSettlement::Collapse => DesignOutcome::Failed,
+                    _ => DesignOutcome::Delivered,
                 };
                 ClientAction::Conclude {
                     request: wire::intent::TaskConclude {
                         task: handle,
-                        conclusion,
+                        conclusion: DesignConclusion::finish(conclusion, text),
                     },
                     expected,
                     respond: conclusion_response(notes.clone(), task.clone()),
@@ -953,16 +946,26 @@ fn confirm_settlement(
         )
     };
     let mut message = match settlement {
-        ComposerSettlement::Conclude if text.is_empty() => format!("Conclude {handle} done?"),
-        ComposerSettlement::Conclude => publish("concludes the Design done"),
-        ComposerSettlement::Collapse => {
-            format!("Collapse {handle}?\n\nThis records the text below as its reason:\n{text}")
+        ComposerSettlement::Conclude | ComposerSettlement::Collapse => {
+            format!(
+                "{} ({handle})?\n\nThis records the following note on the finish:\n{text}",
+                settlement.verb()
+            )
         }
         ComposerSettlement::Close => publish("closes the task with it as its validation"),
         ComposerSettlement::Delete => publish("deletes the task with it as its reason"),
     };
     if !controlled.is_empty() {
-        message.push_str("\n\nThis also closes these controlled tasks:");
+        message.push_str(
+            if matches!(
+                settlement,
+                ComposerSettlement::Conclude | ComposerSettlement::Collapse
+            ) {
+                "\n\nThis also withdraws these controlled Drafts:"
+            } else {
+                "\n\nThis also closes these controlled tasks:"
+            },
+        );
         for task in controlled {
             message.push_str("\n- ");
             message.push_str(task.as_str());

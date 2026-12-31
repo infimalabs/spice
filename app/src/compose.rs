@@ -111,18 +111,17 @@ pub fn close(text: &str) -> Result<String, Refusal> {
     Ok(text.to_owned())
 }
 
-/// Compose the reason that collapses a Design, or say why it cannot be sent.
-/// Concluding done composes nothing: its draft, if any, is an observation.
+/// Compose the note retained on either Design finish outcome.
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::Missing`] when the reason is blank.
-pub fn collapse(text: &str) -> Result<String, Refusal> {
+/// Returns [`Refusal::Missing`] when the note is blank.
+pub fn finish_note(text: &str) -> Result<String, Refusal> {
     let text = text.trim();
     if text.is_empty() {
         return Err(Refusal::Missing {
-            field: "Reason",
-            hint: "type why the Design's premise did not hold",
+            field: "Note",
+            hint: "type a note explaining the Design's outcome",
         });
     }
     Ok(text.to_owned())

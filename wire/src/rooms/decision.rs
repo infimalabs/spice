@@ -62,7 +62,15 @@ pub enum DecisionOutcome {
         comment: Option<String>,
     },
     /// Conclude the Design: its purpose is delivered.
-    Concluded {},
+    Concluded {
+        /// The finish note; older delivered decisions had none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::optional::present"
+        )]
+        note: Option<String>,
+    },
     /// Collapse the Design: its premise does not hold.
     Collapsed {
         /// Nonempty reason the premise failed.
@@ -71,6 +79,15 @@ pub enum DecisionOutcome {
 }
 
 impl DecisionOutcome {
+    /// Encode one terminal outcome in a pass decision.
+    #[must_use]
+    pub fn finish(conclusion: crate::body::DesignConclusion) -> Self {
+        match conclusion {
+            crate::body::DesignConclusion::Done { note } => Self::Concluded { note },
+            crate::body::DesignConclusion::Collapsed { reason } => Self::Collapsed { reason },
+        }
+    }
+
     /// Work outputs this decision authorizes, in recorded order.
     pub fn accepted_outputs(&self) -> impl Iterator<Item = &TaskStamp> {
         self.outputs_with(OutputVerdict::Accepted)
@@ -106,7 +123,7 @@ impl DecisionOutcome {
                         output.verdict == OutputVerdict::Rejected || output.comment.is_some()
                     })
             }
-            Self::Concluded {} | Self::Collapsed { .. } => false,
+            Self::Concluded { .. } | Self::Collapsed { .. } => false,
         }
     }
 }
@@ -159,8 +176,11 @@ impl TryFrom<PreparationDecisionWire> for PreparationDecision {
             {
                 return Err("a return or collapse requires a nonempty trimmed reason");
             }
+            DecisionOutcome::Concluded { note } if invalid_optional_comment(note.as_deref()) => {
+                return Err("a finish note must be nonempty and trimmed when present");
+            }
             DecisionOutcome::Returned { .. }
-            | DecisionOutcome::Concluded {}
+            | DecisionOutcome::Concluded { .. }
             | DecisionOutcome::Collapsed { .. } => {}
         }
         Ok(Self {

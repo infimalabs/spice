@@ -495,7 +495,12 @@ pub(super) const CONTRACTS: &[Contract] = &[
         ["task", "decide"],
         "task decide DECISION_JSON",
         Command,
-        [PreparationDecided, ExecutionAuthorized, TaskConcluded],
+        [
+            PreparationDecided,
+            ExecutionAuthorized,
+            TaskConcluded,
+            TaskDeleted
+        ],
         Reply,
         "preparation::decide"
     ),
@@ -771,12 +776,12 @@ pub(super) const CONTRACTS: &[Contract] = &[
         "board::task_close"
     ),
     operator!(
-        ["task", "conclude"],
-        "task conclude HANDLE [--done] [--collapse REASON]",
+        ["task", "finish"],
+        "task finish HANDLE --outcome OUTCOME --note TEXT",
         Command,
-        [TaskConcluded],
+        [TaskConcluded, TaskDeleted],
         Reply,
-        "board::task_conclude"
+        "board::task_finish"
     ),
     row!(
         ["task", "artifact", "add"],

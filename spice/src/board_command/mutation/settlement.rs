@@ -30,8 +30,8 @@ enum Settlement<'a> {
     /// Conclude an open, unheld Design done or collapsed on the operator's
     /// word.
     ///
-    /// Every pending output still controlled by the Design closes in the same
-    /// transaction; conclusion never releases unselected work.
+    /// Every pending Draft still gated by the Design is withdrawn in the
+    /// same transaction; finish never releases unselected work.
     Conclude(&'a TaskConclude),
 }
 
@@ -52,15 +52,12 @@ impl Settlement<'_> {
         }
     }
 
-    /// The stated reason this settlement requires, if it requires one.
+    /// The text retained on this settlement.
     fn text(&self) -> Option<&str> {
         match self {
             Self::Delete(delete) => Some(&delete.reason),
             Self::Close(close) => Some(&close.validation),
-            Self::Conclude(conclude) => match &conclude.conclusion {
-                body::DesignConclusion::Done {} => None,
-                body::DesignConclusion::Collapsed { reason } => Some(reason),
-            },
+            Self::Conclude(conclude) => conclude.conclusion.note(),
         }
     }
 
@@ -77,7 +74,7 @@ impl Settlement<'_> {
             Self::Delete(_) => wire::Settlement::Deleted,
             Self::Close(_) => wire::Settlement::Closed,
             Self::Conclude(TaskConclude {
-                conclusion: body::DesignConclusion::Done {},
+                conclusion: body::DesignConclusion::Done { .. },
                 ..
             }) => wire::Settlement::Done,
             Self::Conclude(TaskConclude {
@@ -98,8 +95,8 @@ impl Settlement<'_> {
                 "state the evidence or reason the task is complete",
             ),
             Self::Conclude(_) => (
-                "task::collapse-reason-empty",
-                "state why the Design's premise did not hold",
+                "task::finish-note-empty",
+                "give a note explaining the Design's outcome",
             ),
         }
     }
@@ -207,7 +204,7 @@ pub(in crate::board_command) struct DecisionWrite<'a> {
 }
 
 /// Stage an accepted pass recommendation into the decision's own write,
-/// through the same admission and heads as `task conclude`.
+/// through the same admission and heads as `task finish`.
 pub(in crate::board_command) fn stage_conclusion(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -423,15 +420,27 @@ fn stage_with_controlled(
     let validation = controlled_validation(entry, settlement);
     let mut closed = Vec::with_capacity(controlled.len());
     for controlled in controlled {
-        let close = TaskClose {
-            task: controlled.handle().clone(),
-            validation: validation.clone(),
-            force_claimed: settlement.force_claimed(),
+        let close;
+        let delete;
+        let disposition = if matches!(settlement, Settlement::Conclude(_)) {
+            delete = TaskDelete {
+                task: controlled.handle().clone(),
+                reason: validation.clone(),
+                force_claimed: false,
+            };
+            Settlement::Delete(&delete)
+        } else {
+            close = TaskClose {
+                task: controlled.handle().clone(),
+                validation: validation.clone(),
+                force_claimed: settlement.force_claimed(),
+            };
+            Settlement::Close(&close)
         };
         stage(
             write,
             controlled,
-            Settlement::Close(&close),
+            disposition,
             Staging {
                 cause: FactCause::Pending(settled),
                 at,
@@ -570,7 +579,7 @@ fn controlled_validation(controller: &Entry, settlement: Settlement<'_>) -> Stri
         Settlement::Delete(delete) => format!("was deleted: {}", delete.reason.trim()),
         Settlement::Close(close) => format!("was closed: {}", close.validation.trim()),
         Settlement::Conclude(TaskConclude {
-            conclusion: body::DesignConclusion::Done {},
+            conclusion: body::DesignConclusion::Done { .. },
             ..
         }) => "was concluded before selecting this output".to_owned(),
         Settlement::Conclude(TaskConclude {
@@ -674,7 +683,7 @@ fn projected_settled_entry(
             ..
         }) => wire::WorkflowConclusion::Negative(wire::WorkflowNegative::Closed),
         Settlement::Conclude(TaskConclude {
-            conclusion: body::DesignConclusion::Done {},
+            conclusion: body::DesignConclusion::Done { .. },
             ..
         }) => {
             let review = match workflow.status.review() {

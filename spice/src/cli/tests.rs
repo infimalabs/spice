@@ -825,6 +825,47 @@ fn contract_syntax_rejects_unregistered_arguments() {
 }
 
 #[test]
+fn task_finish_requires_both_an_explicit_outcome_and_a_note() {
+    let parser = command();
+    let prefix = ["spice", "task", "finish", "TASK-1k4Q5gJwx"];
+    for args in [
+        ["--outcome", "delivered"],
+        ["--note", "Reviewed the evidence."],
+    ] {
+        assert!(
+            parser
+                .clone()
+                .try_get_matches_from(prefix.into_iter().chain(args))
+                .is_err()
+        );
+    }
+    for outcome in ["delivered", "failed"] {
+        let matched = parser
+            .clone()
+            .try_get_matches_from(prefix.into_iter().chain([
+                "--outcome",
+                outcome,
+                "--note",
+                "Reviewed the evidence.",
+            ]))
+            .expect("one finish command accepts either outcome with a note");
+        let finish = matched
+            .subcommand_matches("task")
+            .unwrap()
+            .subcommand_matches("finish")
+            .unwrap();
+        assert_eq!(
+            finish.get_one::<String>("outcome").map(String::as_str),
+            Some(outcome)
+        );
+        assert_eq!(
+            finish.get_one::<String>("note").map(String::as_str),
+            Some("Reviewed the evidence.")
+        );
+    }
+}
+
+#[test]
 fn a_bare_appliance_after_is_present_without_consuming_a_following_flag() {
     let parser = command();
     let appliance = |argv: &[&str]| {

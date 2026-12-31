@@ -131,7 +131,7 @@ pub enum TaskStep {
     },
     /// The operator concluded an open Design.
     Concluded {
-        /// Done, or collapsed with the stated reason its premise failed.
+        /// Explicit terminal outcome and its note.
         conclusion: crate::body::DesignConclusion,
     },
 }
@@ -225,6 +225,13 @@ pub struct TaskDetailAnswer {
         deserialize_with = "crate::optional::present"
     )]
     pub deletion: Option<TaskDetailDeletion>,
+    /// The terminal Design step, with the outcome and its recorded note.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub finish: Option<TaskDetailStep>,
     /// The no-construction disposition the Plan's latest completion recorded.
     #[serde(
         default,

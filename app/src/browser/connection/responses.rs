@@ -490,7 +490,7 @@ fn apply_task_mutation_response(
         // A landed conclusion re-reads the board so every standing moves.
         PendingKind::Conclude { respond } => CommandApplication {
             refresh: true,
-            ..apply_callback_reply(session, bytes, "Conclusion failed", &respond)?
+            ..apply_callback_reply(session, bytes, "Design finish failed", &respond)?
         },
         // A landed wake or deferral re-reads the board so the task leaves or
         // joins the deferred presentation.

@@ -266,11 +266,8 @@ owns each rule summarized here.
   premise failed; else it refuses `preparation::pass-empty`, moving nothing;
   others' posts and contributions do not count. The gate proves only that the
   post exists; the decision card shows it with the finishing lane's validation
-  and how charges and outputs relate. The only hard pass gates are coverage, no
-  offered output when negative, no ordinary offered output when contested, and
-  that post. The operator chooses by outcome, not timing: conclude a delivered
-  purpose and collapse a failed premise whenever found, keeping selected
-  outputs.
+  and how charges and outputs relate. Coverage, eligibility of offered outputs,
+  and that post are the pass gates.
 
   The final arrival needs an acceptance contract and a nonzero charge, of
   either sign, on every current question; an uncovered arrival refuses
@@ -282,17 +279,9 @@ owns each rule summarized here.
   disagreement, and narrow or defer proposals that rely on a disputed premise.
   `plan` and `review` keep their own deliverables.
 
-  A Design is offered for a pass only when it is
-  [ready](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass).
-  Every pass, the first included, uses one rule: with no undecided pass and
-  no released work still pending, the Design is ready exactly while every
-  charge it has received steeps its current statement, by the maturity rule
-  above; a pass boundary clears no charge. Readiness is never latched: an
-  unclaimed ready Design whose charges stop steeping, for example when an
-  edited question leaves too few items heard, returns to gathering input.
-  Opposing charges are a reason to investigate, not an allocation hold.
-  Operator posts, decisions, released-work settlement, requests, notices,
-  leaves, and prepared tasks do not substitute for steeping.
+  [The pass cycle](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass)
+  governs readiness on every pass, including the first. Charges survive pass
+  boundaries and are evaluated against the current questions.
   Released work is the Design's lifecycle wait set: the accepted outputs
   retained preparation says it released. Preparation/controller views show
   that relation; dependency graphs and sheets show only editable statement
@@ -321,11 +310,10 @@ owns each rule summarized here.
      completes the pass; freeing or lapsing instead abandons it, and the
      cycle shows that the last pass ended without a decision owed.
   3. **Awaiting decision**: the operator decides the completed pass from the
-     Design's controlled work with `task decide`. It accepts or rejects each
-     offered output, releasing the accepted and closing the rejected; with no
-     offered output it concludes or collapses the Design. After a return or
-     rejection the Design is ready again while its charges still steep it,
-     and gathers input otherwise.
+     Design's controlled work with `task decide`. It releases accepted outputs
+     and closes rejected ones. With none offered the operator can finish or
+     return. After a return or rejection, the Design is ready again while its
+     charges steep it, and gathers input otherwise.
   4. **Waiting on selected work**: the accepted work runs in the Design's
      lifecycle wait set. Once it settles, the next pass is ready while the
      Design's charges, including those recorded during the wait, steep it.
@@ -335,13 +323,14 @@ owns each rule summarized here.
 
   A Design
   [stays open until the operator settles it](invariants/identity.md#work-a-design-stays-open-until-the-operator-concludes-it):
-  ordinary lane `task done` cannot close it; only non-final shared arrivals
-  use that command. The operator concludes or collapses an outputless pass
-  through `task decide`; that decision stages the guarded
-  `task conclude --done` or `--collapse` authority without fabricating an
-  output. Direct `task conclude` is the normal terminal act; `spice task close
-  HANDLE --validation TEXT [--force-claimed]` and `task delete` are explicit
-  emergency settlements and close gated outputs too.
+  lane `task done` submits the pass; it does not close the Design.
+  For an outputless pass the decision card can finish it with a note, as
+  delivered or because its premise failed, or return it for another pass.
+  From the CLI, use `spice task finish HANDLE --outcome delivered|failed
+  --note TEXT`. Finishing tombstones unreleased Drafts under the Design and
+  leaves released and independently controlled work alone. `spice task close
+  HANDLE --validation TEXT [--force-claimed]` and `task delete` remain
+  explicit emergency settlements.
 
   The offered work is every pending, acceptance-bearing Draft the Design
   controls. `task decide` records the basis it read: the Design statement
@@ -367,10 +356,9 @@ owns each rule summarized here.
   no item verdict and releases no output. The complete feedback reads back in
   `task authority`, room history, and the next holder's return input.
 
-  Parent conclusion, collapse, close or deletion closes its remaining controlled
-  Draft subtree, except branches still gated by another open controller.
-  Activated outputs survive. Rejection closes the rejected output and its
-  controlled Draft subtree; a held descendant refuses the whole operation.
+  Close and delete settle remaining controlled Drafts, except branches still
+  gated by another open controller. Rejection closes the rejected output and
+  its controlled Drafts; a held descendant refuses the whole operation.
   Return leaves outputs Draft and editable.
 
   A Plan completes through acceptance-bearing constructed executable outputs,

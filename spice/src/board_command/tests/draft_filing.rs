@@ -1074,7 +1074,7 @@ fn a_draft_refuses_settlement_but_snoozes_like_any_row() {
         transition_witnesses(heads),
         &TaskConclude {
             task: draft.clone(),
-            conclusion: wire::body::DesignConclusion::Done {},
+            conclusion: wire::body::DesignConclusion::Done { note: None },
         },
     );
     assert!(matches!(conclude, Outcome::Refusal(_)));

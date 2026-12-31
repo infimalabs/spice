@@ -1,3 +1,4 @@
+use wire::body::DesignOutcome;
 use wire::intent::{BoardTask, TextAnswer};
 use wire::rooms::{DecisionOutcome, OutputDecision, OutputVerdict};
 use wire::{Seq, SequenceCode, Witness};
@@ -147,27 +148,31 @@ fn an_undecided_output_refuses_preview_until_every_offered_output_is_marked() {
 }
 
 #[test]
-fn an_outputless_pass_concludes_or_collapses_only_with_a_reason() {
+fn either_outputless_finish_requires_and_keeps_the_same_note() {
     let tasks = vec![design()];
-    let mut draft = DecisionDraft::new(stamp(1), pass());
-    preview(&mut draft, &tasks, Choice::Conclude);
-    let submission = submitted(&draft);
-    assert_eq!(
-        submission.request.decision.outcome,
-        DecisionOutcome::Concluded {}
-    );
-    assert!(submission.request.decision.basis.outputs.is_empty());
-
-    preview(&mut draft, &tasks, Choice::Collapse);
-    assert_eq!(refusal(&draft), "preparation::collapse-reason-missing");
-    draft.set_comment("  premise failed  ".to_owned());
-    preview(&mut draft, &tasks, Choice::Collapse);
-    assert_eq!(
-        submitted(&draft).request.decision.outcome,
-        DecisionOutcome::Collapsed {
-            reason: "premise failed".to_owned()
-        }
-    );
+    for (choice, expected) in [
+        (
+            DesignOutcome::Delivered,
+            DecisionOutcome::Concluded {
+                note: Some("reviewed the evidence".to_owned()),
+            },
+        ),
+        (
+            DesignOutcome::Failed,
+            DecisionOutcome::Collapsed {
+                reason: "reviewed the evidence".to_owned(),
+            },
+        ),
+    ] {
+        let mut draft = DecisionDraft::new(stamp(1), pass());
+        preview(&mut draft, &tasks, Choice::Finish(choice));
+        assert_eq!(refusal(&draft), "preparation::finish-note-empty");
+        draft.set_comment("  reviewed the evidence  ".to_owned());
+        preview(&mut draft, &tasks, Choice::Finish(choice));
+        let submission = submitted(&draft);
+        assert!(submission.request.decision.basis.outputs.is_empty());
+        assert_eq!(submission.request.decision.outcome, expected);
+    }
 }
 
 #[test]
@@ -175,7 +180,13 @@ fn an_open_pass_refuses_preview() {
     let mut open = design();
     open.design_cycle.pass = None;
     let mut draft = DecisionDraft::new(stamp(1), pass());
-    draft.preview(&open, None, SequenceCode::new(1), &[], Choice::Conclude);
+    draft.preview(
+        &open,
+        None,
+        SequenceCode::new(1),
+        &[],
+        Choice::Finish(DesignOutcome::Delivered),
+    );
     assert_eq!(refusal(&draft), "preparation::pass-open");
 }
 

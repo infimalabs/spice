@@ -70,9 +70,9 @@ pub(super) fn decide_preparation(
                 Err(outcome) => return outcome,
             }
         }
-        DecisionOutcome::Concluded {} => Consequence::Conclude {
+        DecisionOutcome::Concluded { note } => Consequence::Conclude {
             design: handle,
-            conclusion: body::DesignConclusion::Done {},
+            conclusion: body::DesignConclusion::Done { note: note.clone() },
             action: "concluded the Design",
         },
         DecisionOutcome::Collapsed { reason } => Consequence::Conclude {

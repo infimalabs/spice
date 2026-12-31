@@ -107,7 +107,7 @@ fn dispatch_client(
         ["task", "depends"] => client_depends(repository, contract, matches),
         ["task", "modify"] => client_modify(repository, contract, matches),
         ["task", "require"] => client_require(repository, contract, matches),
-        ["task", "close" | "delete" | "conclude"] => client_settle(repository, contract, matches),
+        ["task", "close" | "delete" | "finish"] => client_settle(repository, contract, matches),
         ["task", "done"] => client_done(repository, contract, matches),
         ["task", "review"] => client_review(repository, contract, matches),
         _ => refusal(

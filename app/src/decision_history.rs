@@ -16,7 +16,7 @@ const COMMIT_ABBREVIATION: usize = 9;
 pub(crate) fn disposition(outcome: &DecisionOutcome) -> &'static str {
     match outcome {
         DecisionOutcome::Returned { .. } => "returned",
-        DecisionOutcome::Concluded {} => "concluded",
+        DecisionOutcome::Concluded { .. } => "concluded",
         DecisionOutcome::Collapsed { .. } => "collapsed",
         DecisionOutcome::Resolved { outputs, .. }
             if outputs
@@ -277,6 +277,7 @@ mod tests {
             media: Vec::new(),
             closure: None,
             deletion: None,
+            finish: None,
             disposition: None,
             review: None,
             pass: None,

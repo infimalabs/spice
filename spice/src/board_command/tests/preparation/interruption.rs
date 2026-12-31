@@ -91,7 +91,7 @@ fn only_a_validated_arrival_submits_after_design_staffing_interruptions() {
                 epoch,
                 &design,
                 1,
-                DecisionOutcome::Concluded {}
+                DecisionOutcome::Concluded { note: None }
             )),
             "preparation::pass-open"
         );

@@ -349,7 +349,9 @@ fn decision_notes(runtime: &AppRuntime, open_task: &OpenTask, outcome: &Decision
                 }
             }
         }
-        DecisionOutcome::Concluded {} => Html::default(),
+        DecisionOutcome::Concluded { note } => note.as_ref().map_or_else(Html::default, |note| {
+            html! { <p class="room-decision-note">{note.clone()}</p> }
+        }),
     }
 }
 
@@ -634,7 +636,10 @@ fn prepare_submission(
 
 /// Send one already-previewed choice. The shared composer owns pending,
 /// refusal retention, and committed-authority movement for every Design.
-fn send_prepared(context: &Context<'_>, prepared: &DecisionDraft) -> Callback<MouseEvent> {
+fn send_prepared<Event: 'static>(
+    context: &Context<'_>,
+    prepared: &DecisionDraft,
+) -> Callback<Event> {
     let composer = context.controls.decision.clone();
     let deciding = Rc::clone(&context.controls.deciding);
     let prepared = prepared.clone();
@@ -649,7 +654,7 @@ fn send_prepared(context: &Context<'_>, prepared: &DecisionDraft) -> Callback<Mo
     } else {
         None
     };
-    Callback::from(move |event: MouseEvent| {
+    Callback::from(move |_: Event| {
         if !deciding.borrow().is_empty() {
             return;
         }
@@ -665,7 +670,7 @@ fn send_prepared(context: &Context<'_>, prepared: &DecisionDraft) -> Callback<Mo
             }),
         });
         if let Some(send) = &send {
-            send.emit(event);
+            send.emit(());
         }
     })
 }
@@ -676,14 +681,14 @@ fn submit(
     design: &TaskStamp,
     pass: Seq,
     submission: &Submission,
-) -> Callback<MouseEvent> {
+) -> Callback<()> {
     let (composer, deciding, sender) = (
         controls.decision.clone(),
         Rc::clone(&controls.deciding),
         sender.clone(),
     );
     let (design, submission) = (design.clone(), submission.clone());
-    Callback::from(move |_: MouseEvent| {
+    Callback::from(move |()| {
         let mut in_flight = deciding.borrow_mut();
         if !in_flight.is_empty() {
             return;
