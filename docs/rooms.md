@@ -337,6 +337,7 @@ owns each rule summarized here.
   must already have left Draft. Release and dependency edits refuse a path
   that would make selected work wait for a Design that waits for that work,
   including through a Draft that still needs that Design to release it.
+  Adopting a Draft also refuses if the receiving Plan already waits for it.
 
   Returning a pass from the app records the overall return comment and
   every nonempty item comment together in the decision's reason. Item comments

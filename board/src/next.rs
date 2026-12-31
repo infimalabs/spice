@@ -814,7 +814,8 @@ impl RankingGraph {
                         dependents[prerequisite].push(dependent);
                     }
                 }
-            } else if let Some(parent) = pending_preparation_parent(entry).and_then(find_entry)
+            } else if let Some(parent) =
+                pending_preparation_parent(entry.statement(), entry.workflow()).and_then(find_entry)
                 && entries[parent].workflow().status.is_pending()
                 && declares_plan(
                     entries[parent].statement().intent,

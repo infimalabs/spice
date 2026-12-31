@@ -339,3 +339,78 @@ fn add_parked_plan(bus: &Bus, epoch: CanonicalUuid, design: &TaskHandle) -> Task
     };
     saved.task
 }
+
+#[test]
+fn adoption_refuses_a_draft_its_receiving_plan_already_waits_for() {
+    let (root, bus, epoch, seats) = fixture("adoption-wait-cycle", 1);
+    let design = add_controller(
+        &bus,
+        epoch,
+        "Waiting Design",
+        wire::TaskIntent::Design,
+        None,
+    );
+    capture_design(&bus, epoch, &seats[0], &design);
+    let plan = add_plan_output(&bus, epoch, &design, "Released Plan");
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    assert_committed(select_outputs(&bus, epoch, &design, &[&plan], 1));
+    let draft = super::super::draft_filing::add_draft(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "Independent Draft",
+        None,
+        &["Verify the result."],
+    );
+    connect_child(&bus, epoch, &plan, &draft);
+    let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_cycle(adopt_output(&bus, epoch, &draft, &plan), &[&draft, &plan]);
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(at(&before, &draft), at(&after, &draft));
+    assert_committed(remove_dependency(&bus, epoch, &plan, &draft, &after));
+
+    let bridge = todo_task(&bus, epoch, "WAIT-bridge06", "Intermediate prerequisite");
+    connect_child(&bus, epoch, &plan, &bridge);
+    connect_child(&bus, epoch, &bridge, &draft);
+    let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_cycle(
+        adopt_output(&bus, epoch, &draft, &plan),
+        &[&draft, &plan, &bridge],
+    );
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(at(&before, &draft), at(&after, &draft));
+    assert_committed(remove_dependency(&bus, epoch, &bridge, &draft, &after));
+
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let mut witnesses = transition_witnesses(at(&current, &draft));
+    witnesses.extend(transition_witnesses(at(&current, &plan)));
+    let adoption = OutputAdopt {
+        output: draft.clone(),
+        preparation: plan.clone(),
+    };
+    let command = fixture_command(
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::OutputAdopt,
+        witnesses,
+        &adoption,
+    );
+    let raced =
+        crate::board_command::preparation::adopt_output_with(&bus, &command, &adoption, || {
+            connect_child(&bus, epoch, &bridge, &draft);
+        });
+    assert_eq!(refusal_reason(&raced), "board::witness-moved");
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(at(&current, &draft), at(&after, &draft));
+    assert_committed(remove_dependency(&bus, epoch, &bridge, &draft, &after));
+
+    assert_committed(adopt_output(&bus, epoch, &draft, &plan));
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let adopted = at(&after, &draft);
+    assert!(adopted.workflow.body.is_draft());
+    assert_eq!(
+        adopted.statement.body.preparation.as_ref().unwrap().parent,
+        plan.born().unwrap()
+    );
+    clean(&root, bus);
+}
