@@ -23,6 +23,7 @@ pub(super) use file::append_statement_edit as append_activation_statement;
 pub(super) use file::task_file;
 pub(super) use media::task_media;
 pub(super) use placement::place_creation;
+pub(super) use settlement::nested_finish_refusal;
 pub(super) use settlement::{
     DecisionWrite, dispatch_settlement, stage_conclusion, stage_local_conclusion, stage_rejection,
 };

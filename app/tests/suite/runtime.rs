@@ -325,6 +325,7 @@ fn board_task(
         explicit_release: false,
         design_cycle: wire::rooms::DesignCycleFacts::default(),
         design_proposal: None,
+        nested_acceptance: None,
         design_coverage: None,
         collapse_reason: None,
         controlled: Vec::new(),

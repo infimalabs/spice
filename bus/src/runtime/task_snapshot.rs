@@ -382,6 +382,11 @@ struct Indexes {
     /// Pass-cycle evidence for every Design, shared until a commit records a
     /// fact the cycle reads.
     design_cycles: Arc<journal::crossing::rooms::DesignCycles>,
+    /// Latest selecting controller and authorization position for each output.
+    authorizations: imbl::OrdMap<
+        journal::crossing::TaskStamp,
+        (journal::crossing::TaskStamp, journal::crossing::Seq),
+    >,
     /// Phase authors of every finding review, advanced by claim, completion,
     /// and review facts.
     review_authors: ReviewAuthors,
@@ -458,6 +463,19 @@ impl Indexes {
             FactKind::TaskRelated => self.observe_related(row),
             FactKind::TrustPended => self.observe_trust(row),
             FactKind::DesignNoticed => self.observe_design(row),
+            FactKind::ExecutionAuthorized => {
+                if let Some(body) = row
+                    .fact
+                    .read::<journal::crossing::rooms::ExecutionAuthorized>()
+                {
+                    for output in body.authorization.selected_outputs {
+                        self.authorizations.insert(
+                            output,
+                            (body.authorization.decision.controller.clone(), row.seq),
+                        );
+                    }
+                }
+            }
             FactKind::TaskDone
             | FactKind::TaskArrived
             | FactKind::TaskRoundCompleted
@@ -1351,6 +1369,19 @@ impl TaskFacts {
         task: &journal::crossing::TaskStamp,
     ) -> Option<&journal::crossing::rooms::SubmittedPass> {
         self.indexes.design_cycles.proposal(task)
+    }
+
+    /// The latest authorization for `output`, if it came from `controller`.
+    #[must_use]
+    pub fn execution_acceptance(
+        &self,
+        output: &journal::crossing::TaskStamp,
+        controller: &journal::crossing::TaskStamp,
+    ) -> Option<journal::crossing::Seq> {
+        self.indexes
+            .authorizations
+            .get(output)
+            .and_then(|(accepted_by, position)| (accepted_by == controller).then_some(*position))
     }
 
     /// The reason the operator's collapse of Design `task` recorded.

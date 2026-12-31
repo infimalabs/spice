@@ -315,6 +315,12 @@ impl DecisionDraft {
         {
             return Err("preparation::design-not-open: decide an open Design".to_owned());
         }
+        if matches!(choice, Choice::Finish(_)) && design.nested_acceptance.is_some() {
+            return Err(
+                "task::finish-nested: return the pass so the final holder can finish the Design"
+                    .to_owned(),
+            );
+        }
         let Some(pass) = design.design_cycle.pass else {
             return Err("preparation::pass-open: decide after the Design's pass ends".to_owned());
         };

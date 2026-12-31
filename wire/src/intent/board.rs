@@ -481,6 +481,13 @@ pub struct BoardTask {
         deserialize_with = "crate::optional::present"
     )]
     pub design_proposal: Option<crate::rooms::SubmittedPass>,
+    /// Acceptance of this Design by its immediate Design parent, if any.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub nested_acceptance: Option<crate::Seq>,
     /// Current-statement question coverage, independent of research readiness.
     #[serde(
         default,
@@ -765,6 +772,7 @@ impl BoardTask {
             explicit_release: false,
             design_cycle: crate::rooms::DesignCycleFacts::default(),
             design_proposal: None,
+            nested_acceptance: None,
             design_coverage: None,
             collapse_reason: None,
             controlled: Vec::new(),

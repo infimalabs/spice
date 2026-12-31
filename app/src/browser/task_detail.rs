@@ -403,9 +403,8 @@ pub(super) fn closure(
         return None;
     }
     let completion = match heads.design_standing() {
-        Some(standing) => {
-            (can_conclude && standing.is_open()).then_some(ComposerSettlement::Conclude)
-        }
+        Some(standing) => (can_conclude && standing.is_open() && heads.nested_acceptance.is_none())
+            .then_some(ComposerSettlement::Conclude),
         None => can_close.then_some(ComposerSettlement::Close),
     };
     Some(TaskClosure {

@@ -144,7 +144,7 @@ fn retain_output(bus: &Bus, design: &TaskHandle, parent: &TaskHandle, output: &T
     ));
 }
 
-fn retain_completed_pass(
+pub(super) fn retain_completed_pass(
     bus: &Bus,
     epoch: CanonicalUuid,
     seat: &Seat,
