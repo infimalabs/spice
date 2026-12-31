@@ -54,6 +54,7 @@ fn private_creation_and_draft_advance_use_current_owner_not_public_rules() {
         task: task.clone(),
         topic: None,
         claim: false,
+        recover: false,
     };
     let command = fixture_command(
         epoch,

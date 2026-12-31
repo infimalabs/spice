@@ -683,7 +683,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "file"],
-        "task file HANDLE [--into TOPIC] [--claim]",
+        "task file HANDLE [--into TOPIC] [--claim] [--recover]",
         PrincipalOrLane,
         Command,
         [TaskPhased, TaskSubmitted, TaskEdited, ClaimWon],

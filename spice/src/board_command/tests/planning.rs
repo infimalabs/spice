@@ -4,6 +4,7 @@ mod correction;
 mod correction_allocation;
 mod disposition_round;
 mod filing;
+mod release_authority;
 
 fn add_planning(
     bus: &Bus,

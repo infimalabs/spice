@@ -231,6 +231,9 @@ owns each rule summarized here.
   `design` phase the row is ordinary claimed work, not a Design room or
   request target. Active Plan and Design claims refuse implementation commits.
   A Design prepares Plans and nested Designs; a Plan prepares executable tasks.
+  An ordinary flow that passes through `plan` does not control Drafts.
+  Creation under its claim stays independent; to bind a Draft explicitly,
+  name a pending Plan or an open Design.
 
   [Controlled Drafts](invariants/identity.md#work-preparation-is-explicit-and-provenance-is-not-a-gate)
   file by default without activating. `--draft` parks a candidate until

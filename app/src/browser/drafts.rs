@@ -798,6 +798,7 @@ fn filing_request(row: &BoardTask) -> DraftRequest {
             task: row.statement.body.handle.clone(),
             topic: None,
             claim: false,
+            recover: false,
         },
         expected: vec![
             Witness::Task {

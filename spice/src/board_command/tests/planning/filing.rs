@@ -65,6 +65,7 @@ fn repeat_filing_reports_current_eligibility_without_a_second_submission() {
         task: draft.clone(),
         topic: None,
         claim: false,
+        recover: false,
     };
     let command =
         |actor, expected| fixture_command(epoch, actor, CommandKind::TaskFile, expected, &filing);

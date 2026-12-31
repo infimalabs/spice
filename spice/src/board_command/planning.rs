@@ -1,3 +1,4 @@
+use super::preparation::nesting;
 use super::*;
 use wire::head::declares_plan;
 
@@ -34,11 +35,6 @@ pub(super) fn admit_design_flow(
     ))
 }
 
-/// Whether `phase` constructs work: a parent in it is a planning context.
-fn constructs_work(phase: &str) -> bool {
-    matches!(phase, "plan" | DESIGN_PHASE)
-}
-
 /// Whether `entry` delivers planning rather than implementation: loose
 /// commits and recovered work never become part of one.
 pub(super) fn planning_deliverable(entry: &Entry) -> bool {
@@ -70,7 +66,7 @@ pub(super) fn preparation_parent<'a>(
     add: &TaskAdd,
 ) -> Result<Option<&'a BoardTask>, Outcome<CommandAnswer>> {
     if let Some(parent) = &add.preparation {
-        return task_heads(board, parent).map(Some);
+        return task_heads(board, parent).and_then(admit_parent).map(Some);
     }
     if add.origin.is_some() || !matches!(board.principal, Actor::Lane(_)) {
         return Ok(None);
@@ -88,10 +84,21 @@ pub(super) fn preparation_parent<'a>(
             "creation has more than one ambient claim",
         ));
     }
-    Ok((parent.statement.body.intent.is_some()
-        || declares_plan(parent.statement.body.intent, &parent.workflow.body.flow)
-        || constructs_work(parent.workflow.body.phase.as_str()))
-    .then_some(parent))
+    if !nesting::has_release(parent.statement.body.intent, &parent.workflow.body.flow) {
+        return Ok(None);
+    }
+    admit_parent(parent).map(Some)
+}
+
+fn admit_parent(parent: &BoardTask) -> Result<&BoardTask, Outcome<CommandAnswer>> {
+    if nesting::accepts_candidates(parent.statement.body.intent, &parent.workflow.body) {
+        return Ok(parent);
+    }
+    Err(refusal(
+        "task::preparation-refused",
+        Some(parent.statement.body.handle.to_string()),
+        "choose a pending Plan or open Design, or omit --preparation to create independent work",
+    ))
 }
 
 /// Bind a created statement to its planning parent.
@@ -109,7 +116,7 @@ pub(super) fn admit_preparation(
         if add.preparation.is_none() {
             require_expected(command, &claim_witness(parent))?;
         }
-        super::preparation::nesting::admit_child(
+        nesting::admit_child(
             &parent.statement.body.born,
             parent.statement.body.intent,
             &parent.workflow.body.flow,
@@ -139,23 +146,7 @@ pub(super) fn bind_preparation(
 ) -> Result<(), Outcome<CommandAnswer>> {
     require_expected(command, &statement_witness(parent))?;
     require_expected(command, &workflow_witness(parent))?;
-    if !parent.workflow.body.status.is_pending()
-        || (parent.statement.body.intent.is_none()
-            && !constructs_work(parent.workflow.body.phase.as_str())
-            && !declares_plan(parent.statement.body.intent, &parent.workflow.body.flow))
-        || (parent
-            .statement
-            .body
-            .intent
-            .is_some_and(wire::TaskIntent::is_design)
-            && !wire::intent::is_open_design(parent.statement.body.intent, &parent.workflow.body))
-    {
-        return Err(refusal(
-            "task::preparation-refused",
-            Some(parent.statement.body.handle.to_string()),
-            "associate a preparation Plan or ordinary output with a pending planning context",
-        ));
-    }
+    admit_parent(parent)?;
     statement.preparation = Some(wire::TaskPreparation {
         filing_required: false,
         parent: parent.statement.body.born.clone(),

@@ -167,6 +167,11 @@ const OPTIONS: &[(&str, &str, &str)] = &[
         "Complete public /a/b or private UUID/a/b topic; omit to use the saved topic or route from the statement; /oops is reserved for task oops",
     ),
     (
+        "task file",
+        "recover",
+        "Operator only: advance a Draft stranded under positively settled ordinary work without changing its lineage",
+    ),
+    (
         "task capture",
         "pitch",
         "One plain sentence saying who can do what once this task lands and why that matters; derived from the title when absent",

@@ -185,6 +185,7 @@ fn ordinary_creation_edit_and_advance_cannot_enter_the_oops_topic() {
             task: draft.clone(),
             topic: Some("/oops/report".parse().unwrap()),
             claim: false,
+            recover: false,
         },
     );
     assert!(

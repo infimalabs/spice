@@ -29,6 +29,25 @@ impl Kind {
     }
 }
 
+/// A planning phase alone does not confer responsibility for Draft release.
+pub(in crate::board_command) fn has_release(
+    intent: Option<wire::TaskIntent>,
+    flow: &[wire::Phase],
+) -> bool {
+    Kind::of(intent, flow) != Kind::Work
+}
+
+pub(in crate::board_command) fn accepts_candidates(
+    intent: Option<wire::TaskIntent>,
+    workflow: &wire::WorkflowHead,
+) -> bool {
+    match Kind::of(intent, &workflow.flow) {
+        Kind::Design => wire::intent::is_open_design(intent, workflow),
+        Kind::Plan => workflow.status.is_pending(),
+        Kind::Work => false,
+    }
+}
+
 pub(in crate::board_command) fn admit_child(
     parent: &TaskStamp,
     parent_intent: Option<wire::TaskIntent>,
@@ -81,21 +100,31 @@ pub(in crate::board_command) fn admit_edit(
             flow,
         )?;
     }
-    for child in snapshot.entries.iter().filter(|child| {
-        child.workflow().status.is_pending()
-            && child
-                .statement()
-                .preparation
-                .as_ref()
-                .is_some_and(|preparation| {
-                    preparation.parent == *entry.born() && preparation.construction == *child.born()
-                })
-    }) {
-        admit(
-            kind,
-            Kind::of(child.statement().intent, &child.workflow().flow),
-            &statement.born,
-        )?;
+    for child in snapshot
+        .entries
+        .iter()
+        .filter(|child| child.workflow().status.is_pending())
+    {
+        let Some(preparation) = child.statement().preparation.as_ref() else {
+            continue;
+        };
+        if preparation.parent != *entry.born() {
+            continue;
+        }
+        if kind == Kind::Work && child.is_draft() {
+            return Err(refusal(
+                "task::preparation-release-required",
+                Some(child.handle().to_string()),
+                "keep the parent's Plan or Design release route while it controls this Draft; settle the Draft before removing that route",
+            ));
+        }
+        if preparation.construction == *child.born() {
+            admit(
+                kind,
+                Kind::of(child.statement().intent, &child.workflow().flow),
+                &statement.born,
+            )?;
+        }
     }
     Ok(())
 }
