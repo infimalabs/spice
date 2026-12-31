@@ -5,7 +5,7 @@ use crate::rooms::{
     OutputVerdict, PreparationDecision, RoomAuthorityStamp, RoomContributionKind, RoomSource,
     StatementItem, TaskPreparation,
 };
-use crate::{Actor, CanonicalUuid, Fact, Instant, SequenceCode, TaskStamp};
+use crate::{Actor, CanonicalUuid, Fact, Instant, SequenceCode, TaskStamp, WireVersion};
 
 fn task(micros: i64) -> TaskStamp {
     TaskStamp::for_micros(micros).expect("fixture task")
@@ -201,6 +201,22 @@ fn round_completed(phase: &str) -> AnyFact {
     })
 }
 
+fn arrived() -> AnyFact {
+    any(TaskArrived {
+        task: design(),
+        operation: None,
+        claimed: Seq::new(1).expect("claim"),
+        lane: lane(1),
+        occupant: lane(3),
+        phase: Phase::Design,
+        round: Seq::new(1).expect("round"),
+        validation: "Research finished".to_owned(),
+        git: None,
+        source: crate::body::SourceBoundary::Proven { heads: Vec::new() },
+        disposition: None,
+    })
+}
+
 fn decided(sequence: u64, outcome: DecisionOutcome) -> AnyFact {
     any(PreparationDecided {
         decision: PreparationDecision {
@@ -331,13 +347,25 @@ impl Journal {
     }
 
     fn fold(&mut self, fact: &AnyFact) -> &mut Self {
+        self.fold_after(fact, None)
+    }
+
+    fn fold_after(&mut self, fact: &AnyFact, cause: Option<Seq>) -> &mut Self {
         let seq = Seq::new(self.next).expect("seq");
         self.next += 1;
-        assert!(
-            DesignCycles::concerns(fact.kind()),
-            "the cheap filter admits every kind the fold reads"
-        );
-        self.cycles.observe(seq, fact);
+        if DesignCycles::observes(fact) {
+            self.cycles.observe(&Envelope {
+                v: WireVersion::CURRENT,
+                seq,
+                at: instant(),
+                actor: Actor::Lane(lane(1)),
+                origin: format!("task:{}", design())
+                    .parse()
+                    .expect("fixture origin"),
+                cause,
+                fact: fact.clone(),
+            });
+        }
         self
     }
 
@@ -349,11 +377,17 @@ impl Journal {
         self.facts().cycle(working)
     }
 
+    fn submit(&mut self) -> &mut Self {
+        let arrival = Seq::new(self.next);
+        self.fold(&arrived())
+            .fold_after(&round_completed("design"), arrival)
+    }
+
     /// One completed pass: a design-phase claim, its completed round,
     /// release, and a decision.
     fn passed(&mut self, outcome: DecisionOutcome) -> &mut Self {
         self.fold(&won(DESIGN, "design"))
-            .fold(&round_completed("design"))
+            .submit()
             .fold(&freed(DESIGN))
             .fold(&decided(1, outcome))
     }
@@ -509,7 +543,7 @@ fn a_completed_design_round_awaits_the_operator_decision() {
     let mut journal = Journal::new();
     steeping(&mut journal, 3);
     journal.fold(&won(DESIGN, "design"));
-    journal.fold(&round_completed("design"));
+    journal.submit();
     journal.fold(&freed(DESIGN));
     steeping(&mut journal, 3);
     assert_eq!(journal.cycle(false), DesignCycle::AwaitingDecision);
@@ -517,7 +551,7 @@ fn a_completed_design_round_awaits_the_operator_decision() {
     assert_eq!(facts.end, Some(DesignPassEnd::Completed));
     assert_eq!(
         facts.pass,
-        Seq::new(5),
+        Seq::new(6),
         "the owed action cites the completed round"
     );
 
@@ -539,6 +573,42 @@ fn a_completed_design_round_awaits_the_operator_decision() {
 }
 
 #[test]
+fn staffing_completions_in_retained_history_do_not_offer_new_decisions() {
+    for cause in [
+        freed(DESIGN),
+        any(ClaimLapsed {
+            task: design(),
+            occupant: lane(3),
+            expiry: instant(),
+            parked: None,
+            capture_failure: None,
+            capture_source: None,
+        }),
+        any(crate::body::CompletionTargeted {
+            task: design(),
+            phase: Phase::Design,
+            target: std::num::NonZeroU32::MIN,
+        }),
+    ] {
+        let mut journal = Journal::new();
+        steeping(&mut journal, 3);
+        journal.fold(&won(DESIGN, "design")).fold(&arrived());
+        let staffing = Seq::new(journal.next);
+        journal
+            .fold(&cause)
+            .fold_after(&round_completed("design"), staffing);
+        assert_eq!(journal.facts().pass, None, "{:?}", cause.kind());
+        assert_eq!(journal.cycle(false), DesignCycle::ReadyForPass);
+
+        journal.fold(&decided(1, resolved(&[(OUTPUT, OutputVerdict::Accepted)])));
+        journal.fold(&authorized(1, &[OUTPUT]));
+        assert!(journal.facts().decision.is_some());
+        journal.fold(&completed(OUTPUT));
+        assert_eq!(journal.facts().settled, Seq::new(journal.next - 1));
+    }
+}
+
+#[test]
 fn decisions_wait_on_released_work_until_it_settles() {
     let mut accepted = Journal::new();
     accepted.passed(resolved(&[
@@ -550,11 +620,11 @@ fn decisions_wait_on_released_work_until_it_settles() {
     accepted.fold(&completed(OUTPUT));
     assert_eq!(
         accepted.facts().settled,
-        Seq::new(6),
+        Seq::new(7),
         "a partial settlement is recorded while the rest still runs"
     );
     accepted.fold(&completed(SECOND));
-    assert_eq!(accepted.facts().settled, Seq::new(7));
+    assert_eq!(accepted.facts().settled, Seq::new(8));
     assert_eq!(
         accepted.cycle(false),
         DesignCycle::GatheringInput,
@@ -605,7 +675,7 @@ fn a_clean_final_review_settles_released_work() {
     };
     assert_eq!(
         settle(Verdict::Clean, TaskCompletionStatus::Completed),
-        Seq::new(7)
+        Seq::new(8)
     );
     for (name, verdict, status) in [
         ("finding", Verdict::Finding, TaskCompletionStatus::Pending),
@@ -708,5 +778,5 @@ fn plan_constructed_work_settles_into_its_controlling_design() {
         phase: "todo".parse().expect("phase"),
         claimed: None,
     }));
-    assert_eq!(journal.facts().settled, Seq::new(6));
+    assert_eq!(journal.facts().settled, Seq::new(7));
 }

@@ -4,7 +4,8 @@ use super::*;
 ///
 /// Only the operator sets explicit targets. A join can grow a full phase
 /// only together with the claim that fills the new slot.
-/// Target edits open no round or generation; a satisfied round closes as owed.
+/// A target edits staffing, not workflow. An already-satisfied ordinary
+/// round closes; a full, unheld Design instead opens another arrival round.
 pub(in crate::board_command) fn task_target(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -55,6 +56,7 @@ pub(in crate::board_command) fn task_target(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
+    snapshot.guard_design_round(&mut write, entry);
     let targeted = match write.fact(
         body::CompletionTargeted {
             task: entry.born().clone(),
@@ -66,7 +68,14 @@ pub(in crate::board_command) fn task_target(
         Ok(targeted) => targeted,
         Err(error) => return store_fault("completion::target-build", error.to_string()),
     };
-    write.completion_head(entry.born().clone(), targeted, move |_| completion);
+    let restart = board::round::restart_design_after_staffing(&post, &completion);
+    write.completion_head(entry.born().clone(), targeted, move |fact| {
+        if restart {
+            completion.reopened(fact)
+        } else {
+            completion
+        }
+    });
     if let Some(closure) = closure
         && let Err(error) = closure.append(&mut write, None, FactCause::Pending(targeted))
     {

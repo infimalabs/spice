@@ -40,6 +40,25 @@ fn end_pass(lanes: &Lanes, design: &wire::TaskHandle) -> Seq {
     let round = statement(lanes, &task);
     let mut completed =
         write(Actor::Spice, lanes.epoch, Producer::CommandDoor).expect("completion write starts");
+    let lane = test_uuid(FIRST);
+    let arrived = completed
+        .fact(
+            wire::body::TaskArrived {
+                task: task.clone(),
+                operation: None,
+                claimed: round,
+                lane,
+                occupant: lane,
+                phase: wire::Phase::Design,
+                round,
+                validation: "Research finished".to_owned(),
+                git: None,
+                source: wire::body::SourceBoundary::Proven { heads: Vec::new() },
+                disposition: None,
+            },
+            FactCause::Root,
+        )
+        .expect("round arrival fact is valid");
     completed
         .fact(
             wire::body::TaskRoundCompleted {
@@ -51,7 +70,7 @@ fn end_pass(lanes: &Lanes, design: &wire::TaskHandle) -> Seq {
                 next: None,
                 disposition: None,
             },
-            FactCause::Root,
+            FactCause::Pending(arrived),
         )
         .expect("round completion fact is valid");
     let committed = commit(&lanes.bus, completed).expect("round completion commits");

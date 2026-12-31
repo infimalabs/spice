@@ -391,6 +391,10 @@ pub(crate) fn release_automatic(
             .map_err(task_git_outcome)?;
     let mut write = JournalWrite::new(actor.clone(), origin, at, Producer::CommandDoor);
     authority.guard_ownership(&mut write);
+    authority.guard_design_round(
+        &mut write,
+        task_entry(&authority.entries, &handle).expect("active claim has its validated entry"),
+    );
     guard(
         &mut write,
         vec![Witness::Claim {
@@ -420,7 +424,7 @@ pub(crate) fn release_automatic(
     let task = automatic.task.clone();
     write.claim_head(task, freed, move |fact| ClaimHead { fact, ..next });
     if let Some(retraction) = retraction
-        && let Err(error) = retraction.append(&mut write, FactCause::Pending(freed))
+        && let Err(error) = retraction.append(&mut write, freed)
     {
         return Err(rollback_release(
             parked,

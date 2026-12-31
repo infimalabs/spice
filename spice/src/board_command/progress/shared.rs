@@ -81,6 +81,7 @@ pub(super) fn task_done_shared(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
+    snapshot.guard_design_round(&mut write, entry);
     if let Some(closure) = &closure
         && let Err(outcome) = preparation::release::completed_plan(
             bus,

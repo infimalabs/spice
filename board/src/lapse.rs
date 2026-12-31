@@ -426,7 +426,7 @@ fn build_write(
     });
     if let Some(retraction) = observed.retraction.take() {
         retraction
-            .append(&mut write, FactCause::Pending(fact))
+            .append(&mut write, fact)
             .map_err(LapseError::Build)?;
     }
     let closed = match observed.closure.take() {

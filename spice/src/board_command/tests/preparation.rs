@@ -599,6 +599,7 @@ pub(super) use conclude::{conclude, conclusion_witnesses, done_conclusion};
 mod contribution;
 mod decision_wait;
 mod graph;
+mod interruption;
 mod linked_acceptance;
 mod ordinary_output;
 mod pass;

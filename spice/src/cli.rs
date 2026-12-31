@@ -551,9 +551,9 @@ When a join needs more capacity, growth commits with the claim that fills it.
 Targets count distinct lanes, not replacement occupants,
 and are not capped by the number of currently registered lanes.
 
-If an edit satisfies the current round from its accepted arrivals and no
-active claim remains, it closes that round in the same transaction. No new
-arrival is needed; ordinary phase and verdict rules still apply.";
+If an edit satisfies an ordinary round and no active claim remains, it closes
+that round in the same transaction. A Design pass requires the final `task
+done`: a full, unheld Design round reopens for research instead.";
 
 /// Initial framing for typed planning work created through `task add`.
 const TASK_ADD_HELP: &str = "\

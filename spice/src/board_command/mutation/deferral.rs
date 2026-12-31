@@ -194,6 +194,11 @@ fn append_deferral_release(
         fact: position,
         ..released
     });
+    if let Some(retraction) = board::round::Retraction::after_design_deferral(entry, actor) {
+        retraction
+            .append(write, freed)
+            .map_err(|error| store_fault("task::defer-release-target", error.to_string()))?;
+    }
     Ok(())
 }
 
@@ -298,6 +303,9 @@ fn change_deferral<B: serde::Serialize + Clone>(
         Ok(write) => write,
         Err(outcome) => return (outcome, None),
     };
+    if releases_claim {
+        snapshot.guard_design_round(&mut write, entry);
+    }
     let parked =
         match prepare_deferral_release(snapshot, command, entry, repository, releases_claim) {
             Ok(parked) => parked,

@@ -241,9 +241,12 @@ owns each rule summarized here.
   A claimed Design pass is a shared round: each participant records its share
   with `task done --validation "..."`. A non-final arrival releases its claim;
   the final arrival completes the round, releases its claim, and leaves the
-  Design awaiting the operator's decision. Free or lapse abandons the pass. A
-  pass starts from no: when cited evidence supports the Design, participants
-  construct acceptance-bearing outputs of any intent under it, earning each.
+  Design awaiting the operator's decision. Free, lapse, and target edits
+  never submit a pass. If they leave a full round with no holder, its
+  arrivals reset so another researcher can finish. Charges, discussion,
+  and controlled Drafts remain. A pass starts from no: when cited evidence
+  supports the Design, participants construct acceptance-bearing outputs
+  of any intent under it, earning each.
 
   A term's net is the retained lanes whose latest nonzero charge on it is
   positive less those negative; the Design's total charge is their sum. The

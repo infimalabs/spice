@@ -1,9 +1,8 @@
 //! Closing one shared phase round from its durable arrivals.
 //!
-//! An arrival, a target change, a free, and a lapse can each leave a round
-//! satisfied. Every one of them reads the round's evidence and writes its
-//! closure here, so arrivals validate identically on every path and the
-//! completion fact has one shape.
+//! Ordinary rounds close when their arrival barrier is met. A Design round
+//! must close through its final validated arrival, never through a change
+//! in staffing.
 
 use std::borrow::Borrow;
 use std::error::Error;
@@ -118,9 +117,8 @@ pub struct Closure {
 }
 
 impl Closure {
-    /// The closure `post`, an entry as it stands after a change, owes now.
-    ///
-    /// None unless the round meets its barrier.
+    /// The ordinary closure `post` owes after a staffing change. A Design
+    /// can only close when `done` adds its final validated arrival.
     ///
     /// # Errors
     ///
@@ -133,7 +131,7 @@ impl Closure {
     where
         B: Borrow<AnyFact>,
     {
-        if !post.round_satisfied(None) {
+        if is_design_pass(post) || !post.round_satisfied(None) {
             return Ok(None);
         }
         let evidence = RoundEvidence::read(post, fact)?;
@@ -228,64 +226,113 @@ impl Closure {
     }
 }
 
-/// One phase target shrinking back as a participant leaves its round.
-///
-/// A slot the operator asked for stays open after its holder leaves, so
-/// allocation fills it again; a slot a join grew belongs to the lane that
-/// joined and leaves with it, so a freed or lapsed participant never turns
-/// into allocation demand. The retraction projects onto the entry before the
-/// round's closure is read, and writes its target fact in the same write as
-/// the release.
+fn is_design_pass(entry: &Entry) -> bool {
+    wire::intent::is_open_design(entry.statement().intent, entry.workflow())
+}
+
+/// Whether a staffing change would leave a Design with no final holder
+/// and no capacity for one. Reopen its arrival accounting in that write.
+#[must_use]
+pub fn restart_design_after_staffing(post: &Entry, completion: &wire::CompletionHead) -> bool {
+    full_unheld_design(post, completion, post.is_held())
+}
+
+fn full_unheld_design(entry: &Entry, completion: &wire::CompletionHead, held: bool) -> bool {
+    is_design_pass(entry)
+        && !held
+        && completion.arrivals.len() >= completion.target(&entry.workflow().phase).get() as usize
+}
+
+/// Withdraw a join-grown target slot on release. If that or an earlier
+/// target edit leaves a Design's round full but unsubmitted, reopen its
+/// arrivals without losing its room evidence or work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Retraction {
     task: TaskStamp,
     phase: Phase,
-    target: NonZeroU32,
+    target: Option<NonZeroU32>,
     completion: wire::CompletionHead,
+    restart: bool,
 }
 
 impl Retraction {
-    /// The retraction `post`, an entry as it stands once a participant's
-    /// claim ended, owes: none while the target already matches the
-    /// operator's ask or the remaining occupancy.
+    /// What staffing the entry owes once a claim has ended.
     #[must_use]
     pub fn owed(post: &Entry) -> Option<Self> {
+        Self::with_active(post, post.active_claims().count())
+    }
+
+    /// What a Design owes when its deferring holder releases a claim.
+    #[must_use]
+    pub fn after_design_deferral(entry: &Entry, actor: &wire::Actor) -> Option<Self> {
+        if !is_design_pass(entry) {
+            return None;
+        }
+        let active = entry
+            .active_claims()
+            .filter(|held| held.claim().actor != *actor)
+            .count();
+        Self::with_active(entry, active)
+    }
+
+    fn with_active(post: &Entry, active: usize) -> Option<Self> {
         let phase = post.workflow().phase;
-        let occupied = post.active_claims().count() + post.completion().arrivals.len();
-        let target = post.completion().retraction(&phase, occupied)?;
+        let held = active != 0;
+        let occupied = active + post.completion().arrivals.len();
+        let target = post.completion().retraction(&phase, occupied);
+        if target.is_none() && !full_unheld_design(post, post.completion(), held) {
+            return None;
+        }
         let mut completion = post.completion().clone();
-        completion.set_target(phase, target);
+        if let Some(target) = target {
+            completion.set_target(phase, target);
+        }
+        let restart = full_unheld_design(post, &completion, held);
+        if restart {
+            completion.arrivals.clear();
+        }
         Some(Self {
             task: post.born().clone(),
             phase,
             target,
             completion,
+            restart,
         })
     }
 
-    /// `post` as it stands with the retracted target.
+    /// `post` with the resulting staffing and arrivals.
     #[must_use]
     pub fn apply(&self, post: Entry) -> Entry {
         post.with_completion(self.completion.clone())
     }
 
-    /// Append the retracted target and its completion head, caused by the
-    /// release.
+    /// Append the resulting completion head, recording any target reduction
+    /// as a consequence of the release.
     ///
     /// # Errors
     ///
     /// Returns the journal's build error when the fact cannot be staged.
-    pub fn append(self, write: &mut JournalWrite, cause: FactCause) -> Result<(), BuildError> {
-        let targeted = write.fact(
-            body::CompletionTargeted {
-                task: self.task.clone(),
-                phase: self.phase,
-                target: self.target,
-            },
-            cause,
-        )?;
+    pub fn append(self, write: &mut JournalWrite, released: PendingFact) -> Result<(), BuildError> {
+        let fact = match self.target {
+            Some(target) => write.fact(
+                body::CompletionTargeted {
+                    task: self.task.clone(),
+                    phase: self.phase,
+                    target,
+                },
+                FactCause::Pending(released),
+            )?,
+            None => released,
+        };
         let completion = self.completion;
-        write.completion_head(self.task, targeted, move |_| completion);
+        let restart = self.restart;
+        write.completion_head(self.task, fact, move |fact| {
+            if restart {
+                completion.reopened(fact)
+            } else {
+                completion
+            }
+        });
         Ok(())
     }
 }
