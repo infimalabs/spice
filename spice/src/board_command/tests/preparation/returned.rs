@@ -256,7 +256,7 @@ fn feedback_remains_owed_when_the_claim_moves_before_consumption() {
 }
 
 #[test]
-fn a_collapse_decision_uses_the_operator_conclusion_path() {
+fn a_failed_pass_decision_tombstones_its_unreleased_outputs() {
     let fixture = Returnable::new("design-collapse", 1);
     assert_committed(fixture.decide(DecisionOutcome::Collapsed {
         reason: "the premise did not hold".to_owned(),
@@ -266,7 +266,7 @@ fn a_collapse_decision_uses_the_operator_conclusion_path() {
     assert!(workflow.status.is_completed());
     assert!(!workflow.concluded_positively());
     for output in &fixture.outputs {
-        assert!(at(&current, output).workflow.body.status.is_completed());
+        assert!(at(&current, output).workflow.body.status.is_deleted());
     }
     fixture.finish();
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::*;
 
 pub(in crate::board_command::tests) fn done_conclusion() -> body::DesignConclusion {
-    body::DesignConclusion::Done {}
+    body::DesignConclusion::Done { note: None }
 }
 
 fn collapse(reason: &str) -> body::DesignConclusion {
@@ -159,12 +159,17 @@ fn the_operator_alone_concludes_an_unheld_open_design() {
     );
     assert_committed(end_pass(&bus, epoch, &seats[0], &design));
 
+    let finish = body::DesignConclusion::finish(
+        body::DesignOutcome::Delivered,
+        "The existing implementation meets the requirements.".to_owned(),
+    );
+
     let answer = assert_committed(conclude(
         &bus,
         epoch,
         Actor::TEST_PRINCIPAL,
         &design,
-        done_conclusion(),
+        finish.clone(),
     ));
     let CommandAnswer::Task(answer) = answer else {
         panic!("conclusion did not return a task answer: {answer:?}");
@@ -177,6 +182,7 @@ fn the_operator_alone_concludes_an_unheld_open_design() {
         concluded.concluded_positively(),
         "done concludes positively"
     );
+    assert_finish_detail(&bus, &design, finish);
     for again in [done_conclusion(), collapse("premise failed")] {
         let repeated = conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, again);
         assert_eq!(refusal_reason(&repeated), "task::settled");
@@ -222,7 +228,7 @@ fn conclusion_remains_design_only_while_ordinary_close_can_settle_a_design() {
 }
 
 #[test]
-fn collapse_settles_unselected_tree_without_retracting_selected_output() {
+fn failed_finish_tombstones_unselected_tree_without_retracting_selected_output() {
     let (root, bus, epoch, seats) = fixture("design-conclude-collapse", 2);
     let design = add_controller(
         &bus,
@@ -250,7 +256,7 @@ fn collapse_settles_unselected_tree_without_retracting_selected_output() {
 
     for blank in ["", "  \n"] {
         let refused = conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, collapse(blank));
-        assert_eq!(refusal_reason(&refused), "task::collapse-reason-empty");
+        assert_eq!(refusal_reason(&refused), "task::finish-note-empty");
     }
     let answer = assert_committed(conclude(
         &bus,
@@ -288,8 +294,8 @@ fn collapse_settles_unselected_tree_without_retracting_selected_output() {
     assert!(!open_blocked(&bus, epoch).contains(&output_stamp));
     for closed in [&undecided, &undecided_descendant] {
         assert!(
-            workflow(&bus, epoch, closed).status.is_completed(),
-            "every unselected branch member is settled"
+            workflow(&bus, epoch, closed).status.is_deleted(),
+            "every unselected branch member has a tombstone"
         );
     }
     let closed_stamps = [&undecided, &undecided_descendant]
@@ -303,32 +309,69 @@ fn collapse_settles_unselected_tree_without_retracting_selected_output() {
         .expect("closure facts read")
         .facts()
         .iter()
-        .filter_map(|fact| fact.fact.read::<body::TaskClosed>())
-        .filter(|closed| closed_stamps.contains(&closed.task))
-        .map(|closed| closed.validation)
+        .filter_map(|fact| fact.fact.read::<body::TaskDeleted>())
+        .filter(|deleted| closed_stamps.contains(&deleted.task))
+        .map(|deleted| deleted.reason)
         .collect::<Vec<_>>();
     assert_eq!(
         validations,
         vec![format!("Controller {design} was collapsed: the premise did not hold"); 2]
     );
-    let design_stamp = design.born().expect("design stamp");
-    let recorded = bus
-        .transact(|journal| {
-            bus::JournalTransaction::settled(journal.fact_snapshot().expect("journal snapshot"))
-        })
-        .expect("conclusion facts read")
-        .facts()
-        .iter()
-        .filter_map(|fact| fact.fact.read::<body::TaskConcluded>())
-        .filter(|concluded| concluded.task == design_stamp)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        recorded,
-        vec![body::TaskConcluded {
-            task: design_stamp,
-            conclusion: collapse("the premise did not hold"),
-        }],
-        "the collapse keeps its stated reason durably"
-    );
+    assert_finish_detail(&bus, &design, collapse("the premise did not hold"));
     clean(&root, bus);
+}
+
+#[test]
+fn a_terminal_pass_decision_keeps_the_same_note_for_either_outcome() {
+    for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
+        let (root, bus, epoch, seats) = fixture("design-finish-pass", 1);
+        let design = add_controller(
+            &bus,
+            epoch,
+            "Finish from a pass",
+            wire::TaskIntent::Design,
+            None,
+        );
+        capture_for(&bus, epoch, &seats[0], &design);
+        post_observation(
+            &bus,
+            epoch,
+            Actor::Lane(seats[0].lane),
+            &design,
+            "The existing behavior was sufficient; nothing is offered.",
+        );
+        assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+        let finish = body::DesignConclusion::finish(outcome, "Reviewed the evidence.".to_owned());
+        assert_committed(decide(
+            &bus,
+            epoch,
+            &design,
+            1,
+            DecisionOutcome::finish(finish.clone()),
+        ));
+        assert_eq!(
+            workflow(&bus, epoch, &design).concluded_positively(),
+            outcome == body::DesignOutcome::Delivered
+        );
+        assert_finish_detail(&bus, &design, finish);
+        clean(&root, bus);
+    }
+}
+
+fn assert_finish_detail(bus: &Bus, design: &TaskHandle, conclusion: body::DesignConclusion) {
+    let detail = wire::intent::TaskDetail {
+        task: design.born().expect("Design handle has a stamp"),
+    };
+    let Outcome::Reply(reply) =
+        crate::board_command::read_task_detail(bus, None, &detail, Actor::TEST_PRINCIPAL)
+    else {
+        panic!("Design detail did not reply");
+    };
+    let CommandAnswer::TaskDetail(answer) = reply.body else {
+        panic!("expected Design detail");
+    };
+    assert_eq!(
+        answer.finish.expect("finish is readable").step,
+        wire::intent::TaskStep::Concluded { conclusion },
+    );
 }

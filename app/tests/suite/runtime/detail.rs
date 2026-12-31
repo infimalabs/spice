@@ -17,6 +17,7 @@ fn detail_answer(label: &str, title: &str) -> TaskDetailAnswer {
         media: Vec::new(),
         closure: None,
         deletion: None,
+        finish: None,
         disposition: None,
         review: None,
         pass: None,

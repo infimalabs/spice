@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
+use wire::body::{DesignConclusion, DesignOutcome};
 use wire::intent::{BoardClaim, BoardTask, TextAnswer};
 use wire::rooms::{
     DecisionBasis, DecisionOutcome, DecisionRef, OutputDecision, OutputRevision, OutputVerdict,
@@ -49,10 +50,8 @@ pub enum DraftNotice {
 pub enum Choice {
     /// Accept or reject every offered output.
     Resolve,
-    /// Conclude the Design done.
-    Conclude,
-    /// Collapse the Design, giving the comment as its reason.
-    Collapse,
+    /// Finish the Design with an explicit outcome and the shared note.
+    Finish(DesignOutcome),
     /// Return the pass, giving the comment as its feedback.
     Return,
 }
@@ -63,6 +62,8 @@ pub struct DecisionDraft {
     design: TaskStamp,
     pass: Seq,
     comment: String,
+    #[cfg(target_arch = "wasm32")]
+    finish_outcome: Option<DesignOutcome>,
     verdicts: BTreeMap<TaskStamp, OutputVerdict>,
     output_comments: BTreeMap<TaskStamp, String>,
     phase: DraftPhase,
@@ -141,6 +142,8 @@ impl DecisionDraft {
             design,
             pass,
             comment: String::new(),
+            #[cfg(target_arch = "wasm32")]
+            finish_outcome: None,
             verdicts: BTreeMap::new(),
             output_comments: BTreeMap::new(),
             phase: DraftPhase::Editing,
@@ -171,11 +174,20 @@ impl DecisionDraft {
         self.output_comments.get(output).map_or("", String::as_str)
     }
 
-    /// The overall comment: optional on a resolution, the feedback of a
-    /// return, and the reason of a collapse.
+    /// Optional comment on a resolution, feedback on return, or finish note.
     #[must_use]
     pub fn comment(&self) -> &str {
         &self.comment
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) const fn finish_outcome(&self) -> Option<DesignOutcome> {
+        self.finish_outcome
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn set_finish_outcome(&mut self, outcome: Option<DesignOutcome>) {
+        self.edit(|draft| draft.finish_outcome = outcome);
     }
 
     #[must_use]
@@ -349,14 +361,11 @@ impl DecisionDraft {
             Choice::Return => Ok(DecisionOutcome::Returned {
                 reason: self.return_reason(offered, comment),
             }),
-            Choice::Collapse if comment.is_empty() => Err(
-                "preparation::collapse-reason-missing: give the reason the Design collapses"
-                    .to_owned(),
-            ),
-            Choice::Collapse => Ok(DecisionOutcome::Collapsed {
-                reason: comment.to_owned(),
-            }),
-            Choice::Conclude => Ok(DecisionOutcome::Concluded {}),
+            Choice::Finish(outcome) => crate::compose::finish_note(comment)
+                .map(|note| DecisionOutcome::finish(DesignConclusion::finish(outcome, note)))
+                .map_err(|_| {
+                    "preparation::finish-note-empty: give a note explaining the outcome".to_owned()
+                }),
             Choice::Resolve => {
                 if self
                     .verdicts

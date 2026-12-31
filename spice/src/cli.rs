@@ -441,7 +441,7 @@ fn coordination_landed(path: &[&str]) -> bool {
             | ["task", "require"]
             | ["task", "close"]
             | ["task", "delete"]
-            | ["task", "conclude"]
+            | ["task", "finish"]
             | ["task", "artifact", "add"]
             | ["task", "artifact", "list"]
             | ["task", "artifact", "show"]

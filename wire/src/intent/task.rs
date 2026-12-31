@@ -370,13 +370,13 @@ pub struct TaskClose {
     pub force_claimed: bool,
 }
 
-/// Conclude an open, unheld Design on the operator's word.
+/// Finish an open, unheld Design on the operator's word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskConclude {
     /// Design the operator concludes.
     pub task: TaskHandle,
-    /// Done, or collapsed with the reason its premise did not hold.
+    /// Explicit terminal outcome and its note.
     pub conclusion: crate::body::DesignConclusion,
 }
 

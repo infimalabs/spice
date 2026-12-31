@@ -62,6 +62,10 @@ pub(in crate::board_command) fn read_task_detail(
     let disposition = record.dispositions.remove(&detail.task);
     let steps = record.steps.remove(&detail.task).unwrap_or_default();
     let pass = pass_final_word(observed.facts(), &task, &steps);
+    let finish = steps
+        .last()
+        .filter(|step| matches!(step.step, wire::intent::TaskStep::Concluded { .. }))
+        .cloned();
     let review = latest_review(steps);
     let origin = match &task.statement.body.provenance {
         wire::TaskProvenance::Steering(key) => match steering_origin(bus, repository, key) {
@@ -77,6 +81,7 @@ pub(in crate::board_command) fn read_task_detail(
             media,
             closure,
             deletion,
+            finish,
             disposition,
             review,
             pass,

@@ -398,7 +398,7 @@ fn decision_projection_keeps_each_decision_with_its_author_and_time() {
         &[
             room_message(1),
             decided(3, 1, returned.clone()),
-            decided(5, 2, DecisionOutcome::Concluded {}),
+            decided(5, 2, DecisionOutcome::Concluded { note: None }),
         ],
         None,
         5,
@@ -413,7 +413,7 @@ fn decision_projection_keeps_each_decision_with_its_author_and_time() {
             .collect::<Vec<_>>(),
         [
             (&returned, seq(3)),
-            (&DecisionOutcome::Concluded {}, seq(5))
+            (&DecisionOutcome::Concluded { note: None }, seq(5))
         ]
     );
     // Principal author expectation.

@@ -37,15 +37,14 @@ fn steering_a_blank_message_is_refused_by_name() {
     }
 }
 
-/// A collapse carries the trimmed draft as its reason and refuses without one.
 #[test]
-fn collapsing_a_design_needs_a_reason_and_trims_it() {
+fn finishing_a_design_needs_a_note_and_trims_it() {
     for blank in ["", " ", "\n\t "] {
-        let refusal = compose::collapse(blank).expect_err("a collapse needs a reason");
+        let refusal = compose::finish_note(blank).expect_err("a finish needs a note");
         assert!(matches!(refusal, Refusal::Missing { .. }));
     }
     assert_eq!(
-        compose::collapse(" the premise did not hold ").expect("a reason collapses"),
+        compose::finish_note(" the premise did not hold ").expect("the note is valid"),
         "the premise did not hold"
     );
 }

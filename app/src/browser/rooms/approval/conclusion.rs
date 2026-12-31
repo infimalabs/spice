@@ -1,7 +1,8 @@
-//! A completed pass that offers no output: the operator concludes the
-//! Design done, collapses it, or returns the pass, inside the opened Work row.
+//! A completed pass with no offered output: finish with a note or return it.
 
 use super::*;
+use web_sys::HtmlSelectElement;
+use wire::body::DesignOutcome;
 
 pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
     let (design, pass) = (context.design, context.pass);
@@ -12,6 +13,44 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
     let locked = composer.is_pending() || waiting || !context.interactive();
     let reasoned = !draft.comment().trim().is_empty();
     let send = |choice| send_prepared(context, &prepare_submission(context, draft, choice));
+    let outcome = draft.finish_outcome();
+    let outcome_value = match outcome {
+        Some(DesignOutcome::Delivered) => "delivered",
+        Some(DesignOutcome::Failed) => "failed",
+        None => "",
+    };
+    let select_outcome = {
+        let composer = context.controls.decision.clone();
+        let design = design.clone();
+        Callback::from(move |event: Event| {
+            let select: HtmlSelectElement = event.target_unchecked_into();
+            let outcome = match select.value().as_str() {
+                "delivered" => Some(DesignOutcome::Delivered),
+                "failed" => Some(DesignOutcome::Failed),
+                _ => None,
+            };
+            composer.dispatch(ComposerEdit {
+                design: design.clone(),
+                pass,
+                settles: false,
+                change: Box::new(move |draft| draft.set_finish_outcome(outcome)),
+            });
+        })
+    };
+    let finish = {
+        let send = outcome.filter(|_| !locked && reasoned).map(|outcome| {
+            send_prepared(
+                context,
+                &prepare_submission(context, draft, Choice::Finish(outcome)),
+            )
+        });
+        Callback::from(move |event: SubmitEvent| {
+            event.prevent_default();
+            if let Some(send) = &send {
+                send.emit(());
+            }
+        })
+    };
     let fact = SequenceCode::new(pass.get()).to_string();
     html! {
         <section
@@ -21,26 +60,26 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
         >
             <header class="work-decision-heading">
                 <strong>{"Pass "}<code>{fact.clone()}</code></strong>
-                <span data-decision-tally="">{"no offered output · conclude, collapse, or return"}</span>
+                <span data-decision-tally="">{"no offered output · finish or return"}</span>
             </header>
             {render_term_nets(context)}
             {render_final_word(context, true)}
             <p class="work-decision-summary">
-                {"Done keeps accepted work released, closes the Design and its room, and leaves its history readable. Collapse records why the premise failed."}
+                {"Finishing records the outcome and note, withdraws remaining Drafts, and leaves released work and history intact."}
             </p>
             <div class="work-conclusion-evidence">
                 {render_conclusion_evidence(context)}
-                {render_collapse_evidence(context)}
+                {render_withdrawal_evidence(context)}
             </div>
             {render_witnesses(context)}
             <label class="work-decision-comment">
-                <span>{"Reason"}</span>
+                <span>{"Note"}</span>
                 <textarea
                     rows="2"
                     value={draft.comment().to_owned()}
                     oninput={draft_text(context, DecisionDraft::set_comment)}
                     disabled={locked}
-                    placeholder="Required to return or collapse. Concluding carries no comment."
+                    placeholder="Explain the outcome, or what the next pass should address."
                 />
             </label>
             if waiting {
@@ -49,7 +88,7 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
                 </p>
             }
             {render_notice(draft.notice())}
-            <div class="work-decision-actions">
+            <form class="work-decision-actions" onsubmit={finish}>
                 <button
                     type="button"
                     class="app-compact-control"
@@ -58,23 +97,24 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
                 >
                     {"Return to the room"}
                 </button>
+                <label>
+                    {"Outcome "}
+                    // Options are mounted after the select; set their initial
+                    // selectedness as well as the controlled value.
+                    <select value={outcome_value} onchange={select_outcome} required=true disabled={locked}>
+                        <option value="" selected={outcome.is_none()}>{"Choose outcome"}</option>
+                        <option value="delivered" selected={outcome == Some(DesignOutcome::Delivered)}>{"Delivered"}</option>
+                        <option value="failed" selected={outcome == Some(DesignOutcome::Failed)}>{"Premise failed"}</option>
+                    </select>
+                </label>
                 <button
-                    type="button"
-                    class="app-compact-control"
-                    onclick={send(Choice::Collapse)}
-                    disabled={locked || !reasoned}
-                >
-                    {"Collapse the Design"}
-                </button>
-                <button
-                    type="button"
+                    type="submit"
                     class="app-compact-control work-decision-verdict"
-                    onclick={send(Choice::Conclude)}
-                    disabled={locked || reasoned}
+                    disabled={locked || !reasoned || outcome.is_none()}
                 >
-                    {if waiting { "Sending…" } else { "Conclude as done" }}
+                    {if waiting { "Sending…" } else { "Finish" }}
                 </button>
-            </div>
+            </form>
             <div class="work-decision-links">
                 <details class="work-decision-context">
                     <summary>{"Room · questions · description · facts"}</summary>
@@ -236,11 +276,11 @@ fn render_evidence_notice(output: &TaskStamp, state: &'static str, message: Stri
     }
 }
 
-fn render_collapse_evidence(context: &Context<'_>) -> Html {
+fn render_withdrawal_evidence(context: &Context<'_>) -> Html {
     let controlled = context.controller.controlled.as_slice();
     html! {
         <>
-            <strong>{"What collapse leaves undone"}</strong>
+            <strong>{"Drafts finishing withdraws"}</strong>
             if controlled.is_empty() {
                 <p class="work-conclusion-empty">{"No pending controlled task remains."}</p>
             } else {
@@ -251,7 +291,7 @@ fn render_collapse_evidence(context: &Context<'_>) -> Html {
                             <li class="work-conclusion-evidence-row">
                                 <code>{handle.to_string()}</code>
                                 <span>{task.map_or("Pending controlled work", |task| task.statement.body.pitch.as_str())}</span>
-                                <span class="work-conclusion-standing">{"left undone"}</span>
+                                <span class="work-conclusion-standing">{"withdrawn on finish"}</span>
                             </li>
                         }
                     })}

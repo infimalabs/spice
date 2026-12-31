@@ -163,7 +163,12 @@ impl fmt::Display for Decisions {
                         write_reason(formatter, comment)?;
                     }
                 }
-                DecisionOutcome::Concluded {} => write!(formatter, "concluded the Design")?,
+                DecisionOutcome::Concluded { note } => {
+                    write!(formatter, "concluded the Design")?;
+                    if let Some(note) = note {
+                        write_reason(formatter, note)?;
+                    }
+                }
                 DecisionOutcome::Collapsed { reason } => {
                     write!(formatter, "collapsed the Design")?;
                     write_reason(formatter, reason)?;

@@ -30,8 +30,9 @@ impl PendingFeedback {
                 format!("Publishing observation in {subject}'s room…").into()
             }
             Self::Closing { subject, .. } => format!("Closing {subject}…").into(),
-            Self::Concluding { subject, .. } => format!("Concluding {subject}…").into(),
-            Self::Collapsing { subject, .. } => format!("Collapsing {subject}…").into(),
+            Self::Concluding { subject, .. } | Self::Collapsing { subject, .. } => {
+                format!("Finishing {subject}…").into()
+            }
             Self::Deleting { subject, .. } => format!("Deleting {subject}…").into(),
             Self::Reconnecting { .. } => {
                 "Showing admitted detail while reconnecting. Updates and observations will resume when spice reconnects.".into()

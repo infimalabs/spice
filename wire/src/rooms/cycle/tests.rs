@@ -458,7 +458,7 @@ fn a_prepared_report_is_never_input_for_an_oops_or_ordinary_design() {
             DesignCycle::GatheringInput,
             "{intent:?}: a report alone never readies the first pass"
         );
-        journal.passed(DecisionOutcome::Concluded {});
+        journal.passed(DecisionOutcome::Concluded { note: None });
         journal.fold(&added(SECOND, Some(crate::TaskIntent::Plan), true));
         assert_eq!(
             journal.cycle(false),
@@ -475,7 +475,7 @@ fn a_prepared_report_is_never_input_for_an_oops_or_ordinary_design() {
 fn charges_carry_across_pass_boundaries() {
     for outcome in [
         returned(),
-        DecisionOutcome::Concluded {},
+        DecisionOutcome::Concluded { note: None },
         resolved(&[(OUTPUT, OutputVerdict::Rejected)]),
     ] {
         let mut steeped = Journal::new();
@@ -518,7 +518,7 @@ fn charges_carry_across_pass_boundaries() {
 #[test]
 fn a_ready_design_gathers_again_when_its_maturity_drops() {
     let mut journal = Journal::new();
-    journal.passed(DecisionOutcome::Concluded {});
+    journal.passed(DecisionOutcome::Concluded { note: None });
     steeping(&mut journal, 3);
     assert_eq!(journal.cycle(false), DesignCycle::ReadyForPass);
     let added_question = [QUESTION.to_owned(), "Who owns the result?".to_owned()];
@@ -715,7 +715,7 @@ fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
 
     journal.fold(&any(TaskConcluded {
         task: design(),
-        conclusion: DesignConclusion::Done {},
+        conclusion: DesignConclusion::Done { note: None },
     }));
     assert_eq!(journal.facts(), DesignCycleFacts::default());
     assert!(journal.cycles.designs.is_empty());
@@ -763,7 +763,7 @@ fn only_a_claim_won_in_the_design_phase_ends_a_pass() {
 #[test]
 fn plan_constructed_work_settles_into_its_controlling_design() {
     let mut journal = Journal::new();
-    journal.passed(DecisionOutcome::Concluded {});
+    journal.passed(DecisionOutcome::Concluded { note: None });
     journal.fold(&any(OutputControlled {
         output: task(OUTPUT),
         preparation: TaskPreparation {

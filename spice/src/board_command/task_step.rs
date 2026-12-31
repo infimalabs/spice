@@ -32,7 +32,7 @@ pub(super) fn step_heading(step: &TaskDetailStep, author: &dyn std::fmt::Display
         TaskStep::Concluded { conclusion } => format!(
             "concluded {}",
             match conclusion {
-                wire::body::DesignConclusion::Done {} => wire::Settlement::Done,
+                wire::body::DesignConclusion::Done { .. } => wire::Settlement::Done,
                 wire::body::DesignConclusion::Collapsed { .. } => wire::Settlement::Collapsed,
             }
         ),
@@ -40,17 +40,13 @@ pub(super) fn step_heading(step: &TaskDetailStep, author: &dyn std::fmt::Display
     format!("{} {} {author} {recorded}", step.position, step.at)
 }
 
-/// A completion's validation, a verdict's finding or note, or a collapse's
-/// reason.
+/// A completion's validation, a verdict's finding or note, or a finish note.
 pub(super) fn step_text(step: &TaskDetailStep) -> Option<&str> {
     match &step.step {
         TaskStep::Done { validation, .. } => Some(validation),
         TaskStep::Phased { .. } => None,
         TaskStep::Reviewed { text, .. } => text.as_deref(),
-        TaskStep::Concluded { conclusion } => match conclusion {
-            wire::body::DesignConclusion::Done {} => None,
-            wire::body::DesignConclusion::Collapsed { reason } => Some(reason),
-        },
+        TaskStep::Concluded { conclusion } => conclusion.note(),
     }
 }
 

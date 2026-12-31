@@ -10,8 +10,8 @@ pub(super) fn client_settle(
 ) -> Outcome<CommandAnswer> {
     if contract.path == ["task", "close"] {
         client_close(repository, contract, matches)
-    } else if contract.path == ["task", "conclude"] {
-        client_conclude(repository, contract, matches)
+    } else if contract.path == ["task", "finish"] {
+        client_finish(repository, contract, matches)
     } else {
         client_delete(repository, contract, matches)
     }
@@ -68,26 +68,35 @@ fn client_delete(
     })
 }
 
-/// Conclude a Design done, or collapsed with the stated reason.
-fn client_conclude(
+/// Finish a Design with an explicit outcome and one note.
+fn client_finish(
     repository: Host<'_>,
     contract: &Contract,
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
-    let conclusion = match (
-        matches.get_flag("done"),
-        matches.get_one::<String>("collapse").cloned(),
-    ) {
-        (true, None) => body::DesignConclusion::Done {},
-        (false, Some(reason)) => body::DesignConclusion::Collapsed { reason },
+    let outcome = match matches.get_one::<String>("outcome").map(String::as_str) {
+        Some("delivered") => body::DesignOutcome::Delivered,
+        Some("failed") => body::DesignOutcome::Failed,
         _ => {
             return refusal(
-                "task::conclusion-shape",
+                "task::finish-outcome",
                 None,
-                "name exactly one of --done or --collapse REASON",
+                "use --outcome delivered or failed",
             );
         }
     };
+    let note = matches
+        .get_one::<String>("note")
+        .expect("finish requires --note")
+        .trim();
+    if note.is_empty() {
+        return refusal(
+            "task::finish-note-empty",
+            None,
+            "give a note explaining the outcome",
+        );
+    }
+    let conclusion = body::DesignConclusion::finish(outcome, note.to_owned());
     mutate_task_from_board(repository, contract, matches, |_board, task, heads| {
         // Law::CLOSE witnesses the claim head, so a claim landing between
         // this read and the door refuses the conclusion.

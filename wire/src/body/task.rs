@@ -690,15 +690,29 @@ pub struct TaskClosed {
     pub claimed: Option<Actor>,
 }
 
-/// How the operator concludes an open Design.
-///
-/// `done` is the positive conclusion after its outputs; `collapsed` is the
-/// negative one, when the premise did not hold, and always records why.
+/// Explicit outcome of a Design finish, independent of its note or outputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignOutcome {
+    /// The Design's purpose was delivered.
+    Delivered,
+    /// The Design's premise did not hold.
+    Failed,
+}
+
+/// How an open Design finished. Historical delivered conclusions have no note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "lowercase", deny_unknown_fields)]
 pub enum DesignConclusion {
     /// The Design is done.
-    Done {},
+    Done {
+        /// Why the Design is done, when recorded.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::optional::present"
+        )]
+        note: Option<String>,
+    },
     /// The Design collapsed because its premise did not hold.
     Collapsed {
         /// Why the premise did not hold; never empty.
@@ -706,11 +720,27 @@ pub enum DesignConclusion {
     },
 }
 
-/// The operator concluded an open, unheld Design.
-///
-/// A Design stays open through any number of lane passes and selections; this
-/// fact is its one terminal act. It never overrides a claim: a held Design
-/// refuses conclusion until its holder checkpoints and frees it.
+impl DesignConclusion {
+    /// Record a finish with an explicit outcome and its note.
+    #[must_use]
+    pub fn finish(outcome: DesignOutcome, note: String) -> Self {
+        match outcome {
+            DesignOutcome::Delivered => Self::Done { note: Some(note) },
+            DesignOutcome::Failed => Self::Collapsed { reason: note },
+        }
+    }
+
+    /// The retained finish note, absent on older delivered conclusions.
+    #[must_use]
+    pub fn note(&self) -> Option<&str> {
+        match self {
+            Self::Done { note } => note.as_deref(),
+            Self::Collapsed { reason } => Some(reason),
+        }
+    }
+}
+
+/// An open Design reached its terminal outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskConcluded {

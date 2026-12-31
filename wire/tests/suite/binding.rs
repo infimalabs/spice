@@ -381,6 +381,7 @@ fn task_detail_answer_round_trips_through_its_registered_shape() {
             )),
         }),
         deletion: None,
+        finish: None,
         review: None,
         pass: None,
         disposition: Some(wire::intent::TaskDetailDisposition {

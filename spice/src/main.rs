@@ -629,7 +629,7 @@ impl NativeInvocation<'_> {
             | ["task", "require"]
             | ["task", "close"]
             | ["task", "delete"]
-            | ["task", "conclude"]
+            | ["task", "finish"]
             | ["group", "list"]
             | ["group", "move"]
             | ["group", "arrange"]
