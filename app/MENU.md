@@ -79,8 +79,8 @@ and both Quote destinations without opening the image underneath.
 
 The Spice view leads with connection state, the inspectable version stack, and
 the theme selector. Global TURBO stands beside the Spice button in its header,
-starting where the theme selector starts, with the weekly percentage above the
-button. A superseded app generation keeps running until its session
+starting where the theme selector starts, with the weekly percentage beneath
+the Spice button. A superseded app generation keeps running until its session
 fails against the resident serving the replacement; that failure reloads the
 tab into the served generation once per generation, unless a composer draft or
 unsettled submission would be lost, in which case the tab stays and reconnects
@@ -92,8 +92,9 @@ controls; focus the heading to read it in full.
 
 The global Spice summary stands in the open Spice view's header. The lower
 status line shows the connection state, the current journal cursor, then the
-Spice product version. It runs under the theme selector and TURBO, ending
-before the weekly percentage. At narrow widths the text can truncate; the
+Spice product version, with dividers between readouts and before the weekly
+percentage. At narrow widths, the journal stays in the connection status's
+accessible name while the visible row gives space to connection and version. The
 version remains focusable, and an available update has a reload mark and is
 actionable from the keyboard. Startup and reconnect states never present a
 retained runtime's cursor as live.

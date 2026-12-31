@@ -13,16 +13,27 @@
   min-width: 0;
   padding-inline: var(--app-spice-section-inset-inline);
 }
-/* Keep the version beside the connection readouts, outside their live status. */
+/* Keep the version beside the connection readouts, outside their live status.
+   The final divider marks the boundary of this row and the anchored quota. */
 .app-resident-summary {
+  --app-resident-divider: color-mix(in srgb, var(--muted) 55%, transparent);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 1ch;
   min-width: 0;
   color: var(--muted);
   font: var(--app-type-caption)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+.app-resident-summary::before,
+.app-resident-summary::after,
+.app-resident-journal::before {
+  content: "";
+  block-size: .85em;
+  border-inline-start: 1px solid var(--app-resident-divider);
+}
+.app-resident-summary::after { margin-inline-start: auto; }
 .app-resident-status {
+  order: -1;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -45,12 +56,17 @@
   white-space: nowrap;
 }
 .app-resident-journal::before {
-  content: "";
+  /* This divider follows the journal when the browser renders it. */
   display: inline-block;
-  height: .85em;
-  margin-inline: 9px;
-  border-inline-start: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  margin-inline: 1ch;
   vertical-align: -.08em;
+}
+/* The status label retains the current cursor for assistive technology even
+   when the compact row gives the visible space to connection and version. */
+@container spice-header (max-width: 10rem) {
+  .app-resident-journal { display: none; }
+  .app-resident-summary::before,
+  .app-resident-summary::after { content: none; }
 }
 .app-resident-journal-value {
   color: color-mix(in srgb, var(--ink) 72%, var(--muted));
