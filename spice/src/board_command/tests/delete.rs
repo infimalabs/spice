@@ -158,6 +158,35 @@ fn a_withdrawal_takes_the_row_off_the_board_and_keeps_its_reason_readable() {
     clean(&root, bus);
 }
 
+#[test]
+fn a_design_can_be_deleted_without_a_comment_or_with_a_retained_comment() {
+    let (root, bus, epoch, _) = fixture("delete-design", 1);
+    for (title, comment, retained) in [
+        ("Investigate the old path", " \t", ""),
+        (
+            "Investigate the new path",
+            "Obsoleted before research.",
+            "Obsoleted before research.",
+        ),
+    ] {
+        let task =
+            super::preparation::add_controller(&bus, epoch, title, wire::TaskIntent::Design, None);
+        assert_committed(withdraw(
+            &bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            &withdrawal(&task, comment, false),
+        ));
+        let settled = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_eq!(
+            at(&settled, &task).design_standing(),
+            Some(wire::intent::DesignStanding::Deleted)
+        );
+        assert_eq!(delete_facts(&bus, &task), vec![(retained.to_owned(), None)]);
+    }
+    clean(&root, bus);
+}
+
 /// A live claim refuses the withdrawal, and forcing it names whose work it took.
 ///
 /// This is the whole reason the claim head is a witness rather than a field

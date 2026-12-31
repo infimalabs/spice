@@ -182,6 +182,23 @@ fn operator_task_close_leaves_design_validation_to_admission() {
 }
 
 #[test]
+fn task_delete_accepts_a_design_with_or_without_a_comment() {
+    for comment in [None, Some("replaced by a new proposal")] {
+        let arguments = ["spice", "task", "delete", "DESIGN-1k4Q5gJwx"]
+            .into_iter()
+            .chain(comment)
+            .chain(["--force-claimed"]);
+        let matches = command().try_get_matches_from(arguments).unwrap();
+        let leaf = selected_matches(&matches);
+        assert_eq!(
+            leaf.get_one::<String>("REASON").map(String::as_str),
+            comment
+        );
+        assert!(leaf.get_flag("force-claimed"));
+    }
+}
+
+#[test]
 fn operator_lane_renewal_preserves_the_clear_flag() {
     for (arguments, clear) in [
         (vec!["spice", "lane", "renew", "18SL"], false),

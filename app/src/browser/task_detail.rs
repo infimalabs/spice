@@ -315,9 +315,9 @@ pub(super) fn render_media(media: &[wire::Media]) -> Html {
     }
 }
 
-/// Command submits an observation; Shift+Command uses the composer's offered
-/// action, Finish when offered, otherwise Close.
-fn note_keyboard_submit(enabled: bool) -> Callback<KeyboardEvent> {
+/// Command submits an observation. Shift+Command offers only an unambiguous
+/// Close; neither Design Finish outcome can be picked by a shortcut.
+fn note_keyboard_submit(enabled: bool, close_shortcut: bool) -> Callback<KeyboardEvent> {
     Callback::from(move |event: KeyboardEvent| {
         if !enabled || event.key() != "Enter" || !(event.meta_key() || event.ctrl_key()) {
             return;
@@ -332,10 +332,10 @@ fn note_keyboard_submit(enabled: bool) -> Callback<KeyboardEvent> {
         };
         event.prevent_default();
         let selector = if event.shift_key() {
-            if event.repeat() {
+            if event.repeat() || !close_shortcut {
                 return;
             }
-            COMPLETION_SUBMITTERS
+            "button[value=\"close\"]:enabled"
         } else {
             "button[value=\"add\"]:enabled"
         };
@@ -511,11 +511,9 @@ fn close_witnesses(heads: &wire::intent::BoardTask) -> Vec<wire::Witness> {
 
 /// Submitter values that settle the task with the composed text.
 const CLOSE_SUBMITTER: &str = "close";
-const FINISH_SUBMITTER: &str = "finish";
+const DELIVERED_SUBMITTER: &str = "finish-delivered";
+const FAILED_SUBMITTER: &str = "finish-failed";
 const DELETE_SUBMITTER: &str = "delete";
-/// The enabled completion button the Shift+Command chord submits with.
-const COMPLETION_SUBMITTERS: &str =
-    "button[value=\"finish\"]:enabled, button[value=\"close\"]:enabled";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ComposerSettlement {
@@ -529,7 +527,8 @@ impl ComposerSettlement {
     const fn submitter(self) -> &'static str {
         match self {
             Self::Close => CLOSE_SUBMITTER,
-            Self::Conclude | Self::Collapse => FINISH_SUBMITTER,
+            Self::Conclude => DELIVERED_SUBMITTER,
+            Self::Collapse => FAILED_SUBMITTER,
             Self::Delete => DELETE_SUBMITTER,
         }
     }
@@ -568,21 +567,8 @@ fn submitted_settlement(event: &SubmitEvent) -> Option<ComposerSettlement> {
         .as_deref()
     {
         Some(CLOSE_SUBMITTER) => Some(ComposerSettlement::Close),
-        Some(FINISH_SUBMITTER) => {
-            let select = event
-                .target()?
-                .dyn_into::<web_sys::Element>()
-                .ok()?
-                .query_selector("select[name=\"finish-outcome\"]")
-                .ok()??
-                .dyn_into::<web_sys::HtmlSelectElement>()
-                .ok()?;
-            match select.value().as_str() {
-                "delivered" => Some(ComposerSettlement::Conclude),
-                "failed" => Some(ComposerSettlement::Collapse),
-                _ => None,
-            }
-        }
+        Some(DELIVERED_SUBMITTER) => Some(ComposerSettlement::Conclude),
+        Some(FAILED_SUBMITTER) => Some(ComposerSettlement::Collapse),
         Some(DELETE_SUBMITTER) => Some(ComposerSettlement::Delete),
         _ => None,
     }
@@ -608,11 +594,8 @@ pub(super) struct NoteCallbacks<'a> {
 /// The one room composer every surface showing `task` renders, bound to that
 /// task and preserving only that task's draft while feedback uses its
 /// task-owned toast. It is a single Observe control until opened, unless it
-/// already holds a draft, a refusal, or a submission. Typed input enters that
-/// retained draft immediately, so a connection loss can leave the same
-/// composer visible and read-only until it returns. Add publishes the draft as
-/// an observation in the task's room; with a `closure`, Close or Delete
-/// publishes it the same way and then settles the task on it.
+/// already holds a draft, a refusal, or a submission. Add publishes an
+/// observation in the task's room. Settlement records the supplied text.
 pub(super) fn render_note_composer(
     id: String,
     handle: &str,
@@ -683,7 +666,7 @@ pub(super) fn render_note_composer(
         >
             <label for={label_id}>
                 {if closure.is_some_and(|closure| closure.design) {
-                    format!("Observation or optional settlement note for {handle}")
+                    format!("Observation or optional settlement comment for {handle}")
                 } else {
                     format!("Observation for {handle}")
                 }}
@@ -694,7 +677,7 @@ pub(super) fn render_note_composer(
                 value={composer.draft.clone()}
                 readonly={locked}
                 oninput={input}
-                onkeydown={note_keyboard_submit(!locked)}
+                onkeydown={note_keyboard_submit(!locked, closure.is_some_and(|closure| closure.close && !closure.finish))}
             />
             <div class="team-composer-controls work-note-actions">
                 <button type="submit" class="app-compact-control" value="add" disabled={locked} formnovalidate=true>
@@ -702,21 +685,8 @@ pub(super) fn render_note_composer(
                 </button>
                 if let Some(closure) = closure {
                     if closure.finish {
-                        <label>
-                            {"Finish outcome "}
-                            <select name="finish-outcome" required=true disabled={locked}>
-                                <option value="" selected=true>{"Choose outcome"}</option>
-                                <option value="delivered">{"Delivered"}</option>
-                                <option value="failed">{"Premise failed"}</option>
-                            </select>
-                        </label>
-                        <button type="submit" class="app-compact-control" value={FINISH_SUBMITTER} disabled={locked}>
-                            {if matches!(composer.submission, NoteSubmission::Concluding | NoteSubmission::Collapsing) {
-                                "Finishing…"
-                            } else {
-                                "Finish"
-                            }}
-                        </button>
+                        {settle_button(ComposerSettlement::Conclude)}
+                        {settle_button(ComposerSettlement::Collapse)}
                     }
                     if closure.close {
                         {settle_button(ComposerSettlement::Close)}
@@ -847,7 +817,9 @@ fn queue_settlement(
     let kind = settlement.kind;
     let composed = match kind {
         ComposerSettlement::Conclude | ComposerSettlement::Collapse => Ok(text.trim().to_owned()),
-        ComposerSettlement::Close if settlement.design => Ok(text.trim().to_owned()),
+        ComposerSettlement::Close | ComposerSettlement::Delete if settlement.design => {
+            Ok(text.trim().to_owned())
+        }
         ComposerSettlement::Close | ComposerSettlement::Delete => compose::close(text),
     };
     let text = match composed {
@@ -994,12 +966,14 @@ fn confirm_settlement(
             let mut prompt = format!("{} ({handle})?", settlement.verb());
             if !text.is_empty() {
                 prompt.push_str(&format!(
-                    "\n\nThis records the following note on the finish:\n{text}"
+                    "\n\nThis records the following comment on the finish:\n{text}"
                 ));
             }
             prompt
         }
-        ComposerSettlement::Close if text.is_empty() => format!("Close {handle} without a note?"),
+        ComposerSettlement::Close | ComposerSettlement::Delete if text.is_empty() => {
+            format!("{} {handle} without a comment?", settlement.verb())
+        }
         ComposerSettlement::Close => publish("closes the task with it as its validation"),
         ComposerSettlement::Delete => publish("deletes the task with it as its reason"),
     };

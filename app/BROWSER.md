@@ -99,11 +99,12 @@ output-state presentation.
 A Design whose completed pass offers no output opens it in its **Yours** row.
 Check the pass fact, accepted decision comment, released output commit and
 final-review evidence, Drafts finishing withdraws, and the
-statement/workflow/claim witnesses. **Finish** requires **Delivered** or
-**Premise failed**; the note is optional. **Return to the room** still needs
-feedback. Reopen after finishing with and without a note and verify the
-recorded outcome. The Design's observation composer offers one **Finish**
-with those same outcomes, and **Close** with no required note.
+statement/workflow/claim witnesses. Activate **Finish: delivered** or
+**Finish: premise failed** directly. Comments are optional except for
+**Return to the room**. Reopen after finishing with and without a comment
+and verify the recorded outcome. Exercise the same direct outcomes in the
+Design observation composer, as well as separate **Close** and **Delete**
+without comments. Cmd/Ctrl+Enter posts an observation, not a settlement.
 
 The action bar and context disclosures are the complete GUI surface. They do
 not render a terminal command or serialized decision; the native actions own

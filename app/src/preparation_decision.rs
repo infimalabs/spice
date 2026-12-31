@@ -60,8 +60,6 @@ pub struct DecisionDraft {
     design: TaskStamp,
     pass: Seq,
     comment: String,
-    #[cfg(target_arch = "wasm32")]
-    finish_outcome: Option<DesignOutcome>,
     verdicts: BTreeMap<TaskStamp, OutputVerdict>,
     output_comments: BTreeMap<TaskStamp, String>,
     phase: DraftPhase,
@@ -140,8 +138,6 @@ impl DecisionDraft {
             design,
             pass,
             comment: String::new(),
-            #[cfg(target_arch = "wasm32")]
-            finish_outcome: None,
             verdicts: BTreeMap::new(),
             output_comments: BTreeMap::new(),
             phase: DraftPhase::Editing,
@@ -176,16 +172,6 @@ impl DecisionDraft {
     #[must_use]
     pub fn comment(&self) -> &str {
         &self.comment
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) const fn finish_outcome(&self) -> Option<DesignOutcome> {
-        self.finish_outcome
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn set_finish_outcome(&mut self, outcome: Option<DesignOutcome>) {
-        self.edit(|draft| draft.finish_outcome = outcome);
     }
 
     #[must_use]

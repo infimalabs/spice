@@ -63,7 +63,10 @@ fn client_delete(
             ],
             serde_json::to_value(TaskDelete {
                 task,
-                reason: required(matches, "REASON"),
+                reason: matches
+                    .get_one::<String>("REASON")
+                    .cloned()
+                    .unwrap_or_default(),
                 force_claimed: matches.get_flag("force-claimed"),
             })
             .expect("typed intent encodes"),

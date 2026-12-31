@@ -323,7 +323,10 @@ const SUMMARIES: &[(&str, &str)] = &[
         "Record the operator's decision on a completed Design pass",
     ),
     ("task defer", "Defer a task until a time"),
-    ("task delete", "Withdraw a task with a recorded reason"),
+    (
+        "task delete",
+        "Withdraw a task, with an optional reason for Designs",
+    ),
     (
         "task depends",
         "Add or remove dependency edges between tasks",

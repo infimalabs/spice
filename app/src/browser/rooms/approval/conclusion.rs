@@ -1,7 +1,6 @@
 //! A completed pass with no offered output: finish or return it.
 
 use super::*;
-use web_sys::HtmlSelectElement;
 use wire::body::DesignOutcome;
 
 pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
@@ -38,7 +37,7 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
             </div>
             {render_witnesses(context)}
             <label class="work-decision-comment">
-                <span>{if can_finish { "Note (optional for Finish)" } else { "Return feedback" }}</span>
+                <span>{if can_finish { "Comment (required to return)" } else { "Return feedback" }}</span>
                 <textarea
                     rows="2"
                     value={draft.comment().to_owned()}
@@ -53,7 +52,7 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
                 </p>
             }
             {render_notice(draft.notice())}
-            {render_actions(context, draft, locked, waiting, can_finish)}
+            {render_actions(context, draft, locked, can_finish)}
             <div class="work-decision-links">
                 <details class="work-decision-context">
                     <summary>{"Room · questions · description · facts"}</summary>
@@ -68,52 +67,12 @@ fn render_actions(
     context: &Context<'_>,
     draft: &DecisionDraft,
     locked: bool,
-    waiting: bool,
     can_finish: bool,
 ) -> Html {
-    let (design, pass) = (context.design, context.pass);
     let reasoned = !draft.comment().trim().is_empty();
     let send = |choice| send_prepared(context, &prepare_submission(context, draft, choice));
-    let outcome = draft.finish_outcome();
-    let outcome_value = match outcome {
-        Some(DesignOutcome::Delivered) => "delivered",
-        Some(DesignOutcome::Failed) => "failed",
-        None => "",
-    };
-    let select_outcome = {
-        let composer = context.controls.decision.clone();
-        let design = design.clone();
-        Callback::from(move |event: Event| {
-            let select: HtmlSelectElement = event.target_unchecked_into();
-            let outcome = match select.value().as_str() {
-                "delivered" => Some(DesignOutcome::Delivered),
-                "failed" => Some(DesignOutcome::Failed),
-                _ => None,
-            };
-            composer.dispatch(ComposerEdit {
-                design: design.clone(),
-                pass,
-                settles: false,
-                change: Box::new(move |draft| draft.set_finish_outcome(outcome)),
-            });
-        })
-    };
-    let finish = {
-        let send = outcome.filter(|_| can_finish && !locked).map(|outcome| {
-            send_prepared(
-                context,
-                &prepare_submission(context, draft, Choice::Finish(outcome)),
-            )
-        });
-        Callback::from(move |event: SubmitEvent| {
-            event.prevent_default();
-            if let Some(send) = &send {
-                send.emit(());
-            }
-        })
-    };
     html! {
-        <form class="work-decision-actions" onsubmit={finish}>
+        <div class="work-decision-actions">
             <button
                 type="button"
                 class="app-compact-control"
@@ -123,24 +82,20 @@ fn render_actions(
                 {"Return to the room"}
             </button>
             if can_finish {
-                <label>
-                    {"Outcome "}
-                    // Set initial selectedness: the options mount after the select.
-                    <select value={outcome_value} onchange={select_outcome} required=true disabled={locked}>
-                        <option value="" selected={outcome.is_none()}>{"Choose outcome"}</option>
-                        <option value="delivered" selected={outcome == Some(DesignOutcome::Delivered)}>{"Delivered"}</option>
-                        <option value="failed" selected={outcome == Some(DesignOutcome::Failed)}>{"Premise failed"}</option>
-                    </select>
-                </label>
                 <button
-                    type="submit"
+                    type="button"
                     class="app-compact-control work-decision-verdict"
-                    disabled={locked || outcome.is_none()}
-                >
-                    {if waiting { "Sending…" } else { "Finish" }}
-                </button>
+                    onclick={send(Choice::Finish(DesignOutcome::Delivered))}
+                    disabled={locked}
+                >{"Finish: delivered"}</button>
+                <button
+                    type="button"
+                    class="app-compact-control work-decision-verdict"
+                    onclick={send(Choice::Finish(DesignOutcome::Failed))}
+                    disabled={locked}
+                >{"Finish: premise failed"}</button>
             }
-        </form>
+        </div>
     }
 }
 

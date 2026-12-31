@@ -332,8 +332,9 @@ owns each rule summarized here.
   `spice task finish HANDLE --outcome delivered|failed [--note TEXT]`. Only
   the final holder may finish an accepted nested Design, using
   `spice task done --finish delivered|failed [--validation TEXT]`. Return any
-  retained nested offer before attempting Finish. Design Close can also omit
-  its note; Close and Delete remain distinct from Finish.
+  retained nested offer before attempting Finish. Close and Delete remain
+  distinct from Finish. Design settlement comments are optional; Return
+  needs feedback for the next pass.
 
   Acceptance advances direct Plans and Designs together without claiming them.
   Siblings can wait on each other in order; prerequisites outside the batch

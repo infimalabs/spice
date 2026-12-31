@@ -129,7 +129,7 @@ const SECTIONS: &[Section] = &[
             },
             Row {
                 keys: &[&[COMMAND, "Shift", "Enter"]],
-                action: "Use the offered Finish or Close action",
+                action: "Close when it is the only offered completion action",
             },
             Row {
                 keys: &[&["+"], &["−"], &["0"]],
