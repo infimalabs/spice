@@ -98,29 +98,7 @@ fn accepted_nested_design_releases_only_its_filed_plan_and_settles_locally() {
 #[test]
 fn adopted_execution_keeps_the_immediate_design_waiting() {
     let (root, bus, epoch, seats) = fixture("nested-design-retained-plan-adoption", 2);
-    let parent = add_controller(&bus, epoch, "Outer Design", wire::TaskIntent::Design, None);
-    capture_design(&bus, epoch, &seats[0], &parent);
-    let child = add_prepared(
-        &bus,
-        epoch,
-        &parent,
-        "Inner Design",
-        Some(wire::TaskIntent::Design),
-        Some("design"),
-    );
-    assert_committed(end_pass(&bus, epoch, &seats[0], &parent));
-    assert_committed(select_outputs(&bus, epoch, &parent, &[&child], 1));
-    let plan = super::super::draft_filing::add_draft(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        "Retained Plan",
-        Some(wire::TaskIntent::Plan),
-        &["The execution matches the researched plan."],
-    );
-    retain_outer_controller(&bus, &plan, &child, &parent);
-    wake_design(&bus, epoch, &child);
-    assert_committed(end_pass(&bus, epoch, &seats[0], &child));
+    let (parent, child, plan) = released_retained_plan(&bus, epoch, &seats[0]);
 
     let work = super::super::draft_filing::add_draft(
         &bus,
@@ -156,18 +134,134 @@ fn adopted_execution_keeps_the_immediate_design_waiting() {
     clean(&root, bus);
 }
 
+#[test]
+fn retained_execution_waits_at_its_immediate_design_across_restart() {
+    use super::super::room::design_standing::win_named;
+
+    for active_before_restart in [false, true] {
+        let (root, bus, epoch, seats) = fixture("retained-execution-wait", 2);
+        let (outer, inner, plan) = released_retained_plan(&bus, epoch, &seats[0]);
+        let worker = Actor::Lane(seats[0].lane);
+        claim_task(&bus, epoch, &seats[0], &worker, &plan);
+        let work = super::super::draft_filing::add_draft(
+            &bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            "Retained execution",
+            None,
+            &["The planned change is verified."],
+        );
+        retain_outer_controller(&bus, &work, &plan, &outer);
+        assert_committed(complete_share(&bus, epoch, &seats[0], &plan));
+        let review = |bus: &Bus| {
+            claim_task(bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &plan);
+            assert_committed(review_clean(bus, epoch, &seats[1], &plan));
+        };
+        if active_before_restart {
+            review(&bus);
+        }
+        bus.shutdown().expect("fixture writer stops");
+        let journal =
+            journal::Journal::open(root.join("authority.sqlite3")).expect("fixture opens again");
+        let bus = Bus::start(journal).expect("fixture replays retained preparation");
+        if !active_before_restart {
+            review(&bus);
+        }
+        let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert!(at(&released, &work).workflow.body.is_activated());
+        assert!(at(&released, &plan).workflow.body.status.is_completed());
+        assert_eq!(
+            at(&released, &work)
+                .statement
+                .body
+                .preparation
+                .as_ref()
+                .unwrap()
+                .controller,
+            outer.born().unwrap(),
+            "release and replay do not rewrite retained lineage"
+        );
+        let waiting = wire::rooms::DesignCycle::WaitingOnSelectedWork;
+        let inner_stamp = inner.born().unwrap();
+        let outer_stamp = outer.born().unwrap();
+        assert_eq!(released.design_cycles.get(&inner_stamp), Some(&waiting));
+        assert_eq!(
+            refusal_reason(&win_named(&bus, epoch, &seats[1], &inner, "capture")),
+            "claim::design-held"
+        );
+
+        claim_task(&bus, epoch, &seats[0], &worker, &work);
+        assert_retained_allocator_waits(&bus, epoch, &seats[1]);
+        assert_committed(complete_share(&bus, epoch, &seats[0], &work));
+        claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &work);
+        assert_committed(review_clean(&bus, epoch, &seats[1], &work));
+        let settled = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_ne!(settled.design_cycles.get(&inner_stamp), Some(&waiting));
+        assert_eq!(settled.design_cycles.get(&outer_stamp), Some(&waiting));
+        assert_committed(win_named(&bus, epoch, &seats[1], &inner, "capture"));
+        clean(&root, bus);
+    }
+}
+
+fn assert_retained_allocator_waits(bus: &Bus, epoch: CanonicalUuid, seat: &Seat) {
+    let allocated = next_board(bus, epoch, Actor::Lane(seat.lane));
+    let Some(NextWorkState::Dry { board: counts, .. }) = allocated.next else {
+        panic!(
+            "only the execution is runnable and it is held: {:?}",
+            allocated.next
+        );
+    };
+    assert_eq!(counts.designs.waiting_on_selected_work, 2);
+}
+
+fn released_retained_plan(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+) -> (TaskHandle, TaskHandle, TaskHandle) {
+    let parent = add_controller(bus, epoch, "Outer Design", wire::TaskIntent::Design, None);
+    capture_design(bus, epoch, seat, &parent);
+    let child = add_prepared(
+        bus,
+        epoch,
+        &parent,
+        "Inner Design",
+        Some(wire::TaskIntent::Design),
+        Some("design"),
+    );
+    assert_committed(end_pass(bus, epoch, seat, &parent));
+    assert_committed(select_outputs(bus, epoch, &parent, &[&child], 1));
+    let plan = super::super::draft_filing::add_draft(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "Retained Plan",
+        Some(wire::TaskIntent::Plan),
+        &["The execution matches the researched plan."],
+    );
+    retain_outer_controller(bus, &plan, &child, &parent);
+    wake_design(bus, epoch, &child);
+    assert_committed(end_pass(bus, epoch, seat, &child));
+    (parent, child, plan)
+}
+
 /// Seed the construction lineage written before direct Design boundaries.
-fn retain_outer_controller(bus: &Bus, plan: &TaskHandle, child: &TaskHandle, outer: &TaskHandle) {
+fn retain_outer_controller(
+    bus: &Bus,
+    output: &TaskHandle,
+    parent: &TaskHandle,
+    outer: &TaskHandle,
+) {
     let snapshot = bus.task_snapshot().unwrap();
     let mut statement = snapshot
-        .task_heads(&plan.born().unwrap())
+        .task_heads(&output.born().unwrap())
         .unwrap()
         .statement()
         .body()
         .clone();
     let preparation = wire::TaskPreparation {
         filing_required: false,
-        parent: child.born().unwrap(),
+        parent: parent.born().unwrap(),
         controller: outer.born().unwrap(),
         construction: statement.born.clone(),
     };

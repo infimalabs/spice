@@ -1,4 +1,4 @@
-//! Pending Draft settlement through construction lineage, never dependencies.
+//! Settlement and wait ownership through preparation lineage, never dependencies.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +12,31 @@ use crate::Entry;
 pub fn pending_preparation_parent(entry: &Entry) -> Option<&TaskStamp> {
     let preparation = entry.statement().preparation.as_ref()?;
     (entry.is_draft() && pending(entry)).then_some(&preparation.parent)
+}
+
+/// The Design that waits for an output once it is active. Immediate
+/// preparation wins over an outer controller retained on older work.
+#[must_use]
+pub fn released_work_design<'a>(
+    preparation: &'a wire::TaskPreparation,
+    task: impl Fn(&TaskStamp) -> Option<(&'a wire::TaskHead, &'a wire::WorkflowHead)>,
+) -> Option<&'a TaskStamp> {
+    let is_design = |stamp| {
+        task(stamp).is_some_and(|(head, _)| head.intent.is_some_and(wire::TaskIntent::is_design))
+    };
+    if let Some((parent, workflow)) = task(&preparation.parent) {
+        if parent.intent.is_some_and(wire::TaskIntent::is_design) {
+            return Some(&preparation.parent);
+        }
+        if wire::head::declares_plan(parent.intent, &workflow.flow)
+            && let Some(lineage) = &parent.preparation
+            && is_design(&lineage.parent)
+        {
+            return Some(&lineage.parent);
+        }
+    }
+    (preparation.controller != preparation.parent && is_design(&preparation.controller))
+        .then_some(&preparation.controller)
 }
 
 /// Pending Draft descendants each construction parent controls.
