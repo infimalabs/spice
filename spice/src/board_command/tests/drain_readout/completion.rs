@@ -28,6 +28,7 @@ fn finish(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHandle) {
         progress_witnesses(&view, at(&view, task), seat.lane, seat.occupant, false)
             .expect("completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "Prerequisite completed")
         },

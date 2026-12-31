@@ -284,6 +284,7 @@ fn complete_plan_phase(
 ) -> (TaskDone, wire::intent::TaskAnswer) {
     let held = board(bus, epoch, lane.clone());
     let done = TaskDone {
+        design_outcome: None,
         operation: Some(completion_operation()),
         ..finished(plan, "plan acceptance is explicit")
     };
@@ -424,6 +425,7 @@ fn selected_plan_reads_gate_completion_with_current_reverse_child_heads() {
         },
     ));
     let done = TaskDone {
+        design_outcome: None,
         operation: Some(completion_operation()),
         ..finished(&plan, "the accepted child is gated behind the plan")
     };
@@ -520,6 +522,7 @@ fn plan_only_completion_rejects_reverse_children_without_pending_acceptance() {
         )
         .expect("plan completion carries its own witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&plan, "ineligible children do not satisfy planning")
         },

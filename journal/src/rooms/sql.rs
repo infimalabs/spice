@@ -167,6 +167,7 @@ impl Authority for Stored<'_> {
                     actor: claim.actor,
                     lane: claim.lane,
                     occupant: claim.occupant,
+                    claimed: claim.claimed,
                     position,
                 })
             })
@@ -264,6 +265,15 @@ impl Authority for Stored<'_> {
         self.exists(
             "SELECT 1 FROM authorization_heads WHERE decision = ?1 LIMIT 1",
             [decision],
+        )
+    }
+
+    fn selected_by(&self, output: &TaskStamp, controller: &TaskStamp) -> Result<bool, Refusal> {
+        self.exists(
+            "SELECT 1 FROM authorization_heads AS selected \
+             JOIN proposal_heads AS decision ON decision.subject = selected.decision \
+             WHERE selected.output = ?1 AND decision.controller = ?2 LIMIT 1",
+            params![output.as_str(), controller.as_str()],
         )
     }
 
@@ -624,8 +634,10 @@ fn stored_open_design(connection: &Connection, task: &TaskStamp) -> Result<bool,
 /// phase-zero advance in the same write performs any actual release.
 pub(crate) fn settle_controls<'a>(
     connection: &Connection,
+    actor: &wire::Actor,
     facts: impl IntoIterator<Item = (Seq, &'a AnyFact)>,
 ) -> Result<(), Refusal> {
+    let local = matches!(actor, wire::Actor::Lane(_));
     for (seq, fact) in facts {
         if let Some(control) = fact.read::<wire::rooms::OutputControlled>() {
             let head = stored_task(connection, &control.output)?;
@@ -642,12 +654,25 @@ pub(crate) fn settle_controls<'a>(
                 let head = stored_task(connection, output)?;
                 if !head.is_some_and(|(_, head)| {
                     head.preparation.as_ref().is_some_and(|preparation| {
-                        preparation.controller == authorization.decision.controller
+                        if local {
+                            preparation.parent == authorization.decision.controller
+                        } else {
+                            preparation.controller == authorization.decision.controller
+                        }
                     })
                 }) {
                     return unsound(format!(
                         "selected output {output} authorization at {seq} has no task head \
                          carrying its decision"
+                    ));
+                }
+                if local
+                    && !stored::<wire::WorkflowHead>(connection, WORKFLOW, output)?.is_some_and(
+                        |(position, workflow)| position > seq && workflow.is_activated(),
+                    )
+                {
+                    return unsound(format!(
+                        "local authorization at {seq} did not release output {output}"
                     ));
                 }
             }
@@ -656,6 +681,24 @@ pub(crate) fn settle_controls<'a>(
                 return unsound(format!(
                     "authorization at {seq} must leave controller {controller} open"
                 ));
+            }
+        } else if local && let Some(fact) = fact.read::<wire::rooms::PreparationDecided>() {
+            let controller = &fact.decision.decision.controller;
+            if Stored::new(connection)
+                .active_claims(controller)?
+                .iter()
+                .any(|claim| claim.actor == *actor)
+            {
+                return unsound(format!("local decision at {seq} did not consume its claim"));
+            }
+            if matches!(
+                fact.decision.outcome,
+                wire::rooms::DecisionOutcome::Concluded { .. }
+                    | wire::rooms::DecisionOutcome::Collapsed { .. }
+            ) && !stored::<wire::WorkflowHead>(connection, WORKFLOW, controller)?.is_some_and(
+                |(position, workflow)| position > seq && workflow.status.is_completed(),
+            ) {
+                return unsound(format!("local finish at {seq} did not settle its Design"));
             }
         }
     }

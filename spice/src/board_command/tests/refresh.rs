@@ -141,6 +141,7 @@ fn complete(
         progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
             .expect("held task has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "implementation and focused checks complete")
         },

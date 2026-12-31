@@ -125,6 +125,7 @@ fn complete_pass(
     let arrived = completed
         .fact(
             body::TaskArrived {
+                design_outcome: None,
                 task: design.clone(),
                 operation: None,
                 claimed: round,

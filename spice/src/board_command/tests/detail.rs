@@ -788,6 +788,7 @@ fn task_detail_keeps_latest_review_authority_without_repository_context() {
         )
         .expect("verification completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(TaskDone::operation_for_claim(
                 at(&held, &task)
                     .latest_claim()

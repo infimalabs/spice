@@ -509,11 +509,13 @@ fn an_ambient_plan_releases_its_output_on_positive_completion_without_selection(
         flow: Some("plan,review".to_owned()),
         ..only(&child)
     };
-    assert_committed(correct(&bus, epoch, Actor::TEST_PRINCIPAL, &declare));
+    assert_eq!(
+        refusal_reason(&correct(&bus, epoch, Actor::TEST_PRINCIPAL, &declare)),
+        "preparation::invalid-child"
+    );
     offered(false, "an output cannot declare its way past its Plan");
     let executable = TaskEdit {
-        intent: Some(wire::TaskIntentEdit::Clear {}),
-        flow: Some("todo,review".to_owned()),
+        term: declare.term,
         ..only(&child)
     };
     assert_committed(correct(&bus, epoch, Actor::TEST_PRINCIPAL, &executable));
@@ -528,6 +530,7 @@ fn an_ambient_plan_releases_its_output_on_positive_completion_without_selection(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&plan, "accepted implementation child is connected")
         },
@@ -604,7 +607,7 @@ fn explicit_dependencies_suppress_the_ambient_link() {
     clean(&root, bus);
 }
 #[test]
-fn every_ambient_planning_child_stays_draft_under_its_parent_plan() {
+fn an_ambient_plan_refuses_plan_and_design_children() {
     let (root, bus, epoch, seats) = fixture("ambient-subplan", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
@@ -618,45 +621,28 @@ fn every_ambient_planning_child_stays_draft_under_its_parent_plan() {
     );
     let planner = Actor::Lane(seat.lane);
     claim_task(&bus, epoch, seat, &planner, &parent);
-    let mut children = Vec::new();
     for (name, intent, flow) in [
         ("PLAN-subplan01", wire::TaskIntent::Plan, "plan,review"),
         ("DESIGN-child01", wire::TaskIntent::Design, "design"),
     ] {
         let born = stamp(name);
-        let child = workflow_handle(&born);
         let held = board(&bus, epoch, planner.clone());
         let mut add = accepted_child();
         add.intent = Some(intent);
         add.flow = Some(flow.to_owned());
-        assert_committed(issue(
-            &bus,
-            epoch,
-            planner.clone(),
-            CommandKind::TaskAdd,
-            public_task_add_expected(&held, &add, born.clone()),
-            &add,
-        ));
-        children.push((born, child));
-    }
-
-    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let parent = parent.born().expect("parent Plan stamp");
-    for (born, child) in children {
-        let heads = at(&current, &child);
-        assert!(heads.workflow.body.is_draft());
-        assert!(heads.statement.body.dependencies.is_empty());
+        let facts = fact_count(&bus);
         assert_eq!(
-            heads
-                .statement
-                .body
-                .preparation
-                .as_ref()
-                .expect("construction")
-                .parent,
-            parent
+            refusal_reason(&issue(
+                &bus,
+                epoch,
+                planner.clone(),
+                CommandKind::TaskAdd,
+                public_task_add_expected(&held, &add, born),
+                &add,
+            )),
+            "preparation::invalid-child",
         );
-        assert!(!current.offer.contains(&born));
+        assert_eq!(fact_count(&bus), facts);
     }
     clean(&root, bus);
 }
@@ -737,6 +723,7 @@ fn ambient_plan_authority_movement_refuses_child_creation() {
                     progress_witnesses(&held, at(&held, &plan), seat.lane, seat.occupant, false)
                         .expect("held plan witnesses"),
                     &TaskDone {
+                        design_outcome: None,
                         operation: Some(completion_operation()),
                         ..finished(&plan, "execution contract is explicit")
                     },

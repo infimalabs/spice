@@ -28,6 +28,8 @@ pub(crate) struct ActiveClaim {
     pub(crate) lane: CanonicalUuid,
     /// Occupant currently holding that lane's possession.
     pub(crate) occupant: CanonicalUuid,
+    /// Immutable win position naming this claim.
+    pub(crate) claimed: Seq,
     /// Position of the claim's current head.
     pub(crate) position: Seq,
 }
@@ -40,6 +42,7 @@ pub(super) fn advance(claims: &mut Vec<ActiveClaim>, seq: Seq, actor: &Actor, fa
             actor: won.actor,
             lane: won.lane,
             occupant: won.occupant,
+            claimed: seq,
             position: seq,
         });
     } else if let Some(carried) = fact.read::<wire::body::ClaimCarried>() {

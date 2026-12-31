@@ -238,7 +238,42 @@ pub(in crate::board_command) fn stage_conclusion(
             oops_generation,
         },
     )
-    .map(|(_, closed)| closed)
+    .map(|(_, closed, _)| closed)
+}
+
+/// Stage the validated final holder's finish in the round's own write.
+/// The completion path consumes this claim, including any parked commits.
+pub(in crate::board_command) fn stage_local_conclusion(
+    write: &mut JournalWrite,
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+    actor: &Actor,
+    conclusion: body::DesignConclusion,
+    decided: PendingFact,
+) -> Result<PendingFact, Outcome<CommandAnswer>> {
+    let at = write.at();
+    let post = super::super::progress::freed_projection(
+        entry,
+        actor,
+        entry.statement().clone(),
+        entry.workflow().clone(),
+    );
+    let conclude = TaskConclude {
+        task: post.handle().clone(),
+        conclusion,
+    };
+    stage_with_controlled(
+        write,
+        snapshot,
+        &post,
+        Settlement::Conclude(&conclude),
+        Staging {
+            cause: FactCause::Pending(decided),
+            at,
+            oops_generation: None,
+        },
+    )
+    .map(|(_, _, settled)| settled)
 }
 
 /// Stage the closure of every output a decision rejected, with each pending
@@ -357,7 +392,7 @@ fn settle(
         Ok(generation) => generation,
         Err(outcome) => return outcome,
     };
-    let (post, closed) = match stage_with_controlled(
+    let (post, closed, _) = match stage_with_controlled(
         &mut write,
         &snapshot,
         entry,
@@ -409,13 +444,13 @@ fn stage_with_controlled(
     entry: &Entry,
     settlement: Settlement<'_>,
     staging: Staging,
-) -> Result<(Entry, Vec<TaskHandle>), Outcome<CommandAnswer>> {
+) -> Result<(Entry, Vec<TaskHandle>, PendingFact), Outcome<CommandAnswer>> {
     let controlled = board::controlled_pending(&snapshot.entries, entry.born());
     require_controlled_unheld(&controlled, settlement)?;
     let at = staging.at;
     let (post, settled) = stage(write, entry, settlement, staging)?;
     if controlled.is_empty() {
-        return Ok((post, Vec::new()));
+        return Ok((post, Vec::new(), settled));
     }
     let validation = controlled_validation(entry, settlement);
     let mut closed = Vec::with_capacity(controlled.len());
@@ -449,7 +484,7 @@ fn stage_with_controlled(
         )?;
         closed.push(controlled.handle().clone());
     }
-    Ok((post, closed))
+    Ok((post, closed, settled))
 }
 
 /// Stage the settlement fact and the settled workflow, and free a forced

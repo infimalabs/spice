@@ -251,6 +251,7 @@ fn next_read_keeps_speculative_design_work_out_of_its_board_summary() {
         ],
         &TaskAdd {
             preparation: Some(design.clone()),
+            intent: Some(wire::TaskIntent::Plan),
             topic: Some("/board/test".parse().expect("fixture topic")),
             term: vec!["The candidate is selected".to_owned()],
             origin: Some(fixture_origin()),
@@ -465,6 +466,7 @@ fn complete_and_delete_delta_heads(
         progress_witnesses(&held, at(&held, &task), seat.lane, seat.occupant, false)
             .expect("held task has completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&task, "delta frontier completion fixture")
         },
@@ -531,6 +533,7 @@ fn next_read_offers_an_advanced_task_in_its_next_phase() {
         )
         .expect("held task has completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&task, "phase advance fixture")
         },

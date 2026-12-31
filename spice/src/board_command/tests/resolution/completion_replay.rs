@@ -23,6 +23,7 @@ fn task_completion_terminal_replays_once_after_claim_release_and_restart() {
             .claimed,
     );
     let done = TaskDone {
+        design_outcome: None,
         operation: Some(operation),
         ..finished(&task, "one focused evidence execution passed")
     };

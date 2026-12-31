@@ -28,6 +28,7 @@ mod dependencies;
 mod history;
 mod hunk;
 mod packets;
+pub(crate) mod pass;
 mod preparation;
 mod projection;
 mod sql;
@@ -228,6 +229,8 @@ pub(crate) trait Authority {
     fn proposal(&self, subject: &str) -> Result<Option<Vec<u8>>, Refusal>;
     /// Whether this decision already authorized a selection.
     fn decision_authorized(&self, decision: &str) -> Result<bool, Refusal>;
+    /// Whether this controller has explicitly selected this output.
+    fn selected_by(&self, output: &TaskStamp, controller: &TaskStamp) -> Result<bool, Refusal>;
     /// The lane the operator addressed with direction `key`, if the operator
     /// sent one under that key.
     fn operator_direction(&self, key: &str) -> Result<Option<CanonicalUuid>, Refusal>;
@@ -282,10 +285,12 @@ pub(crate) fn subject(proposal: &ProposalRef) -> Result<String, Refusal> {
 /// projection consequence.
 pub(crate) fn fold(
     authority: &mut impl Authority,
-    seq: Seq,
-    actor: &Actor,
-    fact: &AnyFact,
+    row: pass::Row<'_>,
+    recent: &pass::Recent<'_>,
 ) -> Result<(), Refusal> {
+    let pass::Row {
+        seq, actor, fact, ..
+    } = row;
     if let Some(body) = fact.read::<wire::body::OopsGenerationAdvanced>() {
         return advance_oops_generation(authority, seq, &body);
     }
@@ -356,7 +361,7 @@ pub(crate) fn fold(
     if let Some(result) = fold_traffic(authority, seq, actor, fact) {
         return result;
     }
-    fold_preparation(authority, seq, actor, fact).unwrap_or(Ok(()))
+    fold_preparation(authority, row, recent).unwrap_or(Ok(()))
 }
 
 fn advance_oops_generation(
@@ -406,21 +411,33 @@ fn advance_oops_generation(
 /// neither.
 fn fold_preparation(
     authority: &mut impl Authority,
-    seq: Seq,
-    actor: &Actor,
-    fact: &AnyFact,
+    row: pass::Row<'_>,
+    recent: &pass::Recent<'_>,
 ) -> Option<Result<(), Refusal>> {
+    let pass::Row {
+        seq, actor, fact, ..
+    } = row;
     if let Some(PreparationDecided { decision }) = fact.read() {
-        return Some(
-            require_operator(actor, "a preparation decision")
-                .and_then(|()| preparation::decide(authority, seq, decision)),
-        );
+        if is_principal(actor) {
+            return Some(preparation::decide(authority, seq, decision, false));
+        }
+        return Some((|| {
+            let claimed = recent.admit_decision(authority, row, &decision)?;
+            let controller = decision.decision.controller.clone();
+            preparation::decide(authority, seq, decision, true)?;
+            let mut claims = authority.active_claims(&controller)?;
+            claims.retain(|claim| claim.claimed != claimed);
+            authority.set_active_claims(&controller, claims);
+            Ok(())
+        })());
     }
     if let Some(ExecutionAuthorized { authorization }) = fact.read() {
-        return Some(
-            require_operator(actor, "execution authorization")
-                .and_then(|()| preparation::authorize(authority, seq, authorization)),
-        );
+        let admitted = if is_principal(actor) {
+            Ok(())
+        } else {
+            recent.admit_authorization(row, &authorization)
+        };
+        return Some(admitted.and_then(|()| preparation::authorize(authority, seq, authorization)));
     }
     None
 }

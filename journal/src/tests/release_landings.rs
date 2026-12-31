@@ -5,6 +5,7 @@ use crate::{FactCause, JournalWrite};
 
 fn arrival(task: &TaskStamp, integrated: &str, local_commits: u32) -> wire::body::TaskArrived {
     wire::body::TaskArrived {
+        design_outcome: None,
         task: task.clone(),
         operation: None,
         claimed: seq(1),

@@ -618,10 +618,10 @@ pub(super) const CONTRACTS: &[Contract] = &[
     row!(
         ["task", "done"],
         "task done [HANDLE] [--validation TEXT] [--operation OPERATION] \
-         [--disposition KIND] [--cover REFERENCE]",
+         [--disposition KIND] [--cover REFERENCE] [--finish delivered|failed]",
         Lane,
         Command => DirectOrCommitted,
-        [TaskDone, TaskPhased],
+        [TaskDone, TaskPhased, PreparationDecided, ExecutionAuthorized, TaskConcluded, TaskDeleted],
         [Resident, LaneCapability, Toolful],
         TASK_DONE_TOOLS,
         Reply,

@@ -736,6 +736,13 @@ pub struct TaskDone {
         deserialize_with = "crate::optional::present"
     )]
     pub disposition: Option<crate::body::PlanDisposition>,
+    /// Explicit terminal outcome on a nested Design's final arrival; validation supplies its note.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub design_outcome: Option<crate::body::DesignOutcome>,
 }
 
 impl TaskDone {

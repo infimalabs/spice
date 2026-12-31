@@ -86,7 +86,7 @@ pub fn released_construction_root<'a>(
 }
 
 /// One Design's lifecycle standing. An open Design is deferred while its own
-/// deferral stands and open otherwise; only the operator concludes it.
+/// deferral stands and open otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DesignStanding {
@@ -95,9 +95,9 @@ pub enum DesignStanding {
     Deferred,
     /// Open and undeferred: lanes may be invited to it or claim it.
     Open,
-    /// The operator concluded it done.
+    /// Its purpose was delivered.
     Done,
-    /// The operator concluded it collapsed. A retained record concluded
+    /// Its premise failed. A retained record concluded
     /// before collapse recorded a reason carries none.
     Collapsed {
         /// Why its premise did not hold.

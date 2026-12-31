@@ -263,6 +263,13 @@ pub struct TaskArrived {
         deserialize_with = "crate::optional::present"
     )]
     pub disposition: Option<PlanDisposition>,
+    /// Explicit terminal outcome selected by the final holder of a nested Design.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub design_outcome: Option<DesignOutcome>,
 }
 
 /// One participant retained on a shared round's terminal completion.
@@ -699,7 +706,8 @@ pub struct TaskClosed {
 }
 
 /// Explicit outcome of a Design finish, independent of its note or outputs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DesignOutcome {
     /// The Design's purpose was delivered.
     Delivered,

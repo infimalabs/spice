@@ -109,7 +109,14 @@ pub(super) fn admit_preparation(
         if add.preparation.is_none() {
             require_expected(command, &claim_witness(parent))?;
         }
-        bind_preparation(command, parent, statement)?;
+        super::preparation::nesting::admit_child(
+            &parent.statement.body.born,
+            parent.statement.body.intent,
+            &parent.workflow.body.flow,
+            statement.intent,
+            &workflow.flow,
+        )?;
+        bind_preparation(snapshot, command, parent, statement)?;
         statement
             .preparation
             .as_mut()
@@ -125,6 +132,7 @@ pub(super) fn admit_preparation(
 
 /// Construction lineage is independent of execution prerequisites.
 pub(super) fn bind_preparation(
+    snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     parent: &BoardTask,
     statement: &mut TaskHead,
@@ -151,10 +159,41 @@ pub(super) fn bind_preparation(
     statement.preparation = Some(wire::TaskPreparation {
         filing_required: false,
         parent: parent.statement.body.born.clone(),
-        controller: parent.statement.body.preparation.as_ref().map_or_else(
-            || parent.statement.body.born.clone(),
-            |preparation| preparation.controller.clone(),
-        ),
+        controller: if parent
+            .statement
+            .body
+            .intent
+            .is_some_and(wire::TaskIntent::is_design)
+        {
+            parent.statement.body.born.clone()
+        } else {
+            parent.statement.body.preparation.as_ref().map_or_else(
+                || parent.statement.body.born.clone(),
+                |preparation| {
+                    if preparation.parent == preparation.controller {
+                        return preparation.controller.clone();
+                    }
+                    // Retained Plans may name an older outer controller. New
+                    // execution still belongs to their direct Design boundary.
+                    snapshot
+                        .answer
+                        .tasks
+                        .iter()
+                        .find(|task| {
+                            task.statement.body.born == preparation.parent
+                                && task
+                                    .statement
+                                    .body
+                                    .intent
+                                    .is_some_and(wire::TaskIntent::is_design)
+                        })
+                        .map_or_else(
+                            || preparation.controller.clone(),
+                            |design| design.statement.body.born.clone(),
+                        )
+                },
+            )
+        },
         construction: statement.born.clone(),
     });
     Ok(())

@@ -87,6 +87,7 @@ pub(super) fn advance_task_to_review(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "fixture completion")
         },
@@ -119,6 +120,7 @@ pub(super) fn claim_and_complete_task(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "implementation and focused checks complete")
         },

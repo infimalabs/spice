@@ -47,6 +47,7 @@ fn done(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHandle) -> Outc
         progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
             .expect("the claimant has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "the triaged statement is complete")
         },

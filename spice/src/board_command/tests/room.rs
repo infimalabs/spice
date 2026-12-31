@@ -624,6 +624,7 @@ fn complete_through_claim(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &T
         progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
             .expect("held task has completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "done")
         },

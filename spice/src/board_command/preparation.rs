@@ -5,6 +5,8 @@ use wire::rooms::{
 };
 
 mod decision;
+pub(super) mod local;
+pub(super) mod nesting;
 pub(super) mod release;
 
 pub(super) fn dispatch_preparation(
@@ -141,10 +143,8 @@ pub(super) fn require_question_coverage(
     ))
 }
 
-/// Refuse ending a pass against the regime its current term nets set. A
-/// negative regime admits no offered output and a contested one admits only
-/// Plan or Design outputs. Every empty pass needs the finishing lane's room
-/// observation since the last pass boundary saying why it offers nothing: in
+/// A negative regime admits no offered outputs. An empty pass needs the
+/// finishing lane's own post since the last pass boundary explaining why: in
 /// the positive regime, what already delivered the purpose; otherwise, that
 /// or a failed premise. Without it the pass reads as an unstated collapse, or
 /// in the positive regime as work the lanes agree on but never build.
@@ -190,29 +190,6 @@ fn require_pass_outcome(
                 ),
             ));
         }
-        wire::rooms::DesignRegime::Contested => {
-            let work = offered
-                .iter()
-                .copied()
-                .filter(|output| {
-                    !output.statement().body().intent.is_some_and(|intent| {
-                        intent == wire::TaskIntent::Plan || intent.is_design()
-                    })
-                })
-                .collect::<Vec<_>>();
-            if !work.is_empty() {
-                return Err(refusal(
-                    "preparation::pass-contested-work",
-                    Some(named(&work)),
-                    format!(
-                        "{handle} is contested ({}), so it offers only Plans or Designs: restage \
-                         each ordinary output with `spice task modify OUTPUT --intent \
-                         plan|design` or withdraw it with `spice task delete OUTPUT REASON`",
-                        nets.deciding()
-                    ),
-                ));
-            }
-        }
         _ => {}
     }
     if !offered.is_empty() {
@@ -233,7 +210,8 @@ fn require_pass_outcome(
         ),
         wire::rooms::DesignRegime::Positive => format!(
             "every term of {handle} nets positive ({}), so work should exist: construct the \
-             outputs the evidence supports with `spice task add TITLE --pitch TEXT --term TEXT`, \
+             Plans or Designs the evidence supports with `spice task add TITLE --intent \
+             plan|design --pitch TEXT --term TEXT`, \
              say what already delivered its purpose (selected work or research findings) with \
              `spice room post {handle} TEXT`, or charge against the terms that do not hold with \
              `spice room contribute {handle} --charge=C --question HEX TEXT`",
@@ -241,7 +219,8 @@ fn require_pass_outcome(
         ),
         wire::rooms::DesignRegime::Contested | wire::rooms::DesignRegime::Split => format!(
             "{handle} is {} ({}): construct the outputs this pass's evidence supports under the \
-             held Design with `spice task add TITLE --pitch TEXT --term TEXT`, or say why it \
+             held Design with `spice task add TITLE --intent plan|design --pitch TEXT --term \
+             TEXT`, or say why it \
              needs none with `spice room post {handle} TEXT`: its purpose is already delivered \
              (name what delivered it) or its premise failed (name the evidence)",
             regime.as_str(),
@@ -282,6 +261,13 @@ pub(super) fn prepare_pass(
         if !preparation.candidate_for(controller, workflow) {
             continue;
         }
+        nesting::admit_child(
+            controller,
+            heads.statement().body().intent,
+            &heads.workflow().body().flow,
+            statement.intent,
+            &workflow.flow,
+        )?;
         let ready = if preparation.filing_required {
             term::substantive_term(&statement.term)
         } else {
@@ -372,6 +358,15 @@ pub(super) fn adopt_output(
             Some(request_body.preparation.to_string()),
             "choose a pending, unclaimed Plan or Design context as the controller",
         );
+    }
+    if let Err(outcome) = nesting::admit_child(
+        &parent,
+        parent_heads.statement().body().intent,
+        &parent_heads.workflow().body().flow,
+        output_heads.statement().body().intent,
+        &output_heads.workflow().body().flow,
+    ) {
+        return outcome;
     }
     let preparation = wire::TaskPreparation {
         filing_required: true,

@@ -94,6 +94,7 @@ fn complete(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "Planning evidence retained")
         },
@@ -239,10 +240,10 @@ fn plan_intake_releases_its_claim_into_an_active_design() {
         ],
         &TaskAdd {
             preparation: Some(design.clone()),
+            intent: Some(wire::TaskIntent::Plan),
             topic: Some("/board/test".parse().expect("fixture topic")),
-            term: vec!["The output is executable".to_owned()],
+            term: vec!["The Plan specifies executable work".to_owned()],
             origin: Some(fixture_origin()),
-            flow: Some("todo".to_owned()),
             ..adding(
                 "Premature Design output",
                 "This work keeps the fixture honest.",
@@ -796,6 +797,7 @@ fn dispose(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             task: plan.clone(),
             validation: "The landed contract already answers this need".to_owned(),
             disposition: Some(disposition),

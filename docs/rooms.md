@@ -230,36 +230,30 @@ owns each rule summarized here.
   that intake phase releases its claim and enters the open Design. Before the
   `design` phase the row is ordinary claimed work, not a Design room or
   request target. Active Plan and Design claims refuse implementation commits.
-  A Design plans Plans; a Plan plans executable tasks.
+  A Design prepares Plans and nested Designs; a Plan prepares executable tasks.
 
   [Controlled Drafts](invariants/identity.md#work-preparation-is-explicit-and-provenance-is-not-a-gate)
   file by default without activating. `--draft` parks a candidate until
   `task file HANDLE`. Parked Drafts stay editable and neither count for a Plan
   nor block its no-work disposition. A filed candidate missing acceptance is
   named rather than silently skipped.
-  `task adopt OUTPUT PREPARATION` binds an existing Draft without filing it.
+  `task adopt OUTPUT PREPARATION` binds an eligible Draft without filing it.
 
-  A claimed Design pass is a shared round: each participant records its share
-  with `task done --validation "..."`. A non-final arrival releases its claim;
-  the final arrival completes the round, releases its claim, and leaves the
-  Design awaiting the operator's decision. Free, lapse, and target edits
-  never submit a pass. If they leave a full round with no holder, its
-  arrivals reset so another researcher can finish. Charges, discussion,
-  and controlled Drafts remain. A pass starts from no: when cited evidence
-  supports the Design, participants construct acceptance-bearing outputs
-  of any intent under it, earning each.
+  `task done --validation "..."` records one participant's arrival. The final
+  arrival submits the exact filed direct Plans and Designs. A root waits for
+  the operator. An accepted nested Design's final holder releases its filed
+  outputs in the same write that records the arrival. Free, lapse, and target
+  edits never submit or decide. A full round left without a holder resets its
+  arrivals but keeps charges, discussion, and Drafts.
 
   A term's net is the retained lanes whose latest nonzero charge on it is
   positive less those negative; the Design's total charge is their sum. The
   nets set the regime: all positive says work should exist, soft pressure an
   empty pass answers by posting what delivered the purpose; all negative offers
-  none; an empty statement, a zero net, or a term over 64 lanes is contested
-  and offers only Plans or Designs; mixed signs leave output kind to judgment.
+  none; an empty statement, a zero net, or a term over 64 lanes is contested.
   Never shape a charge to reach a regime. Agreement `Σ|P−N| / Σ(P+N)` (or
-  `n/a`) and cancellation grade advice without thresholds: lower agreement and
-  more cancellation favor Plans, Designs, or research; higher agreement narrows
-  contested scope without admitting ordinary work and makes split concrete work
-  more credible. `task show`, `room awareness`, and the decision card show
+  `n/a`) and cancellation inform scope, not which task kinds a Design admits.
+  `task show`, `room awareness`, and the decision card show
   these, inexact past 64 lanes.
 
   Every empty pass needs the finishing participant's own room post since the
@@ -283,10 +277,9 @@ owns each rule summarized here.
   [The pass cycle](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass)
   governs readiness on every pass, including the first. Charges survive pass
   boundaries and are evaluated against the current questions.
-  Released work is the Design's lifecycle wait set: the accepted outputs
-  retained preparation says it released. Preparation/controller views show
-  that relation; dependency graphs and sheets show only editable statement
-  dependencies.
+  A Design waits for its accepted nested Designs to settle and for execution
+  released by its accepted Plans. The relation is retained preparation, not
+  a dependency edge.
   The work settles by the fact that completes it: a completing `task done`,
   operator closure or deletion, a conclusion, or the clean final review of a
   flow that ends in review, which the review fact records as its completed
@@ -327,11 +320,11 @@ owns each rule summarized here.
   Newly filed candidates wait for the next pass. Return an offer with a changed
   statement or output to research; refresh to pick up room changes alone.
 
-  [Terminal settlement](invariants/identity.md#work-a-design-stays-open-until-the-operator-concludes-it)
-  is separate from `task done`. The operator can finish an outputless offer
-  with a note as delivered or failed, or return it. From the CLI use
-  `spice task finish HANDLE --outcome delivered|failed --note TEXT`.
-  `task close` and `task delete` remain emergency settlements.
+  At a root, finish an outputless offer with a note as delivered or failed:
+  `spice task finish HANDLE --outcome delivered|failed --note TEXT`. In an
+  accepted nested Design, the final holder uses
+  `spice task done --finish delivered|failed --validation TEXT`. An empty
+  offer alone never chooses an outcome. Close and delete remain distinct.
 
   Acceptance discharges that Design's gate and advances selected Drafts through
   the ordinary Draft-exit validator in the same write, without claiming them.

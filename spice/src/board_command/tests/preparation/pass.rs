@@ -252,7 +252,7 @@ fn a_positive_pass_ends_with_an_offered_output_or_a_stated_purpose() {
     wake_design(&bus, epoch, &offering);
     capture_for(&bus, epoch, &seats[0], &offering);
     charge(&bus, epoch, &root, lane, &offering, 1);
-    add_output(&bus, epoch, &offering, "Positive output");
+    add_plan_output(&bus, epoch, &offering, "Positive output");
     assert_committed(complete_share(&bus, epoch, &seats[0], &offering));
     clean(&root, bus);
 }
@@ -332,17 +332,7 @@ fn a_contested_pass_offers_only_plans_or_designs() {
     let empty = complete_share(&bus, epoch, &seats[0], &design);
     assert_regime_refused(&empty, "preparation::pass-empty", "1+/1- net +0", &[]);
 
-    let work = add_output(&bus, epoch, &design, "Contested work");
     add_plan_output(&bus, epoch, &design, "Contested plan");
-    let ordinary = complete_share(&bus, epoch, &seats[0], &design);
-    assert_regime_refused(
-        &ordinary,
-        "preparation::pass-contested-work",
-        "1+/1- net +0",
-        &[&work],
-    );
-
-    withdraw(&bus, epoch, &work);
     assert_committed(complete_share(&bus, epoch, &seats[0], &design));
     let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     let ended = at(&ended, &design);

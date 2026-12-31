@@ -200,6 +200,13 @@ fn file_candidate(
 ) -> Outcome<CommandAnswer> {
     let stage = || {
         let parent = visible_task(snapshot, &preparation.parent)?;
+        super::super::preparation::nesting::admit_child(
+            &preparation.parent,
+            parent.statement.body.intent,
+            &parent.workflow.body.flow,
+            entry.statement().intent,
+            &entry.workflow().flow,
+        )?;
         let mut write = prepare_mutation_write(command, entry, snapshot, None)?;
         let mut expected = vec![statement_witness(parent), workflow_witness(parent)];
         if !parent.workflow.body.status.is_pending() || parent.workflow.body.is_draft() {

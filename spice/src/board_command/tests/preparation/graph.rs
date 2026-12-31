@@ -33,8 +33,8 @@ fn selected_draft_prerequisites_advance_together_but_execution_stays_blocked() {
     let (root, bus, epoch, seats) = fixture("preparation-draft-graph", 2);
     let design = add_controller(&bus, epoch, "Graph Design", wire::TaskIntent::Design, None);
     capture_design(&bus, epoch, &seats[0], &design);
-    let first = add_output_with_flow(&bus, epoch, &design, "First task", "todo");
-    let second = add_output_with_flow(&bus, epoch, &design, "Dependent task", "todo");
+    let first = add_plan_output(&bus, epoch, &design, "First plan");
+    let second = add_plan_output(&bus, epoch, &design, "Dependent plan");
     let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert_committed(issue(
         &bus,
@@ -86,7 +86,9 @@ fn selected_draft_prerequisites_advance_together_but_execution_stays_blocked() {
     );
     assert!(open_gated(&bus, epoch).contains(&second.born().expect("dependent stamp")));
     let worker = Actor::Lane(seats[1].lane);
-    claim_and_complete_task(&bus, epoch, &seats[1], &worker, &first);
+    claim_task(&bus, epoch, &seats[1], &worker, &first);
+    add_output(&bus, epoch, &first, "First plan execution");
+    assert_committed(review_clean(&bus, epoch, &seats[1], &first));
     assert!(!open_gated(&bus, epoch).contains(&second.born().expect("dependent stamp")));
     claim_task(&bus, epoch, &seats[1], &worker, &second);
     clean(&root, bus);
@@ -104,8 +106,8 @@ fn changing_an_offered_flow_or_dependencies_refuses_a_stale_decision() {
             None,
         );
         capture_design(&bus, epoch, &seats[0], &design);
-        let first = add_output(&bus, epoch, &design, "Revised output");
-        let second = add_output(&bus, epoch, &design, "Other output");
+        let first = add_plan_output(&bus, epoch, &design, "Revised output");
+        let second = add_plan_output(&bus, epoch, &design, "Other output");
         assert_committed(end_pass(&bus, epoch, &seats[0], &design));
         let read = read_pass(&bus, epoch, &design);
         let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
@@ -128,7 +130,7 @@ fn changing_an_offered_flow_or_dependencies_refuses_a_stale_decision() {
                 epoch,
                 Actor::TEST_PRINCIPAL,
                 &TaskEdit {
-                    flow: Some("todo".to_owned()),
+                    flow: Some("plan,review".to_owned()),
                     ..only(&first)
                 },
             ));
@@ -180,6 +182,7 @@ fn ambient_construction_keeps_incomplete_work_in_draft_without_association_depen
         let independent = kind == "independent";
         let add = TaskAdd {
             preparation: (kind == "explicit").then(|| design.clone()),
+            intent: (!independent).then_some(wire::TaskIntent::Plan),
             topic: independent.then(|| "/board/test".parse().expect("topic")),
             term: if independent {
                 vec!["The independent work executes.".to_owned()]

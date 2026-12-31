@@ -239,6 +239,7 @@ fn a_submitted_draft_holder_advances_it_only_once_acceptance_exists() {
         )
         .expect("plan task has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&task, "plan is not accepted")
         },
@@ -274,6 +275,7 @@ fn a_submitted_draft_holder_advances_it_only_once_acceptance_exists() {
         )
         .expect("accepted plan has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&task, "acceptance exists on the task")
         },
@@ -325,6 +327,7 @@ fn a_submitted_draft_holder_advances_on_connected_child_acceptance() {
         )
         .expect("connected child proof is guarded"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&parent, "accepted child is connected")
         },
@@ -375,6 +378,7 @@ fn a_plan_only_flow_completes_with_a_connected_accepted_child() {
         )
         .expect("plan-only child proof is witnessed"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&parent, "accepted child is connected")
         },
@@ -406,6 +410,7 @@ fn a_plan_only_flow_completes_with_a_connected_accepted_child() {
         )
         .expect("plan-only child proof is witnessed"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&plan, "accepted child is connected")
         },

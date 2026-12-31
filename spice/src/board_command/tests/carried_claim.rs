@@ -35,6 +35,7 @@ fn complete(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHandle) -> 
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "phase evidence retained")
         },

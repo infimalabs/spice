@@ -45,6 +45,7 @@ pub(super) fn selected(
         outputs,
     )?;
     guard_task_projection(write, snapshot.answer.task_barrier.clone());
+    let local = command.kind() == CommandKind::TaskDone;
     let entries = snapshot
         .entries
         .iter()
@@ -57,13 +58,21 @@ pub(super) fn selected(
                     .as_ref()
                     .is_some_and(|preparation| {
                         preparation.parent == *controller
-                            || snapshot.entries.iter().any(|parent| {
-                                parent.born() == &preparation.parent
-                                    && parent.workflow().concluded_positively()
-                            })
+                            || !local
+                                && snapshot.entries.iter().any(|parent| {
+                                    parent.born() == &preparation.parent
+                                        && parent.workflow().concluded_positively()
+                                })
                     })
         })
         .collect::<Vec<_>>();
+    if local && entries.len() != outputs.len() {
+        return Err(refusal(
+            "preparation::output-revised",
+            Some(controller.to_string()),
+            "release only the exact filed direct outputs of this Design",
+        ));
+    }
     prepare(bus, command, repository, &snapshot, &entries)
 }
 
@@ -98,6 +107,15 @@ pub(in crate::board_command) fn completed_plan(
                 })
         })
         .collect::<Vec<_>>();
+    for child in &entries {
+        nesting::admit_child(
+            parent.born(),
+            parent.statement().intent,
+            &parent.workflow().flow,
+            child.statement().intent,
+            &child.workflow().flow,
+        )?;
+    }
     prepare(bus, command, repository, snapshot, &entries)?.append(write)
 }
 

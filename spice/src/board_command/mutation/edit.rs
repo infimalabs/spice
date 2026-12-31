@@ -176,6 +176,14 @@ fn prepare_correction(
         validate_title(title)?;
     }
     let (mut statement, flow) = corrected_statement(entry, edit)?;
+    if edit.intent.is_some() || flow.is_some() {
+        super::super::preparation::nesting::admit_edit(
+            snapshot,
+            entry,
+            &statement,
+            flow.as_deref().unwrap_or(&entry.workflow().flow),
+        )?;
+    }
     // A Draft asserts nothing yet; taste policy binds when it is filed.
     if !entry.is_draft() {
         review_taste(repository, snapshot, command, &mut statement)?;
@@ -539,6 +547,9 @@ fn publish_correction(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
+    if edit.intent.is_some() || route.is_some() {
+        guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
+    }
     requirement_change.guard(&mut write);
     let flow = route.as_ref().map(|route| route.change.clone());
     let edited = match write.fact(

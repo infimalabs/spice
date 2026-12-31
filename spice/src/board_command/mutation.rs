@@ -24,7 +24,7 @@ pub(super) use file::task_file;
 pub(super) use media::task_media;
 pub(super) use placement::place_creation;
 pub(super) use settlement::{
-    DecisionWrite, dispatch_settlement, stage_conclusion, stage_rejection,
+    DecisionWrite, dispatch_settlement, stage_conclusion, stage_local_conclusion, stage_rejection,
 };
 
 #[cfg(test)]

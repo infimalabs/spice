@@ -204,6 +204,7 @@ fn round_completed(phase: &str) -> AnyFact {
 
 fn arrived() -> AnyFact {
     any(TaskArrived {
+        design_outcome: None,
         task: design(),
         operation: None,
         claimed: Seq::new(1).expect("claim"),
