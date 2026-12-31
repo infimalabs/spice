@@ -237,6 +237,7 @@ owns each rule summarized here.
   `task file HANDLE`. Parked Drafts stay editable and neither count for a Plan
   nor block its no-work disposition. A filed candidate missing acceptance is
   named rather than silently skipped.
+  `task adopt OUTPUT PREPARATION` binds an existing Draft without filing it.
 
   A claimed Design pass is a shared round: each participant records its share
   with `task done --validation "..."`. A non-final arrival releases its claim;

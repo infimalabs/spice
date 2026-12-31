@@ -79,6 +79,43 @@ fn parked_work_neither_earns_credit_nor_contradicts_no_work() {
 }
 
 #[test]
+fn adopted_work_earns_plan_credit_only_after_filing() {
+    let (root, bus, epoch, seats) = fixture("plan-adopted-draft", 2);
+    let plan = add_planning(
+        &bus,
+        epoch,
+        "Plan the adjustment",
+        wire::TaskIntent::Plan,
+        None,
+    );
+    let saved = super::super::draft_filing::add_draft(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "Adjustment",
+        None,
+        &["The adjustment is verified"],
+    );
+    assert_committed(super::super::preparation::adopt_output(
+        &bus, epoch, &saved, &plan,
+    ));
+    assert!(matches!(
+        done(&bus, epoch, &seats[0], &plan),
+        Outcome::Refusal(refusal) if refusal.reason() == "task::plan-output-missing"
+    ));
+    assert_committed(super::super::draft_filing::file(&bus, epoch, &saved));
+    assert_committed(complete(&bus, epoch, &seats[0], &plan));
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&current, &saved).workflow.body.is_draft());
+
+    claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &plan);
+    record_clean(&bus, epoch, &seats[1], &plan, "Release the filed work.");
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&current, &saved).workflow.body.is_activated());
+    clean(&root, bus);
+}
+
+#[test]
 fn review_releases_filed_work_only_and_names_an_incomplete_candidate() {
     let (root, bus, epoch, seats) = fixture("plan-filed-work", 2);
     let plan = add_planning(

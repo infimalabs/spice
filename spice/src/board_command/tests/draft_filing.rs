@@ -15,7 +15,7 @@ fn draft_add(name: &str, intent: Option<wire::TaskIntent>, term: &[&str]) -> Tas
     }
 }
 
-fn add_draft(
+pub(super) fn add_draft(
     bus: &Bus,
     epoch: CanonicalUuid,
     actor: Actor,
