@@ -760,15 +760,35 @@ a.app-horn-tab { text-decoration: none; cursor: pointer; }
   align-items: baseline;
   min-width: 0;
 }
-/* The kicker is the open Spice view's title, so it reads lowercase where other
-   kickers read uppercase, and it shrinks only where the header's text room
-   cannot hold it, such as beside the Windows caption buttons. */
+/* Keep the project heading in the text column, with the full name available
+   on keyboard focus without moving the version or anchored controls. */
 .app-sidebar-layer[data-sidebar-anchored] .app-sidebar-kicker {
   font-size: min(calc(var(--app-type-copy) * 1.5), 29cqi);
   line-height: var(--app-header-control);
   white-space: nowrap;
-  text-transform: lowercase;
+  text-transform: none;
 }
+.app-sidebar-project-name {
+  position: relative;
+  min-inline-size: 0;
+}
+.app-sidebar-project-name > span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-sidebar-project-name-full {
+  display: none;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 1;
+  background: var(--panel);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-sidebar-project-name:focus-visible > .app-sidebar-project-name-full { display: block; }
 .app-sidebar-layer[data-sidebar-anchored] .app-sidebar-header .app-resident-summary {
   grid-row: 2;
   align-self: center;

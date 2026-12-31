@@ -86,6 +86,10 @@ tab into the served generation once per generation, unless a composer draft or
 unsettled submission would be lost, in which case the tab stays and reconnects
 behind the reload control.
 
+The Spice menu heading uses the admitted project name, or **Spice** while
+that name is unavailable. A long name truncates without moving header
+controls; focus the heading to read it in full.
+
 The global Spice summary stands in the open Spice view's header. The lower
 status line shows the connection state, the current journal cursor, then the
 Spice product version. It runs under the theme selector and TURBO, ending
