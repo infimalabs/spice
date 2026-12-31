@@ -207,7 +207,6 @@ fn file_candidate(
             entry.statement().intent,
             &entry.workflow().flow,
         )?;
-        let mut write = prepare_mutation_write(command, entry, snapshot, None)?;
         let mut expected = vec![statement_witness(parent), workflow_witness(parent)];
         if !parent.workflow.body.status.is_pending() || parent.workflow.body.is_draft() {
             return Err(refusal(
@@ -243,12 +242,20 @@ fn file_candidate(
                 held.claim.body.occupant,
             ));
         }
+        if !preparation.is_parked(entry.workflow()) {
+            expected.extend_from_slice(command.expected());
+            check_witnesses(bus, expected)?;
+            return Err(refusal(
+                "task::already-filed",
+                Some(entry.handle().to_string()),
+                "this Draft is already filed; its parent controls release",
+            ));
+        }
+        planning::refuse_disposed_construction(snapshot, entry.statement(), &[])?;
+        let mut write = prepare_mutation_write(command, entry, snapshot, None)?;
         guard(&mut write, expected);
         guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
-        if preparation.is_parked(entry.workflow()) {
-            planning::refuse_disposed_construction(snapshot, entry.statement(), &[])?;
-            activation::append_submitted(&mut write, entry)?;
-        }
+        activation::append_submitted(&mut write, entry)?;
         let post = activation::submitted_entry(entry)?;
         let mut answer = file_answer(snapshot, command, &post, None, None);
         answer.status = "candidate".to_owned();
