@@ -2,7 +2,7 @@
 //! Design's controlled work: the accepted outputs it authorizes, the rejected
 //! outputs it closes, or the conclusion or collapse it commits.
 use super::*;
-use wire::rooms::{OutputRevision, OutputVerdict, RoomSource};
+use wire::rooms::{OutputRevision, OutputVerdict, PreparationDecision, RoomSource};
 
 /// What one decision commits beyond its own immutable record.
 enum Consequence {
@@ -55,6 +55,7 @@ pub(super) fn decide_preparation(
     if let Err(outcome) = require_open_design(command, controller, design)
         .and_then(|()| require_completed_pass(&snapshot, controller, decision))
         .and_then(|()| require_basis(bus, &snapshot, command, controller, decision))
+        .and_then(|()| require_direct_offer(&snapshot, decision))
     {
         return outcome;
     }
@@ -206,6 +207,34 @@ fn require_basis(
             Some(design.to_string()),
             "read the Design's current controlled outputs and decide again",
         ));
+    }
+    Ok(())
+}
+
+/// An earlier release could submit ordinary work or infer descendants from
+/// an outer controller. Its unresolved offer can be returned, not approved.
+fn require_direct_offer(
+    snapshot: &bus::TaskSnapshot,
+    decision: &PreparationDecision,
+) -> Result<(), Outcome<CommandAnswer>> {
+    if matches!(decision.outcome, DecisionOutcome::Returned { .. }) {
+        return Ok(());
+    }
+    for revision in &decision.basis.outputs {
+        let output = task_heads(snapshot, &revision.task)?;
+        let statement = output.statement().body();
+        if !wire::head::is_direct_design_output(
+            &decision.decision.controller,
+            statement.preparation.as_ref(),
+            statement.intent,
+            &output.workflow().body().flow,
+        ) {
+            return Err(refusal(
+                "preparation::offer-needs-return",
+                Some(revision.task.to_string()),
+                "return this pass to research: a Design may offer only direct Plans or Designs",
+            ));
+        }
     }
     Ok(())
 }

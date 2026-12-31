@@ -348,7 +348,7 @@ pub(super) fn adopt_output(
     }
     if !parent_heads.workflow().body().status.is_pending()
         || parent_heads.actively_claimed()
-        || !board::control::declares_plan(
+        || !wire::head::declares_plan(
             parent_heads.statement().body().intent,
             &parent_heads.workflow().body().flow,
         )

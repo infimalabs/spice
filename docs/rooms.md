@@ -319,6 +319,8 @@ owns each rule summarized here.
   [exact offer](invariants/identity.md#work-execution-authorization-is-a-designs-exact-selection).
   Newly filed candidates wait for the next pass. Return an offer with a changed
   statement or output to research; refresh to pick up room changes alone.
+  An earlier offer with execution or descendants must return to research;
+  recorded decisions and released work keep their standing.
 
   At a root, finish an outputless offer with a note as delivered or failed:
   `spice task finish HANDLE --outcome delivered|failed --note TEXT`. In an
@@ -326,12 +328,10 @@ owns each rule summarized here.
   `spice task done --finish delivered|failed --validation TEXT`. An empty
   offer alone never chooses an outcome. Close and delete remain distinct.
 
-  Acceptance discharges that Design's gate and advances selected Drafts through
-  the ordinary Draft-exit validator in the same write, without claiming them.
-  Another live construction parent keeps its outputs Draft. A batch may advance
-  A and B-requires-A together, but B cannot execute until A completes.
-  A prerequisite outside the batch that remains Draft refuses the batch. Lineage
-  and ordinary execution dependencies remain intact.
+  Acceptance advances selected direct Plans and Designs through Draft exit in
+  the same write, without claiming them. A batch can advance A and B-requires-A
+  together, but B waits for A. A dependency outside the batch that remains
+  Draft refuses the batch. Lineage and execution dependencies remain intact.
 
   Returning a pass from the app records the overall return comment and
   every nonempty item comment together in the decision's reason. Item comments

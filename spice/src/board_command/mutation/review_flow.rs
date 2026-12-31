@@ -23,10 +23,7 @@ pub(super) fn omit_origin_review(
             && heads.workflow.body.phase == Phase::Review
             && heads.workflow.body.status.is_pending()
             && heads.statement.body.intent.is_none()
-            && !board::control::declares_plan(
-                heads.statement.body.intent,
-                &heads.workflow.body.flow,
-            )
+            && !wire::head::declares_plan(heads.statement.body.intent, &heads.workflow.body.flow)
     }) else {
         return;
     };

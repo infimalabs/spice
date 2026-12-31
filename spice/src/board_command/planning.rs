@@ -1,5 +1,5 @@
 use super::*;
-use board::control::declares_plan;
+use wire::head::declares_plan;
 
 /// The one open phase a Design walks until the operator concludes it.
 const DESIGN_PHASE: &str = "design";

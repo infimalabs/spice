@@ -181,6 +181,30 @@ impl TaskIntentEdit {
     }
 }
 
+/// Whether this workflow has Plan completion semantics, including flows
+/// written before Plan intent was explicit.
+#[must_use]
+pub fn declares_plan(intent: Option<TaskIntent>, flow: &[Phase]) -> bool {
+    intent == Some(TaskIntent::Plan)
+        || (intent.is_none()
+            && flow.contains(&Phase::Plan)
+            && flow
+                .iter()
+                .all(|phase| matches!(phase, Phase::Draft | Phase::Plan | Phase::Review)))
+}
+
+/// A Design can offer direct Plans and Designs, never execution or descendants.
+#[must_use]
+pub fn is_direct_design_output(
+    design: &TaskStamp,
+    preparation: Option<&TaskPreparation>,
+    intent: Option<TaskIntent>,
+    flow: &[Phase],
+) -> bool {
+    preparation.is_some_and(|preparation| preparation.parent == *design)
+        && (intent.is_some_and(TaskIntent::is_design) || declares_plan(intent, flow))
+}
+
 /// Explicit association for preparation within an existing planning context.
 ///
 /// An unassociated Plan or Design owns its own controller and construction

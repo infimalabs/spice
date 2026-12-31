@@ -22,6 +22,8 @@ fn pass() -> Seq {
 fn output(value: i64) -> BoardTask {
     let mut output = task(value, "/rooms/output");
     output.workflow.body.phase = wire::Phase::Draft;
+    output.workflow.body.flow = vec![wire::Phase::Draft, wire::Phase::Plan, wire::Phase::Review];
+    output.statement.body.intent = Some(wire::TaskIntent::Plan);
     output.statement.body.term = vec!["The output is delivered.".to_owned()];
     output.statement.body.preparation = Some(wire::TaskPreparation {
         filing_required: false,
@@ -118,6 +120,50 @@ fn a_resolution_offers_exactly_the_controlled_drafts_and_witnesses_their_heads()
         room: stamp(1),
         head: Seq::new(40),
     }));
+}
+
+#[test]
+fn retained_offers_outside_the_design_boundary_can_only_return() {
+    for pinned in [false, true] {
+        for direct in [false, true] {
+            let mut tasks = board();
+            let invalid = &mut tasks[1];
+            if direct {
+                invalid.statement.body.intent = None;
+                invalid.workflow.body.flow = vec![wire::Phase::Draft, wire::Phase::Todo];
+            } else {
+                invalid.statement.body.preparation.as_mut().unwrap().parent = stamp(7);
+            }
+            if pinned {
+                tasks[0].design_proposal = Some(wire::rooms::SubmittedPass {
+                    statement: tasks[0].statement.position,
+                    outputs: tasks[1..3].iter().map(super::revision).collect(),
+                });
+            }
+            let mut draft = DecisionDraft::new(stamp(1), pass());
+            draft.set_output_verdict(stamp(3), OutputVerdict::Rejected);
+            draft.set_output_verdict(stamp(4), OutputVerdict::Accepted);
+            draft.set_comment("Revise the work under a direct Plan.".to_owned());
+            let preview = |draft: &mut DecisionDraft, choice| {
+                draft.preview(
+                    &tasks[0],
+                    Seq::new(40),
+                    SequenceCode::new(2),
+                    &tasks,
+                    choice,
+                );
+            };
+            preview(&mut draft, Choice::Resolve);
+            assert_eq!(refusal(&draft), "preparation::offer-needs-return");
+            preview(&mut draft, Choice::Return);
+            let returned = &submitted(&draft).request.decision;
+            assert!(matches!(returned.outcome, DecisionOutcome::Returned { .. }));
+            assert_eq!(
+                returned.basis.outputs,
+                tasks[1..3].iter().map(super::revision).collect::<Vec<_>>()
+            );
+        }
+    }
 }
 
 #[test]

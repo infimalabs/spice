@@ -2,11 +2,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Allocation;
+use wire::head::declares_plan;
 use wire::rooms::DesignCycle;
 use wire::{Actor, ClaimDisposition, Instant, TaskIntent, TaskStamp};
 
 use crate::config::NextConfig;
-use crate::control::{declares_plan, pending_preparation_parent};
+use crate::control::pending_preparation_parent;
 use crate::task::{Entry, PhaseHandoff};
 use crate::urgency::{Urgency, declared_priority};
 

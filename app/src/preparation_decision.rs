@@ -3,11 +3,9 @@
 //! that offers none, or return the pass with material feedback; preview the
 //! effect; then submit once.
 //!
-//! The offered work is every pending, acceptance-bearing Draft the Design
-//! controls. No output verdict is assumed: every offered output stays
-//! undecided until the operator marks it, singly or all at once, and a
-//! resolution with an undecided output refuses to preview rather than
-//! deciding for them.
+//! A pass retains its exact offer; older offers are reconstructed for return.
+//! No verdict is assumed. An offer outside the current direct planning
+//! boundary can return for another pass, but cannot resolve.
 //!
 //! The draft never changes rendered authority. A successful command answer
 //! only reports that the write landed; the Design's standing moves when the
@@ -342,6 +340,20 @@ impl DecisionDraft {
                     .to_owned(),
             );
         }
+        if choice != Choice::Return
+            && let Some(invalid) = invalid_design_output(
+                design_stamp,
+                basis
+                    .outputs
+                    .iter()
+                    .filter_map(|output| find_task(tasks, &output.task)),
+            )
+        {
+            return Err(format!(
+                "preparation::offer-needs-return: {} is not a direct Plan or Design. Return this pass to research.",
+                invalid.statement.body.handle
+            ));
+        }
         let decision = DecisionRef {
             controller: design_stamp.clone(),
             decision: next_decision,
@@ -437,6 +449,22 @@ impl DecisionDraft {
         }
         reason
     }
+}
+
+/// First offered row that cannot be authorized under the current boundary.
+pub(crate) fn invalid_design_output<'a>(
+    design: &TaskStamp,
+    mut outputs: impl Iterator<Item = &'a BoardTask>,
+) -> Option<&'a BoardTask> {
+    outputs.find(|output| {
+        let statement = &output.statement.body;
+        !wire::head::is_direct_design_output(
+            design,
+            statement.preparation.as_ref(),
+            statement.intent,
+            &output.workflow.body.flow,
+        )
+    })
 }
 
 /// The Design's offered work on `tasks`: every pending, acceptance-bearing

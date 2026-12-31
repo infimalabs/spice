@@ -68,6 +68,8 @@ Check per-output Accept/Reject, optional output comments, bulk verdicts,
 offered-output acceptance, the pass fact and tally, and the single
 overall comment. Return requires non-whitespace text; the resolved-decision
 button requires every verdict and names the result it will record.
+Open the demo's **Revisit an earlier status output offer** to check the
+return-only state and submit a return without activating its output.
 
 Exercise actual decisions and returns on disposable app-demo passes at
 1440px and 430px in Light and Dark. Verify the journal outcomes, including
