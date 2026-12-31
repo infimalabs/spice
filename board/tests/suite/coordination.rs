@@ -900,6 +900,7 @@ fn constructed(
     };
     let head = TaskHead {
         preparation: Some(wire::TaskPreparation {
+            filing_required: false,
             parent,
             controller,
             construction: stamp("BOARD-output"),
@@ -1195,6 +1196,7 @@ fn named_output_with(
     let parent = stamp(parent);
     let mut head = statement(name);
     head.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent,
         controller: stamp(controller),
         construction: head.born.clone(),

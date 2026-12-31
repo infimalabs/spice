@@ -65,9 +65,19 @@ pub(in crate::browser) fn render_pending_decision(
         tasks: &board.tasks,
         controller,
     };
-    let offered = crate::preparation_decision::offered_outputs(design, &board.tasks)
-        .map(|task| task.statement.body.born.clone())
-        .collect::<Vec<_>>();
+    let offered = controller.design_proposal.as_ref().map_or_else(
+        || {
+            crate::preparation_decision::offered_outputs(design, &board.tasks)
+                .map(|task| task.statement.body.born.clone())
+                .collect::<Vec<_>>()
+        },
+        |pass| {
+            pass.outputs
+                .iter()
+                .map(|revision| revision.task.clone())
+                .collect()
+        },
+    );
     Some(if offered.is_empty() {
         conclusion::render(&context, detail)
     } else {

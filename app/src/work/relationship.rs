@@ -714,6 +714,7 @@ mod tests {
             related: Vec::new(),
             explicit_release: false,
             design_cycle: wire::rooms::DesignCycleFacts::default(),
+            design_proposal: None,
             design_coverage: None,
             collapse_reason: None,
             controlled: Vec::new(),

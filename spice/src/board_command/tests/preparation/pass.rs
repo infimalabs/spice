@@ -453,9 +453,8 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
     clean(&root, bus);
 }
 
-/// A decision pins the Design statement, its room, and every offered
-/// output's revision. An edit, a new output, or a contribution after that
-/// read refuses it; a fresh read decides.
+/// A submitted revision cannot be accepted after an edit even if the
+/// operator reads it again. Return reopens research and admits fresh pins.
 #[test]
 fn a_decision_refuses_once_its_witnessed_heads_move() {
     let (root, bus, epoch, seats) = fixture("preparation-stale-decision", 1);
@@ -478,7 +477,7 @@ fn a_decision_refuses_once_its_witnessed_heads_move() {
         epoch,
         Actor::TEST_PRINCIPAL,
         &TaskEdit {
-            description: Some("the output, restated".to_owned()),
+            flow: Some("plan,todo,review".to_owned()),
             ..only(&output)
         },
     ));
@@ -488,13 +487,10 @@ fn a_decision_refuses_once_its_witnessed_heads_move() {
     );
 
     let read = read_pass(&bus, epoch, &design);
-    let late = add_plan_output(&bus, epoch, &design, "Late output");
     assert_refused(
-        &decide_read(&bus, epoch, &design, 1, read, accept()),
+        &decide_read(&bus, epoch, &design, 1, read.clone(), accept()),
         "preparation::output-revised",
     );
-
-    let read = read_pass(&bus, epoch, &design);
     contributed(contribute(
         &bus,
         epoch,
@@ -527,12 +523,87 @@ fn a_decision_refuses_once_its_witnessed_heads_move() {
         "preparation::statement-moved",
     );
 
-    assert_committed(select_outputs(&bus, epoch, &design, &[&output], 1));
+    assert_committed(decide(
+        &bus,
+        epoch,
+        &design,
+        1,
+        DecisionOutcome::Returned {
+            reason: "Research the revised scope before selection".to_owned(),
+        },
+    ));
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    assert_committed(select_outputs(&bus, epoch, &design, &[&output], 2));
     let decided = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    assert!(at(&decided, &output).workflow.body.is_activated());
+    assert_eq!(at(&decided, &output).workflow.body.phase, wire::Phase::Plan);
+    assert_eq!(
+        at(&decided, &output).workflow.body.flow[2],
+        wire::Phase::Todo
+    );
+    clean(&root, bus);
+}
+
+#[test]
+fn filing_after_submit_does_not_admit_the_saved_candidate_until_the_next_pass() {
+    let (root, bus, epoch, seats) = fixture("preparation-parked-candidate", 2);
+    let design = add_controller(&bus, epoch, "Parent Design", wire::TaskIntent::Design, None);
+    wake_design(&bus, epoch, &design);
+    let offered = add_plan_output(&bus, epoch, &design, "Filed Plan");
+    let title = "Parked Plan";
+    let born = stamp(title);
+    let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let parent = at(&view, &design);
+    let CommandAnswer::Task(saved) = assert_committed(issue(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence { task: born.clone() },
+            statement_witness(parent),
+            workflow_witness(parent),
+        ],
+        &TaskAdd {
+            preparation: Some(design.clone()),
+            intent: Some(wire::TaskIntent::Plan),
+            draft: true,
+            topic: Some("/board/test".parse().unwrap()),
+            term: vec!["This Plan is independently useful.".to_owned()],
+            ..adding(title, "Keep the alternative available for future research.")
+        },
+    )) else {
+        panic!("creation returns the Draft")
+    };
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    let first = read_pass(&bus, epoch, &design);
+    assert_eq!(first.1.outputs[0].task, offered.born().unwrap());
+    assert_eq!(first.1.outputs.len(), 1);
+    assert_refused(
+        &super::super::draft_filing::file_as(&bus, epoch, &saved.task, Actor::Lane(seats[1].lane)),
+        "task::file-authority",
+    );
+    assert_committed(super::super::draft_filing::file(&bus, epoch, &saved.task));
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let filed = at(&current, &saved.task);
+    assert_eq!(filed.workflow.body.phase, wire::Phase::Draft);
+    let expected = output_revision(filed);
+    assert_eq!(allocated(&bus, epoch, &Actor::Lane(seats[1].lane)), None);
+    assert_eq!(read_pass(&bus, epoch, &design), first);
+    assert_committed(decide(
+        &bus,
+        epoch,
+        &design,
+        1,
+        DecisionOutcome::Returned {
+            reason: "Compare the newly filed alternative.".to_owned(),
+        },
+    ));
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
     assert!(
-        !at(&decided, &late).workflow.body.status.is_pending(),
-        "the output decided individually as rejected closes"
+        read_pass(&bus, epoch, &design)
+            .1
+            .outputs
+            .contains(&expected)
     );
     clean(&root, bus);
 }

@@ -320,6 +320,7 @@ fn prepare_oops_report(
         report_born.clone(),
     )?;
     report.statement.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: add.design.clone(),
         controller: add.design.clone(),
         construction: report_born.clone(),

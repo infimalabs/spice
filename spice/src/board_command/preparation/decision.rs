@@ -115,9 +115,8 @@ fn require_completed_pass(
     Ok(())
 }
 
-/// The Design's offered work: every pending, acceptance-bearing Draft it
-/// controls, at its current revision.
-pub(super) fn offered_outputs<'a>(
+/// Older passes had no saved shortlist. Preserve their outstanding authority.
+fn offered_outputs<'a>(
     snapshot: &'a bus::TaskSnapshot,
     design: &'a TaskStamp,
 ) -> impl Iterator<Item = &'a journal::TaskHeads> {
@@ -126,14 +125,13 @@ pub(super) fn offered_outputs<'a>(
         heads.workflow().body().status.is_pending()
             && heads.workflow().body().is_draft()
             && !statement.term.is_empty()
-            && statement
-                .preparation
-                .as_ref()
-                .is_some_and(|preparation| preparation.controller == *design)
+            && statement.preparation.as_ref().is_some_and(|preparation| {
+                preparation.controller == *design && !preparation.filing_required
+            })
     })
 }
 
-fn revision(heads: &journal::TaskHeads) -> OutputRevision {
+pub(super) fn revision(heads: &journal::TaskHeads) -> OutputRevision {
     let statement = heads.statement();
     OutputRevision {
         task: statement.body().born.clone(),
@@ -155,11 +153,17 @@ fn require_basis(
 ) -> Result<(), Outcome<CommandAnswer>> {
     let basis = &decision.basis;
     let design = controller.statement().body().born.clone();
-    if basis.statement != controller.statement().position() {
+    let submitted = snapshot.facts().design_proposal(&design);
+    let returned = matches!(decision.outcome, DecisionOutcome::Returned { .. });
+    let required_statement =
+        submitted.map_or(controller.statement().position(), |pass| pass.statement);
+    if basis.statement != required_statement
+        || (!returned && required_statement != controller.statement().position())
+    {
         return Err(refusal(
             "preparation::statement-moved",
             Some(basis.statement.to_string()),
-            "read the current Design statement and decide again",
+            "return the stale pass to research and submit the revised statement",
         ));
     }
     let room = design.clone();
@@ -180,6 +184,9 @@ fn require_basis(
             head,
         },
     )?;
+    if let Some(pass) = submitted {
+        return require_submitted_outputs(snapshot, command, decision, pass);
+    }
     let mut offered = 0;
     for heads in offered_outputs(snapshot, &design) {
         offered += 1;
@@ -199,6 +206,34 @@ fn require_basis(
             Some(design.to_string()),
             "read the Design's current controlled outputs and decide again",
         ));
+    }
+    Ok(())
+}
+
+fn require_submitted_outputs(
+    snapshot: &bus::TaskSnapshot,
+    command: &wire::AdmittedCommand,
+    decision: &wire::rooms::PreparationDecision,
+    pass: &wire::rooms::SubmittedPass,
+) -> Result<(), Outcome<CommandAnswer>> {
+    let moved = |task: &TaskStamp| {
+        refusal(
+            "preparation::output-revised",
+            Some(task.to_string()),
+            "decide only the submitted revisions; return the stale pass to research to resubmit",
+        )
+    };
+    if decision.basis.outputs != pass.outputs {
+        return Err(moved(&decision.decision.controller));
+    }
+    if !matches!(decision.outcome, DecisionOutcome::Returned { .. }) {
+        for pinned in &pass.outputs {
+            let heads = task_heads(snapshot, &pinned.task)?;
+            if *pinned != revision(heads) {
+                return Err(moved(&pinned.task));
+            }
+            require_statement_workflow_witnesses(command, heads)?;
+        }
     }
     Ok(())
 }
@@ -321,6 +356,7 @@ fn commit_decision(
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
+    guard_undecided_pass(&mut write, decision);
     let decided = match write.fact(
         PreparationDecided {
             decision: decision.clone(),
@@ -399,6 +435,23 @@ fn commit_decision(
         return store_fault("preparation::decision-receipt-invalid", error.to_string());
     }
     committed(bus, write, CommandAnswer::Text(answer))
+}
+
+fn guard_undecided_pass(write: &mut JournalWrite, decision: &wire::rooms::PreparationDecision) {
+    let RoomSource::Journal { fact } = &decision.source else {
+        unreachable!("completed pass admission verified a journal source");
+    };
+    let pass = Seq::new(fact.get()).expect("completed pass position is nonzero");
+    let design = decision.decision.controller.clone();
+    write.guard(JournalGuard::new(move |read| {
+        let budget =
+            journal::FactReadBudget::new(1, journal::FactReadBudget::RETAINED.decoded_bytes())?;
+        let latest = read.newest_preparation_decisions(&design, None, budget)?;
+        if latest.rows.first().is_some_and(|row| row.seq > pass) {
+            return Err(GuardError::refused("preparation::pass-already-decided"));
+        }
+        Ok(())
+    }));
 }
 
 /// Copy accepted output comments into their task rooms under the decision fact.

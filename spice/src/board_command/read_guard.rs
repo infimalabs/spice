@@ -323,6 +323,10 @@ impl TaskProjection<'_> {
             parked_handoffs,
             capture_failures,
         );
+        let task = BoardTask {
+            design_proposal: self.facts.design_proposal(&statement_born).cloned(),
+            ..task
+        };
         Ok((entry, task))
     }
 }

@@ -1,11 +1,8 @@
-//! `task file HANDLE [--into TOPIC] [--claim]`: the author's hand-off of an
-//! uncontrolled draft, which is also its advance out of draft.
-//!
-//! The verb names a phase advance, never a stored state. When the phase-zero
-//! validator passes, the row enters its first substantive phase in one write,
-//! optionally claimed. When only construction is incomplete, the row is marked
-//! submitted and stays in draft, with the diagnostic in the receipt; a drive or
-//! other authority refusal writes nothing.
+//! `task file HANDLE [--into TOPIC] [--claim]`: hand off a saved Draft.
+//! A controlled Draft is filed as a candidate only. An ordinary Draft advances
+//! if its construction passes validation, optionally taking a claim in the
+//! same write. A construction refusal leaves ordinary work in submitted Draft
+//! with its diagnostic; a drive or other authority refusal writes nothing.
 
 use super::activation::{AdvanceRefusal, Destination};
 use super::*;
@@ -34,6 +31,9 @@ pub(in crate::board_command) fn task_file(
     };
     if let Err(outcome) = admit_file_entry(&snapshot, entry, command, file) {
         return outcome;
+    }
+    if let Some(preparation) = &entry.statement().preparation {
+        return file_candidate(bus, command, &snapshot, entry, file, preparation);
     }
     let mut statement = entry.statement().clone();
     if let Some(topic) = &file.topic {
@@ -94,8 +94,7 @@ pub(in crate::board_command) fn task_file(
     )
 }
 
-/// A hand-off reaches only a pending, uncontrolled, unheld draft whose
-/// statement and workflow the author has read.
+/// Filing requires a pending, unheld Draft with exact statement and route.
 fn admit_file_entry(
     snapshot: &ValidatedSnapshot,
     entry: &Entry,
@@ -130,13 +129,6 @@ fn admit_file_entry(
             "file only a pending draft",
         ));
     }
-    if entry.is_controlled() {
-        return Err(refusal(
-            "task::draft-controlled",
-            Some(entry.handle().to_string()),
-            "a controlled draft leaves draft only through its controller's authority; complete the controlling Plan or Design",
-        ));
-    }
     if entry.is_held() {
         return Err(refusal(
             "task::draft-held",
@@ -144,11 +136,11 @@ fn admit_file_entry(
             "a held draft advances through its holder's spice task done",
         ));
     }
-    if file.claim && entry.is_controlled() {
+    if entry.is_controlled() && (file.claim || file.topic.is_some()) {
         return Err(refusal(
             "task::claim-controlled",
             Some(file.task.to_string()),
-            "file controlled work without --claim",
+            "file a planning candidate without --claim or --into; only its parent can release it",
         ));
     }
     Ok(())
@@ -196,6 +188,76 @@ fn submit_draft(
         return store_fault("task::submitted-receipt", error.to_string());
     }
     committed(bus, write, CommandAnswer::Task(Box::new(answer)))
+}
+
+fn file_candidate(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+    file: &TaskFile,
+    preparation: &wire::TaskPreparation,
+) -> Outcome<CommandAnswer> {
+    let stage = || {
+        let parent = visible_task(snapshot, &preparation.parent)?;
+        let mut write = prepare_mutation_write(command, entry, snapshot, None)?;
+        let mut expected = vec![statement_witness(parent), workflow_witness(parent)];
+        if !parent.workflow.body.status.is_pending() || parent.workflow.body.is_draft() {
+            return Err(refusal(
+                "task::file-parent-not-open",
+                Some(parent.statement.body.handle.to_string()),
+                "file candidates only under an active Plan or Design",
+            ));
+        }
+        if !command.holds(wire::principal::PrincipalRole::Operator) {
+            let parent_entry = snapshot
+                .entries
+                .iter()
+                .find(|row| row.born() == &preparation.parent)
+                .expect("validated parent row has an entry");
+            let denied = || {
+                refusal(
+                    "task::file-authority",
+                    Some(parent.statement.body.handle.to_string()),
+                    "hold the current parent claim or file as operator",
+                )
+            };
+            let active = board::Active::admit(parent_entry, command.actor(), current_instant()?)
+                .map_err(|_| denied())?;
+            let held = parent.held_by(command.actor()).ok_or_else(denied)?;
+            if active.epoch() != command.epoch() {
+                return Err(denied());
+            }
+            expected.push(held.witness(&preparation.parent));
+            expected.push(held.lease_witness(&preparation.parent).ok_or_else(denied)?);
+            expected.push(client::residency_witness(
+                &snapshot.answer,
+                active.lane(),
+                held.claim.body.occupant,
+            ));
+        }
+        guard(&mut write, expected);
+        guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
+        if preparation.is_parked(entry.workflow()) {
+            planning::refuse_disposed_construction(snapshot, entry.statement(), &[])?;
+            activation::append_submitted(&mut write, entry)?;
+        }
+        let post = activation::submitted_entry(entry)?;
+        let mut answer = file_answer(snapshot, command, &post, None, None);
+        answer.status = "candidate".to_owned();
+        write
+            .command_result(
+                request(command, file.clone()),
+                command.epoch(),
+                answer.clone(),
+            )
+            .map_err(|error| store_fault("task::submitted-receipt", error.to_string()))?;
+        Ok::<_, Outcome<CommandAnswer>>((write, answer))
+    };
+    match stage() {
+        Ok((write, answer)) => committed(bus, write, CommandAnswer::Task(Box::new(answer))),
+        Err(outcome) => outcome,
+    }
 }
 
 #[expect(

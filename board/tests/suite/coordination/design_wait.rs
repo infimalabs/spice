@@ -496,6 +496,7 @@ fn released_output(name: &str, parent: &str, controller: &str, workflow: Workflo
     let controller = stamp(controller);
     let mut head = statement(name);
     head.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent,
         controller,
         construction: head.born.clone(),

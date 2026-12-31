@@ -432,6 +432,7 @@ struct DesignCycleFold {
     arrival: Option<(Seq, Seq)>,
     /// The pass completed before its final holder released it.
     completed: bool,
+    proposal: Option<super::SubmittedPass>,
     facts: DesignCycleFacts,
 }
 
@@ -449,10 +450,11 @@ impl DesignCycleFold {
         self.items.steeped(term)
     }
 
-    fn completed(&mut self, seq: Seq) {
+    fn completed(&mut self, seq: Seq, proposal: Option<&super::SubmittedPass>) {
         if self.facts.pass.is_none() {
             self.facts.opened = self.facts.horizon;
             self.facts.pass = Some(seq);
+            self.proposal = proposal.cloned();
         }
         self.boundary(seq);
         self.completed = true;
@@ -462,6 +464,7 @@ impl DesignCycleFold {
     fn decided(&mut self, seq: Seq) {
         self.facts.pass = None;
         self.facts.opened = None;
+        self.proposal = None;
         self.facts.decision = Some(seq);
     }
 
@@ -540,6 +543,12 @@ impl DesignCycles {
                 ..fold.facts
             })
             .unwrap_or_default()
+    }
+
+    /// Exact candidates on the current undecided pass, when recorded.
+    #[must_use]
+    pub fn proposal(&self, design: &TaskStamp) -> Option<&super::SubmittedPass> {
+        self.designs.get(design)?.proposal.as_ref()
     }
 
     /// Each charged question item's series for `design`, if anything touched
@@ -623,7 +632,7 @@ impl DesignCycles {
                     .cause
                     .is_some_and(|cause| fold.arrival == Some((cause, completed.round)))
             {
-                fold.completed(row.seq);
+                fold.completed(row.seq, completed.proposal.as_ref());
             }
         } else if let Some(decided) = fact.as_body::<PreparationDecided>() {
             self.design(&decided.decision.decision.controller)

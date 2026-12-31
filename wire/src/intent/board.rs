@@ -474,6 +474,13 @@ pub struct BoardTask {
         skip_serializing_if = "crate::rooms::DesignCycleFacts::is_empty"
     )]
     pub design_cycle: crate::rooms::DesignCycleFacts,
+    /// The current Design pass's submitted evidence, if recorded.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub design_proposal: Option<crate::rooms::SubmittedPass>,
     /// Current-statement question coverage, independent of research readiness.
     #[serde(
         default,
@@ -757,6 +764,7 @@ impl BoardTask {
             related: Vec::new(),
             explicit_release: false,
             design_cycle: crate::rooms::DesignCycleFacts::default(),
+            design_proposal: None,
             design_coverage: None,
             collapse_reason: None,
             controlled: Vec::new(),

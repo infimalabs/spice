@@ -84,10 +84,19 @@ pub(in crate::board_command) fn completed_plan(
         return Ok(());
     }
     guard_task_projection(write, snapshot.answer.task_barrier.clone());
+    planning::require_ready_candidates(parent.born(), snapshot.entries.iter())?;
     let entries = snapshot
         .entries
         .iter()
-        .filter(|entry| board::control::pending_preparation_parent(entry) == Some(parent.born()))
+        .filter(|entry| {
+            entry
+                .statement()
+                .preparation
+                .as_ref()
+                .is_some_and(|preparation| {
+                    preparation.candidate_for(parent.born(), entry.workflow())
+                })
+        })
         .collect::<Vec<_>>();
     prepare(bus, command, repository, snapshot, &entries)?.append(write)
 }

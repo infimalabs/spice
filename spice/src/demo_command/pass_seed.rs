@@ -28,7 +28,7 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
     let first: wire::TaskStamp = FIRST_OUTPUT_STAMP
         .parse()
         .expect("demo first output stamp is valid");
-    seed_output(
+    let first = seed_output(
         journal,
         &design,
         &first,
@@ -42,7 +42,7 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
     let second: wire::TaskStamp = SECOND_OUTPUT_STAMP
         .parse()
         .expect("demo second output stamp is valid");
-    seed_output(
+    let second = seed_output(
         journal,
         &design,
         &second,
@@ -55,7 +55,13 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
     )?;
 
     final_word(journal, &design, "2026-07-11T05:15:30.000000Z")?;
-    complete_pass(journal, &design, statement, "2026-07-11T05:16:00.000000Z")?;
+    complete_pass(
+        journal,
+        &design,
+        statement,
+        vec![first, second],
+        "2026-07-11T05:16:00.000000Z",
+    )?;
     Ok(())
 }
 
@@ -95,10 +101,11 @@ fn final_word(
 
 /// End `design`'s pass in round `round` at `at`, leaving it awaiting the
 /// operator's decision, and return the completion's position.
-pub(super) fn complete_pass(
+fn complete_pass(
     journal: &mut journal::Journal,
     design: &wire::TaskStamp,
     round: wire::Seq,
+    outputs: Vec<wire::rooms::OutputRevision>,
     at: &str,
 ) -> DemoResult<wire::Seq> {
     let lane = uuid(DEMO_LANE);
@@ -151,6 +158,10 @@ pub(super) fn complete_pass(
                 status: body::TaskCompletionStatus::Pending,
                 next: None,
                 disposition: None,
+                proposal: Some(wire::rooms::SubmittedPass {
+                    statement: round,
+                    outputs,
+                }),
             },
             FactCause::Pending(arrived),
         )
@@ -165,8 +176,8 @@ fn seed_output(
     title: &str,
     term: &[&str],
     at: &str,
-) -> DemoResult<()> {
-    seed_board_task(
+) -> DemoResult<wire::rooms::OutputRevision> {
+    let position = seed_board_task(
         journal,
         DemoBoardTask {
             born: output.clone(),
@@ -174,6 +185,7 @@ fn seed_output(
             topic: DEMO_TOPIC,
             term,
             preparation: Some(wire::TaskPreparation {
+                filing_required: false,
                 parent: design.clone(),
                 controller: design.clone(),
                 construction: output.clone(),
@@ -184,10 +196,81 @@ fn seed_output(
             at,
         },
     )?;
+    Ok(output_revision(output, position))
+}
+
+fn output_revision(output: &wire::TaskStamp, position: wire::Seq) -> wire::rooms::OutputRevision {
+    wire::rooms::OutputRevision {
+        task: output.clone(),
+        statement: position,
+        workflow: position,
+        dependencies: Vec::new(),
+    }
+}
+
+pub(super) fn seed_settled_design_pass(
+    journal: &mut journal::Journal,
+    design: &wire::TaskStamp,
+    statement: wire::Seq,
+    output: &wire::TaskStamp,
+    revision: wire::Seq,
+) -> DemoResult<()> {
+    let decision_ref = wire::rooms::DecisionRef {
+        controller: design.clone(),
+        decision: wire::SequenceCode::new(1),
+    };
+    let revisions = vec![output_revision(output, revision)];
+    let pass = complete_pass(
+        journal,
+        design,
+        statement,
+        revisions.clone(),
+        "2026-07-11T05:10:30.000000Z",
+    )?;
+    let decision = wire::rooms::PreparationDecision {
+        decision: decision_ref.clone(),
+        source: wire::rooms::RoomSource::Journal {
+            fact: wire::SequenceCode::new(pass.get()),
+        },
+        basis: wire::rooms::DecisionBasis {
+            statement,
+            room: None,
+            outputs: revisions.clone(),
+        },
+        outcome: wire::rooms::DecisionOutcome::Resolved {
+            outputs: vec![wire::rooms::OutputDecision {
+                output: output.clone(),
+                verdict: wire::rooms::OutputVerdict::Accepted,
+                comment: Some("Keep the output small and machine-readable.".to_owned()),
+            }],
+            comment: Some("Accepted for the deterministic history proof.".to_owned()),
+        },
+    };
+    let mut decided = JournalWrite::new(
+        Actor::Principal(uuid(DEMO_PRINCIPAL)),
+        format!("task:{design}")
+            .parse()
+            .expect("demo Design origin is valid"),
+        instant("2026-07-11T05:10:40.000000Z"),
+        Producer::CommandDoor,
+    );
+    let decision_fact = decided
+        .fact(
+            wire::rooms::PreparationDecided { decision },
+            FactCause::Root,
+        )
+        .map_err(build_failure)?;
+    let authorization = wire::rooms::ExecutionAuthorization {
+        decision: decision_ref,
+        selected_outputs: vec![output.clone()],
+        output_revisions: revisions,
+    };
+    activate_demo_output(&mut decided, authorization, output, decision_fact)?;
+    journal.apply(decided).map_err(commit_failure)?;
     Ok(())
 }
 
-pub(super) fn activate_demo_output(
+fn activate_demo_output(
     decided: &mut JournalWrite,
     authorization: wire::rooms::ExecutionAuthorization,
     output: &wire::TaskStamp,

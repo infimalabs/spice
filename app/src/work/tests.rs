@@ -65,6 +65,7 @@ pub(crate) fn task(value: i64, topic: &str) -> BoardTask {
         related: Vec::new(),
         explicit_release: false,
         design_cycle: wire::rooms::DesignCycleFacts::default(),
+        design_proposal: None,
         collapse_reason: None,
         controlled: Vec::new(),
         claim_context: None,
@@ -354,6 +355,7 @@ fn a_design_depends_on_the_outputs_it_released_while_gated_outputs_stay_its_depe
     let output = |value: i64, released: bool| {
         let mut row = task(value, "/alpha/work");
         row.statement.body.preparation = Some(wire::TaskPreparation {
+            filing_required: false,
             parent: stamp(1),
             controller: stamp(1),
             construction: stamp(value),

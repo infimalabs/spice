@@ -1333,6 +1333,15 @@ impl TaskFacts {
             .facts(&statement.born, &statement.term)
     }
 
+    /// Exact statement and outputs submitted by this Design's undecided pass.
+    #[must_use]
+    pub fn design_proposal(
+        &self,
+        task: &journal::crossing::TaskStamp,
+    ) -> Option<&journal::crossing::rooms::SubmittedPass> {
+        self.indexes.design_cycles.proposal(task)
+    }
+
     /// The reason the operator's collapse of Design `task` recorded.
     #[must_use]
     pub fn collapse_reason(&self, task: &journal::crossing::TaskStamp) -> Option<&str> {

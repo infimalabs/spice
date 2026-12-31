@@ -292,13 +292,10 @@ pub struct WorkflowHead {
     pub status: WorkflowStatus,
     /// Wakeable deferral deadline.
     pub deferral: Option<Instant>,
-    /// Whether the author handed this draft off for triage.
+    /// Whether the author filed this Draft for triage or planning.
     ///
-    /// The draft phase's one sub-state: set once by the author's hand-off
-    /// (`task file`, or creation without `--draft`) when construction cannot
-    /// yet advance; never cleared; never set on a controlled draft; irrelevant
-    /// once the workflow leaves draft. It is no activation authority: a triage
-    /// holder leaves draft only through the phase-zero validator.
+    /// Filing cannot activate a controlled Draft. For other Drafts it can
+    /// make them available to triage; phase zero still validates the advance.
     pub submitted: bool,
     /// Durable task mutation generation.
     ///

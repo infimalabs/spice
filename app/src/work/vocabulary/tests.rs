@@ -131,6 +131,7 @@ fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
     let deciding_again = design(5, "/phase/design");
     let mut released = task(6, "/phase/output");
     released.statement.body.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: stamp(5),
         controller: stamp(5),
         construction: stamp(6),
@@ -203,6 +204,7 @@ fn a_track_marks_exactly_its_current_step_and_lineage_reads_apart_from_prerequis
     let releasing = design(2, "/track/design");
     let mut output = task(3, "/track/output");
     output.statement.body.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: stamp(2),
         controller: stamp(2),
         construction: stamp(3),

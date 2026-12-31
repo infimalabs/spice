@@ -364,15 +364,21 @@ fn DraftEditor(props: &EditorProps) -> Html {
         true,
     );
     let fields = form.borrow();
-    let controlled = props.row.statement.body.preparation.is_some();
-    let guidance = if controlled {
-        "Controlled by the linked Plan or Design. Save revises its statement; it leaves Draft only through that controller's decision or Plan completion."
+    let preparation = props.row.statement.body.preparation.as_ref();
+    let controlled = preparation.is_some();
+    let parked = preparation.is_some_and(|scope| scope.is_parked(&props.row.workflow.body));
+    let guidance = if parked {
+        "Saved under a Plan or Design. File Candidate includes this Draft in the parent’s next submission without activating it."
+    } else if controlled {
+        "Filed under a Plan or Design. Save revises its statement; only the parent can release it."
     } else {
-        "Private to the operator and its origin thread. Save revises it; Create files it as ordinary work under current policy, or, when something it needs is missing, submits it for triage, after which it can no longer be edited here."
+        "Private to the operator and its origin thread. Save revises it; Create files it as ordinary work under current policy, or submits it for triage when something is missing."
     };
-    let create = (!controlled).then(|| {
+    let create = (!controlled || parked).then(|| {
         html! {
-            <button type="submit" class="app-compact-control" value={FILE_SUBMITTER} disabled={!props.files}>{"Create"}</button>
+            <button type="submit" class="app-compact-control" value={FILE_SUBMITTER} disabled={!props.files}>
+                {if parked { "File Candidate" } else { "Create" }}
+            </button>
         }
     });
     html! {
@@ -448,7 +454,12 @@ fn send_filing(
 ) {
     let results = controls.results.clone();
     let landed = Callback::from(move |answer: TaskAnswer| {
-        if answer.status == "submitted" {
+        if answer.status == "candidate" {
+            results.settled(format!(
+                "Filed Draft {} as a planning candidate.",
+                answer.task
+            ));
+        } else if answer.status == "submitted" {
             results.settled(format!("Submitted Draft {} for triage.", answer.task));
         } else {
             results.settled(format!("Created {}.", answer.task));
@@ -552,7 +563,7 @@ fn editor_submit(
 /// phase-zero validation leaves them at the Draft index.
 fn editable_draft(task: &BoardTask) -> bool {
     task.workflow.body.is_draft()
-        && !task.workflow.body.is_submitted_draft()
+        && (!task.workflow.body.is_submitted_draft() || task.statement.body.preparation.is_some())
         && task.workflow.body.status.is_pending()
         && task.active_claims().next().is_none()
 }

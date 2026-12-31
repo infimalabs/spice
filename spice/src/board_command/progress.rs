@@ -153,7 +153,7 @@ pub(super) fn task_done(
     if shared_round(entry) {
         return task_done_shared(bus, command, done, repository, &snapshot, entry, operation);
     }
-    let (at, lane, transition, placement) = match done_transition(
+    let (at, lane, transition, placement, _) = match done_transition(
         bus,
         &snapshot,
         entry,
@@ -194,6 +194,7 @@ pub(super) fn task_done(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
+    guard_planning_completion(&snapshot, entry, &mut write);
     let answer = match append_done(
         &mut write,
         command,
@@ -317,14 +318,13 @@ fn done_transition(
     if disposition.is_none()
         && wire::intent::is_open_design(entry.statement().intent, entry.workflow())
     {
-        if entry.round_satisfied(Some(command.actor())) {
-            require_term(snapshot, command, entry.born())?;
-            let observed = bus
-                .task_snapshot()
-                .map_err(|error| store_fault("task::heads-unreadable", error.to_string()))?;
-            preparation::require_question_coverage(&observed, entry.born())?;
-            preparation::require_pass_outcome(&observed, entry.born(), command.actor())?;
-        }
+        let pass = entry
+            .round_satisfied(Some(command.actor()))
+            .then(|| {
+                require_term(snapshot, command, entry.born())?;
+                preparation::prepare_pass(bus, entry.born(), command.actor())
+            })
+            .transpose()?;
         let transition = board::Transition::after_round(entry, at, false).map_err(|error| {
             refusal(
                 "task::phase-refused",
@@ -332,7 +332,7 @@ fn done_transition(
                 "complete only the currently held workflow phase",
             )
         })?;
-        return Ok((at, active.lane(), transition, None));
+        return Ok((at, active.lane(), transition, None, pass));
     }
     if entry.workflow().phase.as_str() == "review" {
         return Err(refusal(
@@ -383,7 +383,7 @@ fn done_transition(
     } else {
         None
     };
-    Ok((at, active.lane(), transition, placement))
+    Ok((at, active.lane(), transition, placement, None))
 }
 
 type DoneTransition = (
@@ -391,7 +391,18 @@ type DoneTransition = (
     wire::CanonicalUuid,
     board::Transition,
     Option<placement::ClosePlacement>,
+    Option<preparation::PassCheckout>,
 );
+
+fn guard_planning_completion(
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+    write: &mut JournalWrite,
+) {
+    if entry.workflow().phase == wire::Phase::Plan {
+        guard_task_projection(write, snapshot.answer.task_barrier.clone());
+    }
+}
 
 /// Refuse completing any phase of a task whose statement stands under a taste
 /// hold, naming each match and the rewording that clears it.
@@ -490,17 +501,10 @@ fn admit_disposition(
             "record a no-construction disposition only when completing a Plan's own plan phase",
         ));
     }
+    planning::require_ready_candidates(plan, snapshot.answer.tasks.iter())?;
     // Work the Plan constructed, or linked accepted output that answers its
     // need, contradicts a claim that no work is warranted.
-    let constructed = snapshot.answer.tasks.iter().find(|task| {
-        task.workflow.body.status.is_pending()
-            && task
-                .statement
-                .body
-                .preparation
-                .as_ref()
-                .is_some_and(|preparation| preparation.parent == *plan)
-    });
+    let constructed = planning::pending_child(plan, snapshot.answer.tasks.iter());
     let linked = planning::plan_outputs(plan, snapshot.answer.tasks.iter());
     if let Some(output) = constructed.or(linked.first().copied()) {
         return Err(refusal(
@@ -583,20 +587,81 @@ fn append_done(
     entry: &Entry,
     completion: Completion<'_>,
 ) -> Result<wire::intent::TaskAnswer, Outcome<CommandAnswer>> {
-    let Completion {
-        transition,
-        at,
-        published,
-        source,
-        next,
-        parked,
-        carried,
-        ownership,
-        placement,
-    } = completion;
-    let status = transition.next().status.as_str().to_owned();
-    let terminal_status = completion_status(transition.next());
-    let completed = write
+    let transition = completion.transition;
+    let completed = append_done_fact(write, entry, done, &completion)?;
+    completion
+        .placement
+        .map(|placement| placement.append(write, completed))
+        .transpose()?;
+    let workflow_fact = append_completed_workflow(write, entry, transition, completed)?;
+    let claim = if completion.carried {
+        // The new phase's claim ends the previous one at its win.
+        let held = entry
+            .claim_of(command.actor())
+            .expect("Active proof requires a claim head")
+            .claim()
+            .clone();
+        let (expiry, maximum) = claim_lease(completion.at)?;
+        let won = mint_claim(
+            write,
+            board::allocate::Mint {
+                task: entry.born(),
+                actor: command.actor(),
+                workflow: transition.next(),
+                topic: entry.topic(),
+                lane: held.lane,
+                occupant: held.occupant,
+                epoch: command.epoch(),
+                at: completion.at,
+                expiry,
+                maximum,
+                git: completion.published,
+                recovery: None,
+                recovered_capture: None,
+                source: completion.source,
+                cause: Some(workflow_fact),
+            },
+        )?;
+        write.claim_head(entry.born().clone(), won, move |fact| ClaimHead {
+            fact,
+            disposition: ClaimDisposition::Freed,
+            ..held
+        });
+        Some(Box::new(carried_claim_answer(
+            entry,
+            command.actor(),
+            &transition.next().phase,
+            Some(completion.ownership.clone()),
+        )))
+    } else {
+        free_claim(write, entry, command.actor(), completed, completion.parked)?;
+        None
+    };
+    Ok(wire::intent::TaskAnswer {
+        diagnostic: None,
+        duplicates: Vec::new(),
+        duplicates_omitted: 0,
+        placement: None,
+        created: Default::default(),
+        taste: None,
+        completion_contract: None,
+        task: entry.statement().handle(transition.next().phase),
+        ownership: Some(completion.ownership),
+        status: transition.next().status.as_str().to_owned(),
+        completion: None,
+        claim,
+        closed: Vec::new(),
+        next: completion.next,
+    })
+}
+
+fn append_done_fact(
+    write: &mut JournalWrite,
+    entry: &Entry,
+    done: &TaskDone,
+    completion: &Completion<'_>,
+) -> Result<PendingFact, Outcome<CommandAnswer>> {
+    write
         .fact(
             body::TaskDone {
                 task: entry.born().clone(),
@@ -605,19 +670,24 @@ fn append_done(
                     operation: done
                         .operation
                         .expect("live task completion requires an operation"),
-                    status: terminal_status,
-                    next: next.clone(),
+                    status: completion_status(completion.transition.next()),
+                    next: completion.next.clone(),
                 }),
-                git: published.clone(),
-                source: source.clone(),
+                git: completion.published.clone(),
+                source: completion.source.clone(),
                 disposition: done.disposition.clone(),
             },
             FactCause::Root,
         )
-        .map_err(|error| store_fault("task::done-build", error.to_string()))?;
-    placement
-        .map(|placement| placement.append(write, completed))
-        .transpose()?;
+        .map_err(|error| store_fault("task::done-build", error.to_string()))
+}
+
+fn append_completed_workflow(
+    write: &mut JournalWrite,
+    entry: &Entry,
+    transition: &board::Transition,
+    completed: PendingFact,
+) -> Result<PendingFact, Outcome<CommandAnswer>> {
     let workflow_fact = match transition.kind() {
         board::TransitionKind::Advance { to, .. } => write
             .fact(
@@ -633,69 +703,7 @@ fn append_done(
     };
     let workflow = transition.next().clone();
     write.workflow_head(entry.born().clone(), workflow_fact, move |_| workflow);
-    let claim = if carried {
-        // Mint the completing lane's claim on the phase just entered, in place
-        // of the claim it held, with the ordinary lease and the boundaries the
-        // completion recorded, as a consequence of the phase fact. The held
-        // claim ends freed under the new win, so the task retains it as ended
-        // since that win.
-        let held = entry
-            .claim_of(command.actor())
-            .expect("Active proof requires a claim head")
-            .claim()
-            .clone();
-        let (expiry, maximum) = claim_lease(at)?;
-        let won = mint_claim(
-            write,
-            board::allocate::Mint {
-                task: entry.born(),
-                actor: command.actor(),
-                workflow: transition.next(),
-                topic: entry.topic(),
-                lane: held.lane,
-                occupant: held.occupant,
-                epoch: command.epoch(),
-                at,
-                expiry,
-                maximum,
-                git: published,
-                recovery: None,
-                recovered_capture: None,
-                source,
-                cause: Some(workflow_fact),
-            },
-        )?;
-        write.claim_head(entry.born().clone(), won, move |fact| ClaimHead {
-            fact,
-            disposition: ClaimDisposition::Freed,
-            ..held
-        });
-        Some(Box::new(carried_claim_answer(
-            entry,
-            command.actor(),
-            &transition.next().phase,
-            Some(ownership.clone()),
-        )))
-    } else {
-        free_claim(write, entry, command.actor(), completed, parked)?;
-        None
-    };
-    Ok(wire::intent::TaskAnswer {
-        diagnostic: None,
-        duplicates: Vec::new(),
-        duplicates_omitted: 0,
-        placement: None,
-        created: Default::default(),
-        taste: None,
-        completion_contract: None,
-        task: entry.statement().handle(transition.next().phase),
-        ownership: Some(ownership),
-        status,
-        completion: None,
-        claim,
-        closed: Vec::new(),
-        next,
-    })
+    Ok(workflow_fact)
 }
 
 /// The completion status a workflow entering `next` records.

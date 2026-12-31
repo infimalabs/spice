@@ -260,6 +260,7 @@ fn accountable_owner_partitions_design_planning_from_team_execution() {
     let design_born = stamp(1);
     let plan_born = stamp(3);
     let preparation = |controller: wire::TaskStamp, construction| wire::TaskPreparation {
+        filing_required: false,
         parent: controller.clone(),
         controller,
         construction: stamp(construction),
@@ -294,6 +295,7 @@ fn accountable_owner_partitions_design_planning_from_team_execution() {
     let mut execution = task(4, "/app/execute");
     execution.creator_team = Some(executor);
     execution.statement.body.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: plan_born,
         controller: design_born.clone(),
         construction: stamp(4),
@@ -373,6 +375,7 @@ fn accountable_owner_partitions_design_planning_from_team_execution() {
 fn opportunistic_design_owns_its_complete_plan_subtree() {
     let root_born = stamp(1);
     let preparation = |parent: wire::TaskStamp, construction| wire::TaskPreparation {
+        filing_required: false,
         parent,
         controller: root_born.clone(),
         construction: stamp(construction),

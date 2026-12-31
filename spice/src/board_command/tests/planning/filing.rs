@@ -1,0 +1,157 @@
+use super::*;
+
+pub(super) fn candidate(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    plan: &TaskHandle,
+    title: &str,
+    draft: bool,
+    term: &[&str],
+) -> TaskHandle {
+    let current = board(bus, epoch, Actor::TEST_PRINCIPAL);
+    let parent = at(&current, plan);
+    let CommandAnswer::Task(answer) = assert_committed(issue(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence { task: stamp(title) },
+            statement_witness(parent),
+            workflow_witness(parent),
+        ],
+        &TaskAdd {
+            origin: Some(fixture_origin()),
+            preparation: Some(plan.clone()),
+            topic: Some("/board/test".parse().unwrap()),
+            draft,
+            term: term.iter().map(|term| (*term).to_owned()).collect(),
+            ..adding(title, "Offer one way to implement this Plan.")
+        },
+    )) else {
+        panic!("creation returns the candidate Draft")
+    };
+    answer.task
+}
+
+#[test]
+fn parked_work_neither_earns_credit_nor_contradicts_no_work() {
+    let (root, bus, epoch, seats) = fixture("plan-parked-no-work", 2);
+    let plan = add_planning(
+        &bus,
+        epoch,
+        "Assess whether work is needed",
+        wire::TaskIntent::Plan,
+        None,
+    );
+    let parked = candidate(
+        &bus,
+        epoch,
+        &plan,
+        "Optional adjustment",
+        true,
+        &["The adjustment is verified"],
+    );
+    let outcome = done(&bus, epoch, &seats[0], &plan);
+    assert!(
+        matches!(outcome, Outcome::Refusal(refusal) if refusal.reason() == "task::plan-output-missing")
+    );
+    assert_committed(dispose(
+        &bus,
+        epoch,
+        &seats[0],
+        &plan,
+        body::PlanDisposition::NoWork {},
+        None,
+    ));
+    claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &plan);
+    record_clean(
+        &bus,
+        epoch,
+        &seats[1],
+        &plan,
+        "The covered need requires no execution.",
+    );
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&current, &plan).workflow.body.concluded_positively());
+    assert!(at(&current, &parked).workflow.body.is_draft());
+    clean(&root, bus);
+}
+
+#[test]
+fn review_releases_filed_work_only_and_names_an_incomplete_candidate() {
+    let (root, bus, epoch, seats) = fixture("plan-filed-work", 2);
+    let plan = add_planning(
+        &bus,
+        epoch,
+        "Plan a verified change",
+        wire::TaskIntent::Plan,
+        None,
+    );
+    let parked = candidate(
+        &bus,
+        epoch,
+        &plan,
+        "Other design direction",
+        true,
+        &["The direction is verified"],
+    );
+    let selected = candidate(
+        &bus,
+        epoch,
+        &plan,
+        "Chosen implementation",
+        false,
+        &["The output is verified"],
+    );
+    let incomplete = candidate(
+        &bus,
+        epoch,
+        &plan,
+        "Implementation without checks",
+        true,
+        &[],
+    );
+    let holder = Actor::Lane(seats[0].lane);
+    claim_task(&bus, epoch, &seats[0], &holder, &plan);
+    assert_committed(super::super::draft_filing::file_as(
+        &bus,
+        epoch,
+        &incomplete,
+        holder,
+    ));
+    let Outcome::Refusal(refusal) = complete(&bus, epoch, &seats[0], &plan) else {
+        panic!("the incomplete sibling must be diagnosed even beside a valid candidate");
+    };
+    assert_eq!(refusal.reason(), "task::plan-candidate-incomplete");
+    assert_eq!(
+        refusal
+            .diagnostic()
+            .and_then(wire::RefusalDiagnostic::observed),
+        Some(incomplete.as_str())
+    );
+    assert_committed(super::super::edit::correct(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        &TaskEdit {
+            term: Some(vec!["The failure path is verified".to_owned()]),
+            ..only(&incomplete)
+        },
+    ));
+    assert_committed(complete(&bus, epoch, &seats[0], &plan));
+    claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &plan);
+    record_clean(
+        &bus,
+        epoch,
+        &seats[1],
+        &plan,
+        "Both filed candidates can execute.",
+    );
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&current, &selected).workflow.body.is_activated());
+    assert!(at(&current, &incomplete).workflow.body.is_activated());
+    let saved = &at(&current, &parked).workflow.body;
+    assert!(saved.is_draft() && saved.status.is_pending());
+    clean(&root, bus);
+}

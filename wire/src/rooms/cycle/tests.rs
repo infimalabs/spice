@@ -198,6 +198,7 @@ fn round_completed(phase: &str) -> AnyFact {
         status: TaskCompletionStatus::Pending,
         next: None,
         disposition: None,
+        proposal: None,
     })
 }
 
@@ -430,6 +431,7 @@ fn added(subject: i64, intent: Option<crate::TaskIntent>, report: bool) -> AnyFa
         depends: Vec::new(),
         intent,
         preparation: report.then(|| TaskPreparation {
+            filing_required: false,
             parent: design(),
             controller: design(),
             construction: task(subject),
@@ -767,6 +769,7 @@ fn plan_constructed_work_settles_into_its_controlling_design() {
     journal.fold(&any(OutputControlled {
         output: task(OUTPUT),
         preparation: TaskPreparation {
+            filing_required: false,
             parent: task(OTHER),
             controller: design(),
             construction: task(OUTPUT),

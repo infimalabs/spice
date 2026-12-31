@@ -72,6 +72,14 @@ pub(super) fn accepted_transition(
     }
 
     if entry.is_draft() {
+        if entry
+            .statement()
+            .preparation
+            .as_ref()
+            .is_some_and(|preparation| !preparation.is_parked(entry.workflow()))
+        {
+            return NextTransition::Inert;
+        }
         return NextTransition::File;
     }
 

@@ -44,6 +44,16 @@ pub struct DecisionBasis {
     pub outputs: Vec<OutputRevision>,
 }
 
+/// The immutable statement and candidate revisions submitted by final done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmittedPass {
+    /// Design statement ending research.
+    pub statement: Seq,
+    /// Exact direct candidates; empty is an explicit no-output submission.
+    pub outputs: Vec<OutputRevision>,
+}
+
 /// Exact operator disposition of one completed Design pass.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

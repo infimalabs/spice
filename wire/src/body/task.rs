@@ -350,6 +350,14 @@ pub struct TaskRoundCompleted {
         deserialize_with = "crate::optional::present"
     )]
     pub disposition: Option<PlanDisposition>,
+    /// A Design's candidates at its validated final arrival. Absent on
+    /// ordinary rounds and on older passes recorded before candidate filing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub proposal: Option<crate::rooms::SubmittedPass>,
 }
 
 /// Why a Plan completed its plan phase without constructing work.

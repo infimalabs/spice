@@ -501,30 +501,27 @@ fn create_task(
             );
         }
     }
-    if let Err(outcome) =
-        planning::admit_preparation(&snapshot, command, add, &mut prepared.statement)
-    {
+    if let Err(outcome) = planning::admit_preparation(
+        &snapshot,
+        command,
+        add,
+        &mut prepared.statement,
+        &mut prepared.workflow,
+    ) {
         return outcome;
     }
     let duplicates = match duplicate::screen(bus, command, &prepared.statement, &add.related) {
         Ok(screen) => screen,
         Err(outcome) => return outcome,
     };
-    let draft = add.draft || prepared.statement.preparation.is_some();
-    if draft && add.claim {
-        return refusal(
-            "task::draft-claim-refused",
-            None,
-            "construct controlled drafts without claiming them",
-        );
-    }
+    let draft = match planning::creation_stays_draft(add, &prepared.statement) {
+        Ok(draft) => draft,
+        Err(outcome) => return outcome,
+    };
     match prepared.activate(&snapshot, command, repository, draft, placement, &[]) {
         Ok(witnesses) => dependency_witnesses.extend(witnesses),
         Err(outcome) => return outcome,
     }
-    // Only an advanced row can be claimed, so a claiming creation that would
-    // rest in draft refuses whole rather than committing unclaimed work its
-    // author believes it holds.
     if add.claim && !prepared.advances() {
         return refusal(
             "task::claim-unadvanced",
@@ -709,6 +706,7 @@ where
     expected.extend(dependency_witnesses);
     guard(&mut write, expected);
     prepared.guard(&mut write);
+    planning::guard_candidate_creation(snapshot, &post, &mut write);
     duplicates.guard(&mut write);
     if let Some(claim) = &added_claim {
         claim.guard(&mut write, snapshot, command);
@@ -1226,8 +1224,7 @@ pub(super) fn task_depends_with(
         }
     };
     if !depends.remove
-        && let Err(outcome) =
-            planning::refuse_disposed_construction(&snapshot, post.statement(), &[])
+        && let Err(outcome) = planning::refuse_live_construction(&snapshot, &post)
     {
         return outcome;
     }

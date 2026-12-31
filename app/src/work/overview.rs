@@ -516,6 +516,7 @@ mod tests {
         let design = design(1, "/design");
         let mut output = task(2, "/output");
         output.statement.body.preparation = Some(wire::TaskPreparation {
+            filing_required: false,
             parent: stamp(1),
             controller: stamp(1),
             construction: stamp(2),

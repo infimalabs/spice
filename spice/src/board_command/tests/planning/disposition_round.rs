@@ -176,6 +176,7 @@ fn append_legacy_barrier(bus: &Bus, epoch: CanonicalUuid, plan: &TaskHandle) {
                 status: body::TaskCompletionStatus::Pending,
                 next: None,
                 disposition: Some(body::PlanDisposition::NoWork {}),
+                proposal: None,
             },
             FactCause::Pending(targeted),
         )

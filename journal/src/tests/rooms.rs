@@ -284,6 +284,7 @@ fn ingest(
 
 fn prepared_by(controller: &TaskStamp) -> TaskPreparation {
     TaskPreparation {
+        filing_required: false,
         parent: controller.clone(),
         controller: controller.clone(),
         construction: controller.clone(),
