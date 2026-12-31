@@ -149,6 +149,16 @@ fn the_operator_alone_concludes_an_unheld_open_design() {
     assert!(matches!(raced, Outcome::Refusal(_)), "{raced:?}");
     assert!(workflow(&bus, epoch, &design).status.is_pending());
 
+    capture_for(&bus, epoch, &seats[0], &design);
+    post_observation(
+        &bus,
+        epoch,
+        lane,
+        &design,
+        "The purpose was already delivered.",
+    );
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+
     let answer = assert_committed(conclude(
         &bus,
         epoch,
