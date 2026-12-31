@@ -4,6 +4,91 @@ use super::*;
 use crate::board_command::tests::completion_target::set_target;
 
 #[test]
+fn a_surviving_researcher_can_submit_their_existing_empty_pass_rationale() {
+    for departure in ["arrive", "free", "lapse"] {
+        let (root, bus, epoch, seats) = fixture("shared-design-evidence", 2);
+        let design = add_controller(&bus, epoch, "Shared Design", wire::TaskIntent::Design, None);
+        capture_design(&bus, epoch, &seats[0], &design);
+        let researcher = Actor::Lane(seats[1].lane);
+        let joining = board(&bus, epoch, researcher.clone());
+        let (kind, expected, body) =
+            crate::board_command::direct_join_request(&joining, design.clone())
+                .expect("second researcher can join");
+        assert_committed(issue(
+            &bus,
+            epoch,
+            researcher.clone(),
+            kind,
+            expected,
+            &body,
+        ));
+        cover_questions(&bus, epoch, &seats[1], &design);
+        post_observation(
+            &bus,
+            epoch,
+            researcher.clone(),
+            &design,
+            "Existing work delivers the purpose; nothing else is needed.",
+        );
+        match departure {
+            "arrive" => {
+                assert_committed(complete_share(&bus, epoch, &seats[0], &design));
+            }
+            "free" => {
+                free_active(&bus, epoch, &Actor::Lane(seats[0].lane), &seats[0], &design);
+            }
+            _ => lapse_claim(&bus, epoch, &seats[0], &design),
+        }
+        let board_before = board(&bus, epoch, researcher.clone());
+        let held = at(&board_before, &design);
+        assert!(held.held_by(&researcher).is_some());
+        assert_eq!(held.design_cycle.horizon, None, "{departure}");
+        assert_committed(complete_share(&bus, epoch, &seats[1], &design));
+        let submitted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        let pass = &at(&submitted, &design).design_cycle;
+        assert!(
+            pass.pass.is_some(),
+            "{departure} permits a final submission"
+        );
+        assert_eq!(pass.opened, None, "{departure} did not move its opening");
+        clean(&root, bus);
+    }
+}
+
+#[test]
+fn replay_distinguishes_filling_a_design_seat_from_a_full_steal() {
+    use super::super::room::design_standing::win_named;
+
+    for full in [false, true] {
+        let (root, bus, epoch, seats) = fixture("design-steal-boundary", 3);
+        let design = add_controller(&bus, epoch, "Staged Design", wire::TaskIntent::Design, None);
+        assert_committed(set_target(
+            &bus,
+            epoch,
+            &Actor::TEST_PRINCIPAL,
+            &design,
+            ("design", 2),
+        ));
+        capture_design(&bus, epoch, &seats[0], &design);
+        assert_committed(win_named(&bus, epoch, &seats[1], &design, "steal"));
+        if full {
+            assert_committed(win_named(&bus, epoch, &seats[2], &design, "steal"));
+        }
+        bus.shutdown().expect("fixture bus stops");
+        let journal =
+            journal::Journal::open(root.join("authority.sqlite3")).expect("fixture opens again");
+        let bus = Bus::start(journal).expect("fixture replays retained claims");
+        let departing = &seats[if full { 2 } else { 1 }];
+        lapse_claim(&bus, epoch, departing, &design);
+        let held = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_eq!(at(&held, &design).design_cycle.horizon, None);
+        free_active(&bus, epoch, &Actor::Lane(seats[0].lane), &seats[0], &design);
+        assert_conclusion_refused(&bus, epoch, &design, "last holder left after a steal");
+        clean(&root, bus);
+    }
+}
+
+#[test]
 fn only_a_validated_arrival_submits_after_design_staffing_interruptions() {
     for event in ["free", "lapse", "retarget", "retarget while held", "defer"] {
         let (root, bus, epoch, seats) = fixture("design-interrupted-pass", 3);

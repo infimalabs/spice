@@ -301,8 +301,8 @@ owns each rule summarized here.
      Design so its holder can investigate every remaining question and record
      item-specific, source-backed findings before `task done`. Research
      readiness does not imply full question coverage. The final arrival
-     completes the pass; freeing or lapsing instead abandons it, and the
-     cycle shows that the last pass ended without a decision owed.
+     completes the pass. Until the last holder leaves, another holder’s
+     arrival, free, or lapse does not reset the pass’s research evidence.
   3. **Awaiting decision**: the operator decides the completed pass from the
      Design's controlled work with `task decide`. It releases accepted outputs
      and closes rejected ones. With none offered the operator can finish or

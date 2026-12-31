@@ -438,7 +438,7 @@ fn advance_facts(
         if let Some(horizon) = page.continuation.or(page.horizon) {
             build.facts = build
                 .facts
-                .append_selected(page.rows, horizon)
+                .append_selected(read, page.rows, horizon)
                 .map_err(BusReadError::Head)?;
         }
         if page.continuation.is_none() {

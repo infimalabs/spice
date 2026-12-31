@@ -388,13 +388,17 @@ struct Indexes {
 }
 
 impl Indexes {
-    fn advanced(&self, rows: &[journal::crossing::Envelope<journal::crossing::AnyFact>]) -> Self {
+    fn advanced(
+        &self,
+        read: &journal::JournalRead<'_>,
+        rows: &[journal::crossing::Envelope<journal::crossing::AnyFact>],
+    ) -> Result<Self, GuardError> {
         let mut next = self.clone();
         for row in rows {
             next.observe_publication(row);
-            next.observe(row);
+            next.observe(read, row)?;
         }
-        next
+        Ok(next)
     }
 
     fn observe_publication(
@@ -430,12 +434,17 @@ impl Indexes {
         }
     }
 
-    fn observe(&mut self, row: &journal::crossing::Envelope<journal::crossing::AnyFact>) {
+    fn observe(
+        &mut self,
+        read: &journal::JournalRead<'_>,
+        row: &journal::crossing::Envelope<journal::crossing::AnyFact>,
+    ) -> Result<(), GuardError> {
         use journal::crossing::FactKind;
 
         let kind = row.fact.kind();
         if journal::crossing::rooms::DesignCycles::observes(&row.fact) {
-            Arc::make_mut(&mut self.design_cycles).observe(row);
+            Arc::make_mut(&mut self.design_cycles)
+                .observe(row, |actor| read.displacing_claim_win(row.seq, actor))?;
         }
         match kind {
             FactKind::LaneSessionDeclared
@@ -473,6 +482,7 @@ impl Indexes {
                 }
             }
         }
+        Ok(())
     }
 
     fn observe_lane(&mut self, row: &journal::crossing::Envelope<journal::crossing::AnyFact>) {
@@ -796,6 +806,7 @@ struct TaskFactChunk {
 impl TaskFacts {
     fn append_selected(
         &self,
+        read: &journal::JournalRead<'_>,
         rows: Vec<journal::crossing::Envelope<journal::crossing::AnyFact>>,
         horizon: journal::crossing::Seq,
     ) -> Result<Self, GuardError> {
@@ -813,7 +824,7 @@ impl TaskFacts {
             )));
         }
         let added = rows.len();
-        let indexes = Arc::new(self.indexes.advanced(&rows));
+        let indexes = Arc::new(self.indexes.advanced(read, &rows)?);
         Ok(Self {
             tail: if rows.is_empty() {
                 self.tail.clone()
