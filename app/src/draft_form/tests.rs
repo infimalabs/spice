@@ -142,6 +142,39 @@ fn only_a_landed_save_adopts_the_admitted_spelling_of_what_it_sent() {
 }
 
 #[test]
+fn handoff_requires_admitted_fields_and_context() {
+    let row = draft(1);
+    let admitted = [image("saved.png")];
+    let context = |text, media: &[Media]| prepare_context(composed(text, media)).unwrap();
+    let saved = context("Before", &admitted);
+    let mut form = DraftForm::open(&row);
+    assert!(form.matches_admitted(&saved, &admitted));
+
+    for (field, value) in [
+        (DraftField::Title, "Revised title"),
+        (DraftField::Pitch, "A different pitch."),
+        (DraftField::Intent, "plan"),
+    ] {
+        let mut changed = form.clone();
+        changed.edit(field, value.to_owned());
+        assert!(!changed.matches_admitted(&saved, &admitted));
+    }
+    let edited = context("After editing", &admitted);
+    assert!(!form.matches_admitted(&edited, &admitted));
+    assert!(!form.matches_admitted(&context("Before", &[]), &admitted));
+
+    form.edit(DraftField::Title, "Revised title".to_owned());
+    form.saved(form.fields().clone());
+    assert!(!form.matches_admitted(&edited, &admitted));
+    let updated = revised(&row, 5, |row| {
+        row.presentation_title = "Revised title".to_owned();
+        row.statement.body.description = Some("After editing".to_owned());
+    });
+    form.refresh(&updated);
+    assert!(form.matches_admitted(&edited, &admitted));
+}
+
+#[test]
 fn another_task_reopens_the_form_on_its_own_latest_content() {
     let first = draft(1);
     let second = draft(2);

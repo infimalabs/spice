@@ -255,6 +255,19 @@ impl DraftForm {
         self.basis = row.clone();
     }
 
+    /// A handoff witnesses the saved row, never the editor's unsaved changes.
+    pub(crate) fn matches_admitted(&self, context: &PreparedSubmission, media: &[Media]) -> bool {
+        let statement = &self.basis.statement.body;
+        self.fields.title.trim() == self.basis.presentation_title.trim()
+            && self.fields.pitch.trim() == statement.pitch.trim()
+            && self
+                .fields
+                .intent()
+                .is_ok_and(|intent| intent == statement.intent)
+            && context.message.trim() == statement.description.as_deref().unwrap_or_default().trim()
+            && context.attachments == media
+    }
+
     /// The Save of everything that differs from what the Draft holds, in the
     /// order it is sent: the fields that moved from the basis, witnessing the
     /// basis revision, then the prepared image set when it differs from the

@@ -163,7 +163,7 @@ fn default_main(
                 render.draft_controls,
                 render.sender,
                 board_row,
-                &answer.media,
+                answer,
             )}
             <section class="work-room" data-task-room={room.to_string()}>
                 <header class="work-room-heading">

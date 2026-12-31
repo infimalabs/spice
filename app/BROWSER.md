@@ -317,6 +317,10 @@ Exercise [Draft editing](OVERVIEW.md#drafts-and-oops-intake) through creation,
 reopening after reload, and Save with an annotated image in every Kind.
 Verify image artifacts and description in task detail, unchanged-media Save,
 whole-set refusal before creation, and Command- or Control-Enter submission.
+In the saved editor, change a field or the image set and try File Candidate
+or Create without saving. The editor keeps the changes and asks for Save
+Draft. The handoff works only after the saved revision is visible; filing a
+controlled candidate does not activate it.
 
 Every Quote control, on an agent message, a directive hunk, an image, or a
 room post, has a Quote into the main composer companion. It adds the same

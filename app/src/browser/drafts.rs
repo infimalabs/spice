@@ -9,6 +9,7 @@
 //! is the description; its images are the Draft's image artifacts.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use wasm_bindgen::{JsCast, JsValue};
@@ -77,6 +78,8 @@ pub(super) struct Controls {
     /// while its images land, `Waiting` needs the row's heads, and `Sending`
     /// prevents a second hand-off until the board confirms its disposition.
     file_on_arrival: UseStateHandle<Option<AutomaticFiling>>,
+    /// Kept across editor close/reopen until the whole Save settles.
+    saving: Rc<std::cell::RefCell<BTreeSet<TaskStamp>>>,
 }
 
 #[hook]
@@ -85,14 +88,11 @@ pub(super) fn use_controls(composer: UseReducerHandle<ComposerDrafts>) -> Contro
         results: toast::use_toaster(),
         composer,
         file_on_arrival: use_state(|| None),
+        saving: use_mut_ref(BTreeSet::new),
     }
 }
 
 impl Controls {
-    fn send(&self, sender: &SenderHandle, request: DraftRequest, landed: Callback<TaskAnswer>) {
-        self.send_settled(sender, request, landed, Callback::from(|_: bool| {}));
-    }
-
     /// Send one Draft mutation and report both durable settlement and local
     /// admission, so the creator can hold its exact composition in place.
     fn send_settled(
@@ -127,22 +127,31 @@ impl Controls {
         sender: &SenderHandle,
         mut requests: Vec<DraftRequest>,
         landed: Callback<TaskAnswer>,
+        settled: Callback<bool>,
     ) {
-        if requests.is_empty() {
-            return;
-        }
         let first = requests.remove(0);
         if requests.is_empty() {
-            self.send(sender, first, landed);
+            self.send_settled(sender, first, landed, settled);
             return;
         }
         let controls = self.clone();
         let next = sender.clone();
-        self.send(
+        let rest_settled = settled.clone();
+        self.send_settled(
             sender,
             first,
             Callback::from(move |_: TaskAnswer| {
-                controls.send_each(&next, requests.clone(), landed.clone());
+                controls.send_each(
+                    &next,
+                    requests.clone(),
+                    landed.clone(),
+                    rest_settled.clone(),
+                );
+            }),
+            Callback::from(move |accepted: bool| {
+                if !accepted {
+                    settled.emit(false);
+                }
             }),
         );
     }
@@ -266,7 +275,7 @@ pub(super) fn render_editor(
     controls: &Controls,
     sender: &SenderHandle,
     row: &BoardTask,
-    media: &[Media],
+    detail: &wire::intent::TaskDetailAnswer,
 ) -> Html {
     if controls
         .file_on_arrival
@@ -280,7 +289,12 @@ pub(super) fn render_editor(
         <DraftEditor
             key={row.statement.body.born.to_string()}
             row={row.clone()}
-            media={media.to_vec()}
+            media={detail.media.clone()}
+            current={detail.task.statement.position == row.statement.position
+                && runtime.is_some_and(|runtime| matches!(
+                    runtime.task_detail(&row.statement.body.born),
+                    Some(crate::runtime::TaskDetailState::Available(_))
+                ))}
             edits={runtime.is_some_and(|runtime| runtime.offers(CommandKind::TaskEdit))}
             files={runtime.is_some_and(|runtime| runtime.offers(CommandKind::TaskFile))}
             controls={controls.clone()}
@@ -296,6 +310,9 @@ struct EditorProps {
     media: Vec<Media>,
     edits: bool,
     files: bool,
+    /// The admitted image set belongs to the displayed statement, and is
+    /// not being replaced by a pending detail read after a save.
+    current: bool,
     controls: Controls,
     sender: SenderHandle,
 }
@@ -306,6 +323,7 @@ impl PartialEq for EditorProps {
             && self.media == other.media
             && self.edits == other.edits
             && self.files == other.files
+            && self.current == other.current
             && self.controls.composer == other.controls.composer
             && Rc::ptr_eq(&self.sender.queue, &other.sender.queue)
     }
@@ -511,8 +529,8 @@ fn use_context_composer(key: &str, props: &EditorProps, description: &str) {
     });
 }
 
-/// Save sends the fields that moved and, when it changed, the image set;
-/// File files the admitted Draft.
+/// Save persists changes. Both handoff buttons use the same clean-editor gate
+/// before sending the native request against the displayed row.
 fn editor_submit(
     props: &EditorProps,
     key: &str,
@@ -523,39 +541,86 @@ fn editor_submit(
     let sender = props.sender.clone();
     let row = props.row.clone();
     let admitted = props.media.clone();
+    let current_detail = props.current;
     let key = key.to_owned();
     Callback::from(move |event: SubmitEvent| {
         event.prevent_default();
-        if files(&event) {
-            send_filing(&controls, &sender, &row, Callback::from(|_: bool| {}));
+        let results = &controls.results;
+        let task = &row.statement.body.born;
+        if controls.saving.borrow().contains(task) || !current_detail {
+            results.settled("Wait for the saved Draft to refresh.");
             return;
         }
-        let results = controls.results.clone();
-        let current = current_composer_draft(&key, &controls.composer);
-        let requests = prepare_context(current.clone()).and_then(|context| {
-            let media = context.attachments;
-            form.borrow_mut()
-                .edit(DraftField::Description, context.message);
-            form.borrow().save(media, &admitted)
-        });
-        match requests {
-            Ok(requests) => {
-                let sent = form.borrow().fields().clone();
-                let form = form.clone();
-                let (composer, key) = (controls.composer.clone(), key.clone());
-                let landed = Callback::from(move |answer: TaskAnswer| {
-                    form.borrow_mut().saved(sent.clone());
-                    composer.dispatch(ComposerAction::Saved {
-                        lane: key.clone(),
-                        draft: current.clone(),
-                    });
-                    results.settled(format!("Saved Draft {}.", answer.task));
-                });
-                controls.send_each(&sender, requests, landed);
-            }
-            Err(problem) => results.settled(problem),
+        let Some(dom) = submitted_form(&event) else {
+            return;
+        };
+        for (field_kind, name) in [
+            (DraftField::Title, "title"),
+            (DraftField::Pitch, "pitch"),
+            (DraftField::Intent, "intent"),
+        ] {
+            form.borrow_mut().edit(field_kind, field(&dom, name));
         }
+        let context = match prepare_context(current_composer_draft(&key, &controls.composer)) {
+            Ok(context) => context,
+            Err(problem) => {
+                results.settled(problem);
+                return;
+            }
+        };
+        if files(&event) {
+            if form.borrow().matches_admitted(&context, &admitted) {
+                send_filing(&controls, &sender, &row, Callback::from(|_: bool| {}));
+            } else {
+                results.settled("Save Draft before handing off these changes.");
+            }
+            return;
+        }
+        save_editor(&controls, &sender, &form, task, &key, context, &admitted);
     })
+}
+
+fn save_editor(
+    controls: &Controls,
+    sender: &SenderHandle,
+    form: &Rc<std::cell::RefCell<DraftForm>>,
+    task: &TaskStamp,
+    key: &str,
+    context: crate::composer_drafts::PreparedSubmission,
+    admitted: &[Media],
+) {
+    form.borrow_mut()
+        .edit(DraftField::Description, context.message);
+    let requests = form.borrow().save(context.attachments, admitted);
+    let requests = match requests {
+        Ok(requests) => requests,
+        Err(problem) => {
+            controls.results.settled(problem);
+            return;
+        }
+    };
+    let draft = context.snapshot;
+    controls.saving.borrow_mut().insert(task.clone());
+    controls.results.pending("Saving Draft…");
+    let sent = form.borrow().fields().clone();
+    let form = form.clone();
+    let composer = controls.composer.clone();
+    let results = controls.results.clone();
+    let key = key.to_owned();
+    let landed = Callback::from(move |answer: TaskAnswer| {
+        form.borrow_mut().saved(sent.clone());
+        composer.dispatch(ComposerAction::Saved {
+            lane: key.clone(),
+            draft: draft.clone(),
+        });
+        results.settled(format!("Saved Draft {}.", answer.task));
+    });
+    let saving = controls.saving.clone();
+    let task = task.clone();
+    let settled = Callback::from(move |_: bool| {
+        saving.borrow_mut().remove(&task);
+    });
+    controls.send_each(sender, requests, landed, settled);
 }
 
 /// A pending author-held Draft no lane claims. Submitted Drafts have already
