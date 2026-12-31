@@ -68,18 +68,22 @@ fn only_a_validated_arrival_submits_after_design_staffing_interruptions() {
             retarget(1);
         }
 
+        assert_conclusion_refused(&bus, epoch, &design, event);
+
         let resumed = board(&bus, epoch, Actor::TEST_PRINCIPAL);
         let pass = at(&resumed, &design);
         assert!(
             pass.design_cycle.pass.is_none(),
             "{event} never offers a decision"
         );
+        assert!(pass.workflow.body.status.is_pending());
         assert_ne!(
             pass.completion.body.round, round,
             "{event} leaves a free seat"
         );
         assert!(pass.completion.body.arrivals.is_empty());
-        assert!(at(&resumed, &output).workflow.body.is_draft());
+        let draft = &at(&resumed, &output).workflow.body;
+        assert!(draft.is_draft() && draft.status.is_pending());
         assert_eq!(room_head(&bus, &design), room);
         assert_eq!(
             refusal_reason(&decide(
@@ -103,6 +107,27 @@ fn only_a_validated_arrival_submits_after_design_staffing_interruptions() {
         let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
         assert!(at(&released, &output).workflow.body.is_activated());
         clean(&root, bus);
+    }
+}
+
+fn assert_conclusion_refused(bus: &Bus, epoch: CanonicalUuid, design: &TaskHandle, event: &str) {
+    for conclusion in [
+        done_conclusion(),
+        body::DesignConclusion::Collapsed {
+            reason: "the premise failed".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            refusal_reason(&conclude(
+                bus,
+                epoch,
+                Actor::TEST_PRINCIPAL,
+                design,
+                conclusion,
+            )),
+            "task::conclude-pass-interrupted",
+            "{event} cannot authorize direct conclusion"
+        );
     }
 }
 

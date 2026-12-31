@@ -12,7 +12,7 @@
 //! and then the fact names the actor whose claim was overridden and the claim
 //! is freed in the same transaction -- a lane left holding a settled task
 //! would renew its lease against a row nothing can ever advance. A Design is
-//! never concluded over its holder: the holder checkpoints and frees it first.
+//! never concluded over its holder or while its latest pass is interrupted.
 
 use super::*;
 
@@ -116,8 +116,7 @@ impl Settlement<'_> {
             ),
             Self::Conclude(_) => (
                 "task::conclude-claimed",
-                "the holder checkpoints its work and runs `spice task free`; conclude the Design \
-                 once it is unheld",
+                "the holder finishes the research pass with `spice task done` before conclusion",
             ),
         }
     }
@@ -642,6 +641,18 @@ fn admitted_entry<'a>(
         let claim = held.claim();
         let (reason, remedy) = settlement.claimed_refusal();
         return Err(refusal(reason, Some(claim.actor.to_string()), remedy));
+    }
+    if matches!(settlement, Settlement::Conclude(_)) {
+        let pass = entry.design();
+        // A retained decision can have settled a historical staffing completion.
+        if pass.end == Some(wire::rooms::DesignPassEnd::Abandoned) && pass.decision <= pass.horizon
+        {
+            return Err(refusal(
+                "task::conclude-pass-interrupted",
+                Some(entry.handle().to_string()),
+                "resume research and submit the pass with the final `spice task done` arrival",
+            ));
+        }
     }
     Ok(entry)
 }
