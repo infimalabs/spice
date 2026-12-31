@@ -335,7 +335,8 @@ owns each rule summarized here.
   Acceptance advances direct Plans and Designs together without claiming them.
   Siblings can wait on each other in order; prerequisites outside the batch
   must already have left Draft. Release and dependency edits refuse a path
-  that would make selected work wait for a Design that waits for that work.
+  that would make selected work wait for a Design that waits for that work,
+  including through a Draft that still needs that Design to release it.
 
   Returning a pass from the app records the overall return comment and
   every nonempty item comment together in the decision's reason. Item comments
