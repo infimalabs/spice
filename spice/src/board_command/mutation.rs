@@ -1272,7 +1272,7 @@ fn require_dependency_reachability_witnesses(
             "read the complete current prerequisite graph before editing dependencies",
         );
     }
-    Ok(())
+    preparation::wait_graph::require_dependency_additions(&snapshot.entries, entry, statement)
 }
 
 /// The task whose dependencies change. A draft may name another draft, which
@@ -1326,6 +1326,9 @@ fn commit_dependency_edit(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
+    if statement.dependencies.len() > entry.statement().dependencies.len() {
+        guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
+    }
     let revision = u32::try_from(entry.statement().revision.get())
         .unwrap_or(u32::MAX)
         .saturating_add(1);
@@ -1378,14 +1381,9 @@ fn dependency_statement(
     entry: &Entry,
     depends: &TaskDepends,
 ) -> Result<TaskHead, Outcome<CommandAnswer>> {
-    let prerequisites = depends
-        .after
-        .iter()
-        .map(|after| task_entry(entries, after))
-        .collect::<Vec<_>>();
     let mut resolved = Vec::with_capacity(depends.after.len());
-    for (after, prerequisite) in depends.after.iter().zip(prerequisites) {
-        let Some(prerequisite) = prerequisite else {
+    for after in &depends.after {
+        let Some(prerequisite) = task_entry(entries, after) else {
             return Err(refusal(
                 "task::dependency-unknown",
                 Some(after.to_string()),
@@ -1414,7 +1412,6 @@ fn dependency_statement(
         }
         return Ok(statement);
     }
-    let mut added = Vec::new();
     for prerequisite in resolved {
         if prerequisite.born() == entry.born() {
             return Err(refusal(
@@ -1427,9 +1424,7 @@ fn dependency_statement(
                 "a task cannot depend on itself",
             ));
         }
-        if statement.dependencies.contains(prerequisite.born())
-            || added.contains(prerequisite.born())
-        {
+        if statement.dependencies.contains(prerequisite.born()) {
             continue;
         }
         if dependency_reaches(entries, prerequisite.born(), entry.born()) {
@@ -1444,7 +1439,6 @@ fn dependency_statement(
             ));
         }
         statement.dependencies.push(prerequisite.born().clone());
-        added.push(prerequisite.born().clone());
     }
     Ok(statement)
 }

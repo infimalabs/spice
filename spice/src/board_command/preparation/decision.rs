@@ -553,6 +553,22 @@ fn stage_resolution(
         authorization,
         rejected,
     } = resolution;
+    let closed = if rejected.is_empty() {
+        Vec::new()
+    } else {
+        crate::board_command::mutation::stage_rejection(
+            bus,
+            command,
+            &rejected,
+            validation,
+            crate::board_command::mutation::DecisionWrite {
+                write,
+                decided,
+                at,
+                repository,
+            },
+        )?
+    };
     let mut parts = Vec::with_capacity(2);
     if let Some((outputs, authorization)) = authorization {
         write
@@ -573,33 +589,20 @@ fn stage_resolution(
             host,
             &authorization.selected_outputs,
             &authorization.decision.controller,
+            &closed,
             write,
         )?;
         selected.append(write)?;
     }
-    if !rejected.is_empty() {
-        let closed = crate::board_command::mutation::stage_rejection(
-            bus,
-            command,
-            &rejected,
-            validation,
-            crate::board_command::mutation::DecisionWrite {
-                write,
-                decided,
-                at,
-                repository,
-            },
-        )?;
-        if !closed.is_empty() {
-            parts.push(format!(
-                "closed {}",
-                closed
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+    if !closed.is_empty() {
+        parts.push(format!(
+            "closed {}",
+            closed
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     Ok(if parts.is_empty() {
         "resolved every output as already settled".to_owned()

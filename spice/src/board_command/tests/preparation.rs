@@ -622,6 +622,7 @@ mod pass;
 mod returned;
 mod selected_plan;
 mod selection;
+mod wait_cycle;
 
 #[test]
 fn a_standalone_plan_releases_its_tasks_on_clean_review_without_selection() {

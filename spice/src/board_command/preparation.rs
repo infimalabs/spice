@@ -8,6 +8,7 @@ mod decision;
 pub(super) mod local;
 pub(super) mod nesting;
 pub(super) mod release;
+pub(super) mod wait_graph;
 
 pub(super) fn dispatch_preparation(
     bus: &Bus,
