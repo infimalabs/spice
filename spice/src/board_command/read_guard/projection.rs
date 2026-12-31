@@ -37,7 +37,26 @@ pub(super) fn project_task_rows(
     let mut tasks = Vec::with_capacity(capacity);
     let mut entries = Vec::with_capacity(capacity);
     let mut project = |heads: &journal::TaskHeads| -> Result<(), Outcome<CommandAnswer>> {
-        let (entry, task) = projection.project(heads)?;
+        let (entry, mut task) = projection.project(heads)?;
+        if entry
+            .statement()
+            .intent
+            .is_some_and(wire::TaskIntent::is_design)
+            && let Some(preparation) = &entry.statement().preparation
+            && observed
+                .task_heads(&preparation.parent)
+                .is_some_and(|parent| {
+                    parent
+                        .statement()
+                        .body()
+                        .intent
+                        .is_some_and(wire::TaskIntent::is_design)
+                })
+        {
+            task.nested_acceptance = observed
+                .facts()
+                .execution_acceptance(entry.born(), &preparation.parent);
+        }
         entries.push(entry);
         tasks.push(task);
         Ok(())

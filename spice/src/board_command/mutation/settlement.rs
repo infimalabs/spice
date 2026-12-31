@@ -226,6 +226,7 @@ pub(in crate::board_command) fn stage_conclusion(
     )?;
     guard_task_projection(write, snapshot.answer.task_barrier.clone());
     let entry = admitted_entry(&snapshot, settlement)?;
+    guard_operator_finish(write, entry);
     let oops_generation = prepare_oops_settlement(write, &snapshot, entry)?;
     stage_with_controlled(
         write,
@@ -388,6 +389,9 @@ fn settle(
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
     guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
+    if matches!(settlement, Settlement::Conclude(_)) {
+        guard_operator_finish(&mut write, entry);
+    }
     let oops_generation = match prepare_oops_settlement(&mut write, &snapshot, entry) {
         Ok(generation) => generation,
         Err(outcome) => return outcome,
@@ -638,7 +642,7 @@ fn admitted_entry<'a>(
             "read board and name one current task handle",
         ));
     };
-    if settlement.text().is_some_and(|text| text.trim().is_empty()) {
+    if settlement.text().is_none_or(|text| text.trim().is_empty()) {
         let (reason, remedy) = settlement.empty_refusal();
         return Err(refusal(reason, Some(entry.handle().to_string()), remedy));
     }
@@ -696,6 +700,12 @@ fn require_finishable_pass(
     snapshot: &ValidatedSnapshot,
     entry: &Entry,
 ) -> Result<(), Outcome<CommandAnswer>> {
+    if task_heads_by_stamp(&snapshot.answer, entry.born())?
+        .nested_acceptance
+        .is_some()
+    {
+        return Err(nested_finish_refusal(entry.handle()));
+    }
     let pass = entry.design();
     // A retained decision can have settled a historical staffing completion.
     if pass.end == Some(wire::rooms::DesignPassEnd::Abandoned) && pass.decision <= pass.horizon {
@@ -722,6 +732,34 @@ fn require_finishable_pass(
         ));
     }
     Ok(())
+}
+
+/// The projection guard protects the containment and intent heads. Also
+/// refuse if the parent accepted the Design since the settlement was planned.
+fn guard_operator_finish(write: &mut JournalWrite, entry: &Entry) {
+    let Some(preparation) = &entry.statement().preparation else {
+        return;
+    };
+    let parent = preparation.parent.clone();
+    let child = entry.born().clone();
+    write.guard(JournalGuard::new(move |read| {
+        if read.authorization_head(&child)?.is_some_and(|head| {
+            head.body().decision.controller == parent
+        }) && read.task_head(&parent)?.is_some_and(|head| {
+            head.body().intent.is_some_and(wire::TaskIntent::is_design)
+        }) {
+            return Err(GuardError::refused("task::finish-nested: an accepted nested Design must finish through its final holder"));
+        }
+        Ok(())
+    }));
+}
+
+pub(in crate::board_command) fn nested_finish_refusal(task: &TaskHandle) -> Outcome<CommandAnswer> {
+    refusal(
+        "task::finish-nested",
+        Some(task.to_string()),
+        "the final holder finishes an accepted nested Design with `spice task done --finish delivered|failed --validation TEXT`; return any retained pass to research",
+    )
 }
 
 fn projected_settled_entry(

@@ -98,6 +98,11 @@ fn client_finish(
     }
     let conclusion = body::DesignConclusion::finish(outcome, note.to_owned());
     mutate_task_from_board(repository, contract, matches, |_board, task, heads| {
+        if wire::intent::is_open_design(heads.statement.body.intent, &heads.workflow.body)
+            && heads.nested_acceptance.is_some()
+        {
+            return Err(crate::board_command::mutation::nested_finish_refusal(&task));
+        }
         // Law::CLOSE witnesses the claim head, so a claim landing between
         // this read and the door refuses the conclusion.
         Ok((

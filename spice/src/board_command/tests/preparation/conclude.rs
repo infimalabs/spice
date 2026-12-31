@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 use super::*;
 
 pub(in crate::board_command::tests) fn done_conclusion() -> body::DesignConclusion {
-    body::DesignConclusion::Done { note: None }
+    body::DesignConclusion::finish(
+        body::DesignOutcome::Delivered,
+        "Purpose delivered.".to_owned(),
+    )
 }
 
 fn collapse(reason: &str) -> body::DesignConclusion {
@@ -342,19 +345,28 @@ fn an_outputless_pass_accepts_either_outcome_and_note_through_both_routes() {
                 "The existing behavior was sufficient; nothing is offered.",
             );
             assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+            let submit = |finish: body::DesignConclusion| {
+                if by_decision {
+                    decide(&bus, epoch, &design, 1, DecisionOutcome::finish(finish))
+                } else {
+                    conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, finish)
+                }
+            };
+            let facts = fact_count(&bus);
+            assert_eq!(
+                refusal_reason(&submit(body::DesignConclusion::Done { note: None })),
+                "task::finish-note-empty",
+            );
+            let blank = body::DesignConclusion::finish(outcome, " \t".to_owned());
+            if by_decision {
+                assert_blank_decision_refused(&bus, epoch, &design, blank);
+            } else {
+                assert_eq!(refusal_reason(&submit(blank)), "task::finish-note-empty");
+            }
+            assert_eq!(fact_count(&bus), facts);
             let finish =
                 body::DesignConclusion::finish(outcome, "Reviewed the evidence.".to_owned());
-            assert_committed(if by_decision {
-                decide(
-                    &bus,
-                    epoch,
-                    &design,
-                    1,
-                    DecisionOutcome::finish(finish.clone()),
-                )
-            } else {
-                conclude(&bus, epoch, Actor::TEST_PRINCIPAL, &design, finish.clone())
-            });
+            assert_committed(submit(finish.clone()));
             assert_eq!(
                 workflow(&bus, epoch, &design).concluded_positively(),
                 outcome == body::DesignOutcome::Delivered
@@ -363,6 +375,92 @@ fn an_outputless_pass_accepts_either_outcome_and_note_through_both_routes() {
             clean(&root, bus);
         }
     }
+}
+
+fn assert_blank_decision_refused(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    design: &TaskHandle,
+    blank: body::DesignConclusion,
+) {
+    let (source, basis) = read_pass(bus, epoch, design);
+    let request = PreparationDecide {
+        decision: PreparationDecision {
+            decision: DecisionRef {
+                controller: design.born().unwrap(),
+                decision: wire::SequenceCode::new(1),
+            },
+            source,
+            basis,
+            outcome: DecisionOutcome::finish(blank),
+        },
+    };
+    let mut expected = conclusion_witnesses(bus, epoch, design);
+    expected.push(Witness::Proposal {
+        proposal: ProposalRef::Decision {
+            decision: request.decision.decision.clone(),
+        },
+        head: None,
+    });
+    expected.push(Witness::Room {
+        room: request.decision.decision.controller.clone(),
+        head: request.decision.basis.room,
+    });
+    assert!(matches!(
+        admit_command(
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            CommandKind::PreparationDecide,
+            expected,
+            &request,
+        ),
+        Err(wire::CommandRejection::Fault(fault)) if fault.reason == "command::body-undecodable"
+    ));
+}
+
+#[test]
+fn a_historical_delivered_conclusion_without_a_note_reads_as_settled() {
+    let (root, bus, epoch, _) = fixture("design-retained-note", 1);
+    let design = add_controller(
+        &bus,
+        epoch,
+        "Retained Design",
+        wire::TaskIntent::Design,
+        None,
+    );
+    let task = design.born().unwrap();
+    let mut settled = workflow(&bus, epoch, &design);
+    let now = current_instant().unwrap();
+    settled.status = wire::WorkflowStatus::Settled {
+        at: now,
+        conclusion: wire::WorkflowConclusion::Positive {
+            review: wire::WorkflowCompletionReview::Unassigned,
+        },
+    };
+    let conclusion = body::DesignConclusion::Done { note: None };
+    let mut write = JournalWrite::new(
+        Actor::TEST_PRINCIPAL,
+        task_origin(&task).unwrap(),
+        now,
+        Producer::CommandDoor,
+    );
+    let fact = write
+        .fact(
+            body::TaskConcluded {
+                task: task.clone(),
+                conclusion: conclusion.clone(),
+            },
+            FactCause::Root,
+        )
+        .unwrap();
+    write.workflow_head(task, fact, move |_| settled);
+    assert!(matches!(
+        bus.commit(write).unwrap(),
+        CommitOutcome::Committed(_)
+    ));
+    assert!(workflow(&bus, epoch, &design).concluded_positively());
+    assert_finish_detail(&bus, &design, conclusion);
+    clean(&root, bus);
 }
 
 fn assert_finish_detail(bus: &Bus, design: &TaskHandle, conclusion: body::DesignConclusion) {

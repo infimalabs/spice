@@ -28,6 +28,7 @@ fn accepted_nested_design_releases_only_its_filed_plan_and_settles_locally() {
         let parent_stamp = parent.born().unwrap();
         let child_stamp = child.born().unwrap();
         assert!(open_workflow_waiting(&bus, epoch).contains(&parent_stamp));
+        assert_operator_cannot_finish(&bus, epoch, &parent, &child, outcome);
 
         capture_design(&bus, epoch, &seats[0], &child);
         let plan = add_prepared(
@@ -93,6 +94,108 @@ fn accepted_nested_design_releases_only_its_filed_plan_and_settles_locally() {
         assert_ne!(settled.design_cycles.get(&parent_stamp), Some(&waiting));
         clean(&root, bus);
     }
+}
+
+fn assert_operator_cannot_finish(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    parent: &TaskHandle,
+    child: &TaskHandle,
+    outcome: body::DesignOutcome,
+) {
+    let facts = fact_count(bus);
+    assert_eq!(
+        refusal_reason(&conclude(
+            bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            child,
+            body::DesignConclusion::finish(outcome, "Not the holder.".to_owned()),
+        )),
+        "task::finish-nested"
+    );
+    let state = board(bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&state, child).workflow.body.status.is_pending());
+    assert!(state.workflow_waiting.contains(&parent.born().unwrap()));
+    assert_eq!(fact_count(bus), facts);
+}
+
+#[test]
+fn an_accepted_nested_retained_pass_can_return_but_not_finish_as_operator() {
+    let (root, bus, epoch, seats) = fixture("nested-retained-pass-return", 1);
+    let parent = add_controller(&bus, epoch, "Parent Design", wire::TaskIntent::Design, None);
+    capture_design(&bus, epoch, &seats[0], &parent);
+    let child = add_prepared(
+        &bus,
+        epoch,
+        &parent,
+        "Child Design",
+        Some(wire::TaskIntent::Design),
+        Some("design"),
+    );
+    assert_committed(end_pass(&bus, epoch, &seats[0], &parent));
+    assert_committed(select_outputs(&bus, epoch, &parent, &[&child], 1));
+    capture_design(&bus, epoch, &seats[0], &child);
+    let title = "Saved alternative";
+    let born = stamp(title);
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let controller = at(&current, &child);
+    let CommandAnswer::Task(saved) = assert_committed(issue(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence { task: born },
+            statement_witness(controller),
+            workflow_witness(controller),
+        ],
+        &TaskAdd {
+            preparation: Some(child.clone()),
+            intent: Some(wire::TaskIntent::Plan),
+            draft: true,
+            topic: Some("/board/test".parse().unwrap()),
+            term: vec![QUESTION.to_owned()],
+            ..adding(title, "Keep the alternative parked.")
+        },
+    )) else {
+        panic!("creation returns the Draft")
+    };
+    let parked = saved.task;
+    free_active(&bus, epoch, &Actor::Lane(seats[0].lane), &seats[0], &child);
+    super::ordinary_output::retain_completed_pass(&bus, epoch, &seats[0], &child, true);
+    let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let facts = fact_count(&bus);
+    for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
+        assert_eq!(
+            refusal_reason(&decide(
+                &bus,
+                epoch,
+                &child,
+                1,
+                DecisionOutcome::finish(body::DesignConclusion::finish(
+                    outcome,
+                    "An operator cannot substitute for the holder.".to_owned(),
+                )),
+            )),
+            "task::finish-nested",
+        );
+    }
+    assert_eq!(fact_count(&bus), facts);
+    assert_committed(decide(
+        &bus,
+        epoch,
+        &child,
+        1,
+        DecisionOutcome::Returned {
+            reason: "Let the holder finish.".to_owned(),
+        },
+    ));
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(at(&after, &parked).workflow, at(&before, &parked).workflow);
+    assert!(at(&after, &child).design_cycle.pass.is_none());
+    assert!(after.workflow_waiting.contains(&parent.born().unwrap()));
+    clean(&root, bus);
 }
 
 #[test]

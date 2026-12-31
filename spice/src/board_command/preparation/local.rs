@@ -32,7 +32,6 @@ pub(in crate::board_command) struct LocalPass<'a> {
 
 impl<'a> LocalPass<'a> {
     pub(in crate::board_command) fn prepare(
-        bus: &Bus,
         snapshot: &ValidatedSnapshot,
         entry: &'a Entry,
         done: &TaskDone,
@@ -41,26 +40,8 @@ impl<'a> LocalPass<'a> {
         let Some(pass) = pass else {
             return no_local_finish(done);
         };
-        let Some(preparation) = &entry.statement().preparation else {
-            return no_local_finish(done);
-        };
-        let parent = planning::visible_task(snapshot, &preparation.parent)?;
-        if !parent
-            .statement
-            .body
-            .intent
-            .is_some_and(wire::TaskIntent::is_design)
-        {
-            return no_local_finish(done);
-        }
-        let child = entry.born().clone();
-        let accepted = bus
-            .read(move |read| read.authorization_head(&child))
-            .map_err(|error| {
-                store_fault("preparation::acceptance-unreadable", error.to_string())
-            })?;
-        let Some(accepted) =
-            accepted.filter(|head| head.body().decision.controller == preparation.parent)
+        let Some(acceptance) =
+            task_heads_by_stamp(&snapshot.answer, entry.born())?.nested_acceptance
         else {
             return no_local_finish(done);
         };
@@ -140,8 +121,14 @@ impl<'a> LocalPass<'a> {
             entry,
             decision,
             finish,
-            parent: preparation.parent.clone(),
-            acceptance: accepted.position(),
+            parent: entry
+                .statement()
+                .preparation
+                .as_ref()
+                .expect("nested acceptance has a parent")
+                .parent
+                .clone(),
+            acceptance,
         }))
     }
 

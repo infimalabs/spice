@@ -37,11 +37,10 @@ pub(super) fn task_done_shared(
         Ok(value) => value,
         Err(outcome) => return outcome,
     };
-    let local =
-        match preparation::local::LocalPass::prepare(bus, snapshot, entry, done, pass.as_ref()) {
-            Ok(local) => local,
-            Err(outcome) => return outcome,
-        };
+    let local = match preparation::local::LocalPass::prepare(snapshot, entry, done, pass.as_ref()) {
+        Ok(local) => local,
+        Err(outcome) => return outcome,
+    };
     let source = match bus.source_boundary(&lane) {
         Ok(source) => source,
         Err(error) => return store_fault("task::boundary-unreadable", error.to_string()),

@@ -326,10 +326,11 @@ owns each rule summarized here.
 
   At a root, resolve or return an outstanding offer before finishing. An
   outputless pass can finish with a note as delivered or failed:
-  `spice task finish HANDLE --outcome delivered|failed --note TEXT`. In an
-  accepted nested Design, the final holder uses
-  `spice task done --finish delivered|failed --validation TEXT`. An empty
-  offer alone never chooses an outcome. Close and delete remain distinct.
+  `spice task finish HANDLE --outcome delivered|failed --note TEXT`. Only
+  the final holder may finish an accepted nested Design, using
+  `spice task done --finish delivered|failed --validation TEXT`. Return any
+  retained nested offer to research first. Both routes require a note; close
+  and delete remain distinct.
 
   Acceptance advances selected direct Plans and Designs through Draft exit in
   the same write, without claiming them. A batch can advance A and B-requires-A

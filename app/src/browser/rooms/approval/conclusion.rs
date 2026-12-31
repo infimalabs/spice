@@ -11,6 +11,67 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
     let draft = composer.draft(design, pass).unwrap_or(&empty);
     let waiting = draft.is_pending() || matches!(draft.notice(), Some(DraftNotice::Recorded(_)));
     let locked = composer.is_pending() || waiting || !context.interactive();
+    let can_finish = context.controller.nested_acceptance.is_none();
+    let fact = SequenceCode::new(pass.get()).to_string();
+    html! {
+        <section
+            class="work-decision work-conclusion"
+            data-pass={fact.clone()}
+            aria-label="Pass decision"
+        >
+            <header class="work-decision-heading">
+                <strong>{"Pass "}<code>{fact.clone()}</code></strong>
+                <span data-decision-tally="">{if can_finish { "no offered output · finish or return" } else { "no offered output · return" }}</span>
+            </header>
+            {render_term_nets(context)}
+            {render_final_word(context, true)}
+            <p class="work-decision-summary">
+                {if can_finish {
+                    "Finishing records the outcome and note, withdraws remaining Drafts, and leaves released work and history intact."
+                } else {
+                    "Return this pass to research. The final holder finishes an accepted nested Design."
+                }}
+            </p>
+            <div class="work-conclusion-evidence">
+                {render_conclusion_evidence(context)}
+                {render_withdrawal_evidence(context)}
+            </div>
+            {render_witnesses(context)}
+            <label class="work-decision-comment">
+                <span>{"Note"}</span>
+                <textarea
+                    rows="2"
+                    value={draft.comment().to_owned()}
+                    oninput={draft_text(context, DecisionDraft::set_comment)}
+                    disabled={locked}
+                    placeholder="Explain the outcome, or what the next pass should address."
+                />
+            </label>
+            if waiting {
+                <p class="work-decision-sending" role="status" aria-busy="true" data-decision-pending="">
+                    {format!("Sending your decision on {fact}… the row moves when the board shows it.")}
+                </p>
+            }
+            {render_notice(draft.notice())}
+            {render_actions(context, draft, locked, waiting, can_finish)}
+            <div class="work-decision-links">
+                <details class="work-decision-context">
+                    <summary>{"Room · questions · description · facts"}</summary>
+                    {detail}
+                </details>
+            </div>
+        </section>
+    }
+}
+
+fn render_actions(
+    context: &Context<'_>,
+    draft: &DecisionDraft,
+    locked: bool,
+    waiting: bool,
+    can_finish: bool,
+) -> Html {
+    let (design, pass) = (context.design, context.pass);
     let reasoned = !draft.comment().trim().is_empty();
     let send = |choice| send_prepared(context, &prepare_submission(context, draft, choice));
     let outcome = draft.finish_outcome();
@@ -38,12 +99,14 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
         })
     };
     let finish = {
-        let send = outcome.filter(|_| !locked && reasoned).map(|outcome| {
-            send_prepared(
-                context,
-                &prepare_submission(context, draft, Choice::Finish(outcome)),
-            )
-        });
+        let send = outcome
+            .filter(|_| can_finish && !locked && reasoned)
+            .map(|outcome| {
+                send_prepared(
+                    context,
+                    &prepare_submission(context, draft, Choice::Finish(outcome)),
+                )
+            });
         Callback::from(move |event: SubmitEvent| {
             event.prevent_default();
             if let Some(send) = &send {
@@ -51,56 +114,20 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
             }
         })
     };
-    let fact = SequenceCode::new(pass.get()).to_string();
     html! {
-        <section
-            class="work-decision work-conclusion"
-            data-pass={fact.clone()}
-            aria-label="Pass decision"
-        >
-            <header class="work-decision-heading">
-                <strong>{"Pass "}<code>{fact.clone()}</code></strong>
-                <span data-decision-tally="">{"no offered output · finish or return"}</span>
-            </header>
-            {render_term_nets(context)}
-            {render_final_word(context, true)}
-            <p class="work-decision-summary">
-                {"Finishing records the outcome and note, withdraws remaining Drafts, and leaves released work and history intact."}
-            </p>
-            <div class="work-conclusion-evidence">
-                {render_conclusion_evidence(context)}
-                {render_withdrawal_evidence(context)}
-            </div>
-            {render_witnesses(context)}
-            <label class="work-decision-comment">
-                <span>{"Note"}</span>
-                <textarea
-                    rows="2"
-                    value={draft.comment().to_owned()}
-                    oninput={draft_text(context, DecisionDraft::set_comment)}
-                    disabled={locked}
-                    placeholder="Explain the outcome, or what the next pass should address."
-                />
-            </label>
-            if waiting {
-                <p class="work-decision-sending" role="status" aria-busy="true" data-decision-pending="">
-                    {format!("Sending your decision on {fact}… the row moves when the board shows it.")}
-                </p>
-            }
-            {render_notice(draft.notice())}
-            <form class="work-decision-actions" onsubmit={finish}>
-                <button
-                    type="button"
-                    class="app-compact-control"
-                    onclick={send(Choice::Return)}
-                    disabled={locked || !reasoned}
-                >
-                    {"Return to the room"}
-                </button>
+        <form class="work-decision-actions" onsubmit={finish}>
+            <button
+                type="button"
+                class="app-compact-control"
+                onclick={send(Choice::Return)}
+                disabled={locked || !reasoned}
+            >
+                {"Return to the room"}
+            </button>
+            if can_finish {
                 <label>
                     {"Outcome "}
-                    // Options are mounted after the select; set their initial
-                    // selectedness as well as the controlled value.
+                    // Set initial selectedness: the options mount after the select.
                     <select value={outcome_value} onchange={select_outcome} required=true disabled={locked}>
                         <option value="" selected={outcome.is_none()}>{"Choose outcome"}</option>
                         <option value="delivered" selected={outcome == Some(DesignOutcome::Delivered)}>{"Delivered"}</option>
@@ -114,14 +141,8 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
                 >
                     {if waiting { "Sending…" } else { "Finish" }}
                 </button>
-            </form>
-            <div class="work-decision-links">
-                <details class="work-decision-context">
-                    <summary>{"Room · questions · description · facts"}</summary>
-                    {detail}
-                </details>
-            </div>
-        </section>
+            }
+        </form>
     }
 }
 
