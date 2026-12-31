@@ -375,25 +375,16 @@ uncontrolled and not submitted; never allocated, and claimed only by an
 explicit `task capture` from its own origin thread, which submits it in the
 same write and leaves it in draft. The operator's saved app drafts, explicit
 `--draft` rows and drive-denied landings start here.
-*Submitted*: uncontrolled and marked submitted; ordinary allocatable triage
-work under drive policy, acquirable by `task next` and claimable. The mark is
-set only by the author's hand-off acts, `task file`, creation without
-`--draft`, or the author's own capture; it is never cleared, is never set on a
-controlled row, and is not an activation authority: a triage claimant still
-leaves draft only through the validator below. Deferral stays a timed snooze;
-a wake time never becomes intake authority.
+*Submitted*: an uncontrolled Draft handed off by `task file`, creation without
+`--draft`, or the author's own capture. It can be allocated and claimed for
+triage under drive policy; its submission does not authorize activation.
+Deferral changes wake time, not intake authority.
 
-`task add --draft` records an author-held draft unless preparation controls it.
-Default reads show it only to the operator and its origin thread; complete
-operator reads retain it. In draft the author revises title, description,
-terms, intent, the whole flow (`task modify --flow`), dependencies, and topic;
-an edit that leaves a Design outside its admitted planning, review-intake, or
-direct Design routes refuses. A draft never captures, completes, satisfies
-another task's dependency, or enters team strips and execution summaries; an
-activated task may depend on a draft and then waits, pending and unclaimable
-in its first substantive phase, until the draft advances and completes. An
-operator draft records `operator:draft` provenance when no `--origin` is
-named; a lane draft still names its directive or held parent.
+Default reads show author-held Drafts only to the operator and their origin
+thread. An operator's saved Draft without `--origin` has `operator:draft`
+provenance; a lane still names its directive or held parent. Drafts stay out of
+team strips and execution summaries. A dependency on a Draft holds execution
+until the Draft advances and completes.
 
 Controlled Draft construction is separate from execution dependencies. A held
 Plan or Design creates Draft outputs with preparation lineage by default;
@@ -412,15 +403,15 @@ advance together, but execution still waits for each prerequisite to complete.
 
 `task modify --flow` always names the complete desired route. In draft it
 replaces the prospective route while preserving the draft phase, task identity
-and lineage; a controlled draft additionally requires the controller's exact
-active claim. After activation only the operator or the task's exact current
-holder may edit it, and the route through the current phase is frozen: only the
-strictly later suffix may be added, removed or reordered. The write guards the
-statement, workflow, completion head and any authority claim together. Staffing
-targets and asks follow surviving phase names, removed names are pruned, and
-new names retain the default target of one. The journal records both complete
-routes, and the new workflow head invalidates a decision basis or authorization
-pinned to its predecessor.
+and lineage. For a controlled Draft, edit as the operator or hold the exact
+current claim on its immediate Plan or Design, even if an enclosing Design is
+waiting on that Plan. After activation only the operator or the task's exact
+current holder may edit it; only the suffix after the current phase can change.
+The write guards the statement, workflow, completion head and any authority
+claim together. Staffing targets and asks follow surviving phase names; removed
+names are pruned and new names default to one. The journal records both routes.
+The new workflow head invalidates a decision basis or authorization pinned to
+its predecessor.
 
 The hand-off act and the advance are the same command. `task file HANDLE
 [--into TOPIC] [--claim]` on an uncontrolled draft runs the validator in one

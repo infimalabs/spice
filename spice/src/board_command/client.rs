@@ -894,8 +894,7 @@ fn client_modify(
                 .body
                 .preparation
                 .as_ref()
-                .map(|preparation| &preparation.controller)
-                .map(|controller| task_heads_by_stamp(board, controller))
+                .map(|preparation| task_heads_by_stamp(board, &preparation.parent))
                 .transpose()?
         } else {
             flow.as_ref().map(|_| heads)

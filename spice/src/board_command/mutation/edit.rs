@@ -447,12 +447,12 @@ fn admit_edit_authority(
         snapshot
             .entries
             .iter()
-            .find(|candidate| candidate.born() == &preparation.controller)
+            .find(|candidate| candidate.born() == &preparation.parent)
             .ok_or_else(|| {
                 refusal(
-                    "task::controller-absent",
-                    Some(preparation.controller.to_string()),
-                    "read the controlled draft with its current controller",
+                    "task::preparation-parent-absent",
+                    Some(preparation.parent.to_string()),
+                    "read the controlled Draft with its immediate Plan or Design",
                 )
             })?
     } else {
@@ -462,7 +462,7 @@ fn admit_edit_authority(
         refusal(
             "task::flow-authority",
             Some(error.to_string()),
-            "edit an active route only as its exact current holder, or edit a controlled draft while holding its controller",
+            "edit an active route only as its exact current holder, or edit a controlled Draft while holding its immediate preparation parent",
         )
     })?;
     if active.epoch() != command.epoch() {
