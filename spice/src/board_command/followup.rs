@@ -237,6 +237,7 @@ pub(super) fn correction_statement(
             "submit distinct correction tasks that keep the review graph acyclic",
         )
     })?;
+    preparation::wait_graph::require_dependency_additions(&snapshot.entries, entry, &statement)?;
     Ok(statement)
 }
 

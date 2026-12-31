@@ -34,6 +34,7 @@ pub(super) fn selected(
     repository: Option<Host<'_>>,
     outputs: &[TaskStamp],
     controller: &TaskStamp,
+    settling: &[TaskHandle],
     write: &mut JournalWrite,
 ) -> Result<Release, Outcome<CommandAnswer>> {
     let snapshot = validated_working_snapshot_for_tasks(
@@ -69,7 +70,7 @@ pub(super) fn selected(
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    prepare(bus, command, repository, &snapshot, &entries)
+    prepare(bus, command, repository, &snapshot, &entries, settling)
 }
 
 /// A positively completed Plan witnesses and releases its current Draft outputs.
@@ -112,7 +113,15 @@ pub(in crate::board_command) fn completed_plan(
             &child.workflow().flow,
         )?;
     }
-    prepare(bus, command, repository, snapshot, &entries)?.append(write)
+    prepare(
+        bus,
+        command,
+        repository,
+        snapshot,
+        &entries,
+        std::slice::from_ref(parent.handle()),
+    )?
+    .append(write)
 }
 
 fn prepare(
@@ -121,6 +130,7 @@ fn prepare(
     repository: Option<Host<'_>>,
     snapshot: &ValidatedSnapshot,
     entries: &[&Entry],
+    settling: &[TaskHandle],
 ) -> Result<Release, Outcome<CommandAnswer>> {
     let siblings = entries
         .iter()
@@ -159,5 +169,6 @@ fn prepare(
         .map_err(activation::AdvanceRefusal::into_outcome)?;
         prepared.push(((*entry).clone(), activation, destination));
     }
+    wait_graph::require_release(&snapshot.entries, entries, settling)?;
     Ok(Release { entries: prepared })
 }

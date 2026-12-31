@@ -1205,6 +1205,29 @@ pub(super) fn task_review_with(
     commit_review(bus, command, review, repository, prepared)
 }
 
+impl PreparedReview {
+    fn guarded_write(&self, command: &wire::AdmittedCommand, review: &TaskReview) -> JournalWrite {
+        let mut write = JournalWrite::new(
+            command.actor().clone(),
+            self.origin.origin.clone(),
+            self.at,
+            Producer::CommandDoor,
+        );
+        guard(&mut write, command.expected().to_vec());
+        self.snapshot.guard_ownership(&mut write);
+        if !review.followup.is_empty()
+            && self.statement.dependencies.len() > self.entry.statement().dependencies.len()
+        {
+            // A release can add a wait edge without moving any explicit prerequisite witness.
+            guard_task_projection(&mut write, self.snapshot.answer.task_barrier.clone());
+        }
+        if let Some(creation) = &self.creation {
+            creation.guard(&mut write);
+        }
+        write
+    }
+}
+
 fn commit_review(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -1212,6 +1235,7 @@ fn commit_review(
     repository: Option<Host<'_>>,
     prepared: PreparedReview,
 ) -> Outcome<CommandAnswer> {
+    let mut write = prepared.guarded_write(command, review);
     let PreparedReview {
         snapshot,
         entry,
@@ -1225,17 +1249,6 @@ fn commit_review(
         git,
         creation,
     } = prepared;
-    let mut write = JournalWrite::new(
-        command.actor().clone(),
-        origin.origin.clone(),
-        at,
-        Producer::CommandDoor,
-    );
-    guard(&mut write, command.expected().to_vec());
-    snapshot.guard_ownership(&mut write);
-    if let Some(creation) = &creation {
-        creation.guard(&mut write);
-    }
     let verdict = record.verdict;
     // A clean verdict in a shared round is one arrival; only the arrival that
     // completes the round moves the workflow.

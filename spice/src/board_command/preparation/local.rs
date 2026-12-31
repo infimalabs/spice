@@ -203,6 +203,7 @@ impl<'a> LocalPass<'a> {
                 repository,
                 &authorization.selected_outputs,
                 entry.born(),
+                &[],
                 write,
             )?;
             write
