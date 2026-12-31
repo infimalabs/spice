@@ -95,6 +95,108 @@ fn accepted_nested_design_releases_only_its_filed_plan_and_settles_locally() {
     }
 }
 
+#[test]
+fn adopted_execution_keeps_the_immediate_design_waiting() {
+    let (root, bus, epoch, seats) = fixture("nested-design-retained-plan-adoption", 2);
+    let parent = add_controller(&bus, epoch, "Outer Design", wire::TaskIntent::Design, None);
+    capture_design(&bus, epoch, &seats[0], &parent);
+    let child = add_prepared(
+        &bus,
+        epoch,
+        &parent,
+        "Inner Design",
+        Some(wire::TaskIntent::Design),
+        Some("design"),
+    );
+    assert_committed(end_pass(&bus, epoch, &seats[0], &parent));
+    assert_committed(select_outputs(&bus, epoch, &parent, &[&child], 1));
+    let plan = super::super::draft_filing::add_draft(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "Retained Plan",
+        Some(wire::TaskIntent::Plan),
+        &["The execution matches the researched plan."],
+    );
+    retain_outer_controller(&bus, &plan, &child, &parent);
+    wake_design(&bus, epoch, &child);
+    assert_committed(end_pass(&bus, epoch, &seats[0], &child));
+
+    let work = super::super::draft_filing::add_draft(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "Adopted execution",
+        None,
+        &["The planned change is verified."],
+    );
+    assert_committed(adopt_output(&bus, epoch, &work, &plan));
+    assert_committed(super::super::draft_filing::file(&bus, epoch, &work));
+    let holder = Actor::Lane(seats[0].lane);
+    claim_task(&bus, epoch, &seats[0], &holder, &plan);
+    assert_committed(complete_share(&bus, epoch, &seats[0], &plan));
+    claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &plan);
+    assert_committed(review_clean(&bus, epoch, &seats[1], &plan));
+    let child_stamp = child.born().unwrap();
+    let waiting = wire::rooms::DesignCycle::WaitingOnSelectedWork;
+    let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&released, &plan).workflow.body.status.is_completed());
+    assert_eq!(released.design_cycles.get(&child_stamp), Some(&waiting));
+
+    claim_and_complete_task(&bus, epoch, &seats[0], &holder, &work);
+    claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &work);
+    assert_committed(review_clean(&bus, epoch, &seats[1], &work));
+    let settled = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert!(at(&settled, &work).workflow.body.status.is_completed());
+    assert_ne!(settled.design_cycles.get(&child_stamp), Some(&waiting));
+    assert_eq!(
+        settled.design_cycles.get(&parent.born().unwrap()),
+        Some(&waiting)
+    );
+    clean(&root, bus);
+}
+
+/// Seed the construction lineage written before direct Design boundaries.
+fn retain_outer_controller(bus: &Bus, plan: &TaskHandle, child: &TaskHandle, outer: &TaskHandle) {
+    let snapshot = bus.task_snapshot().unwrap();
+    let mut statement = snapshot
+        .task_heads(&plan.born().unwrap())
+        .unwrap()
+        .statement()
+        .body()
+        .clone();
+    let preparation = wire::TaskPreparation {
+        filing_required: false,
+        parent: child.born().unwrap(),
+        controller: outer.born().unwrap(),
+        construction: statement.born.clone(),
+    };
+    let mut write = JournalWrite::new(
+        Actor::TEST_PRINCIPAL,
+        task_origin(&statement.born).unwrap(),
+        current_instant().unwrap(),
+        Producer::CommandDoor,
+    );
+    let controlled = write
+        .fact(
+            wire::rooms::OutputControlled {
+                output: statement.born.clone(),
+                preparation: preparation.clone(),
+            },
+            FactCause::Root,
+        )
+        .unwrap();
+    statement.preparation = Some(preparation);
+    write.task_head(controlled, move |revision| TaskHead {
+        revision,
+        ..statement
+    });
+    assert!(matches!(
+        bus.commit(write).unwrap(),
+        CommitOutcome::Committed(_)
+    ));
+}
+
 fn finish_nested(
     bus: &Bus,
     epoch: CanonicalUuid,
