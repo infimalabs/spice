@@ -92,12 +92,12 @@ controls; focus the heading to read it in full.
 
 The global Spice summary stands in the open Spice view's header. The lower
 status line shows the connection state, the current journal cursor, then the
-Spice product version, with dividers between readouts and before the weekly
-percentage. At narrow widths, the journal stays in the connection status's
-accessible name while the visible row gives space to connection and version. The
-version remains focusable, and an available update has a reload mark and is
-actionable from the keyboard. Startup and reconnect states never present a
-retained runtime's cursor as live.
+Spice product version, with dividers between those readouts. The weekly
+percentage sits separately under the Spice button. At narrow widths, the
+journal stays in the connection status's accessible name while the visible row
+gives space to connection and version. The version remains focusable, and an
+available update has a reload mark and is actionable from the keyboard. Startup
+and reconnect states never present a retained runtime's cursor as live.
 
 The version's hover title and accessible name carry the full identity, and an
 update's carry the same rows beside the generation it offers. Three of its
