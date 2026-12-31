@@ -278,8 +278,8 @@ owns each rule summarized here.
   governs readiness on every pass, including the first. Charges survive pass
   boundaries and are evaluated against the current questions.
   A Design waits for its accepted nested Designs to settle and for execution
-  released by its accepted Plans. The relation is retained preparation, not
-  a dependency edge.
+  released by its accepted Plans, including work those Plans adopt and file.
+  The relation is retained preparation, not a dependency edge.
   The work settles by the fact that completes it: a completing `task done`,
   operator closure or deletion, a conclusion, or the clean final review of a
   flow that ends in review, which the review fact records as its completed

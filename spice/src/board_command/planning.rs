@@ -159,44 +159,37 @@ pub(super) fn bind_preparation(
     statement.preparation = Some(wire::TaskPreparation {
         filing_required: false,
         parent: parent.statement.body.born.clone(),
-        controller: if parent
-            .statement
-            .body
-            .intent
-            .is_some_and(wire::TaskIntent::is_design)
-        {
-            parent.statement.body.born.clone()
-        } else {
-            parent.statement.body.preparation.as_ref().map_or_else(
-                || parent.statement.body.born.clone(),
-                |preparation| {
-                    if preparation.parent == preparation.controller {
-                        return preparation.controller.clone();
-                    }
-                    // Retained Plans may name an older outer controller. New
-                    // execution still belongs to their direct Design boundary.
-                    snapshot
-                        .answer
-                        .tasks
-                        .iter()
-                        .find(|task| {
-                            task.statement.body.born == preparation.parent
-                                && task
-                                    .statement
-                                    .body
-                                    .intent
-                                    .is_some_and(wire::TaskIntent::is_design)
-                        })
-                        .map_or_else(
-                            || preparation.controller.clone(),
-                            |design| design.statement.body.born.clone(),
-                        )
-                },
-            )
-        },
+        controller: preparation_controller(parent, |ancestor| {
+            snapshot.answer.tasks.iter().any(|task| {
+                &task.statement.body.born == ancestor
+                    && task
+                        .statement
+                        .body
+                        .intent
+                        .is_some_and(wire::TaskIntent::is_design)
+            })
+        }),
         construction: statement.born.clone(),
     });
     Ok(())
+}
+
+/// New execution belongs to its Plan's immediate Design, even when the Plan
+/// was recorded with an older outer controller.
+pub(super) fn preparation_controller(
+    parent: &impl TermRow,
+    is_design: impl FnOnce(&TaskStamp) -> bool,
+) -> TaskStamp {
+    if parent.intent().is_some_and(wire::TaskIntent::is_design) {
+        return parent.born().clone();
+    }
+    let Some(preparation) = parent.preparation() else {
+        return parent.born().clone();
+    };
+    if preparation.parent != preparation.controller && is_design(&preparation.parent) {
+        return preparation.parent.clone();
+    }
+    preparation.controller.clone()
 }
 
 pub(super) fn creation_stays_draft(

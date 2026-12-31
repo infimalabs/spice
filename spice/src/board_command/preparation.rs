@@ -308,6 +308,26 @@ pub(super) fn prepare_pass(
     })
 }
 
+fn witness_design(
+    snapshot: &bus::TaskSnapshot,
+    task: &TaskStamp,
+    expected: &mut Vec<Witness>,
+) -> bool {
+    let Some(heads) = snapshot.task_heads(task) else {
+        expected.push(Witness::Absence { task: task.clone() });
+        return false;
+    };
+    expected.push(Witness::Task {
+        task: task.clone(),
+        head: heads.statement().position(),
+    });
+    heads
+        .statement()
+        .body()
+        .intent
+        .is_some_and(wire::TaskIntent::is_design)
+}
+
 pub(super) fn adopt_output(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -368,18 +388,14 @@ pub(super) fn adopt_output(
     ) {
         return outcome;
     }
+    let mut expected = command.expected().to_vec();
+    let controller = planning::preparation_controller(parent_heads, |ancestor| {
+        witness_design(&snapshot, ancestor, &mut expected)
+    });
     let preparation = wire::TaskPreparation {
         filing_required: true,
         parent: parent.clone(),
-        controller: parent_heads
-            .statement()
-            .body()
-            .preparation
-            .as_ref()
-            .map_or_else(
-                || parent.clone(),
-                |preparation| preparation.controller.clone(),
-            ),
+        controller,
         construction: output.clone(),
     };
     let at = match current_instant() {
@@ -391,7 +407,7 @@ pub(super) fn adopt_output(
         Err(outcome) => return outcome,
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
-    guard(&mut write, command.expected().to_vec());
+    guard(&mut write, expected);
     let fact = match write.fact(
         OutputControlled {
             output: output.clone(),
