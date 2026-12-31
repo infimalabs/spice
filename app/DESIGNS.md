@@ -50,17 +50,14 @@ task modify --pitch` for its problem sentence (the why), `task modify
 --description` or a `spice://task/HANDLE/description` write for the how, never
 from the browser, which hosts only principal sessions.
 
-## Concluding a Design
+## Finishing a Design
 
-Only the operator concludes a Design. A completed pass that offers no output
-opens in the Design's **Yours** row. It names the pass fact, then shows the
-accepted decisions and comments plus released output commits and final
-review, and the controlled work a collapse leaves unfinished. The statement,
-workflow, and claim heads that conclusion will check follow in one compact
-fact-style row rather than a sidebar column. One **Reason** field serves
-three actions: **Conclude as done** carries no comment and is disabled while
-the reason has text; **Collapse the Design** and **Return to the room** need
-it.
+The operator finishes a Design. A completed pass that offers no output opens
+in the Design's **Yours** row. It shows the pass fact, accepted decisions and
+comments, released output commits and final reviews, and Drafts finishing
+withdraws. The statement, workflow, and claim witnesses follow in one compact
+row. Choose **Delivered** or **Premise failed**, enter a **Note**, and select
+**Finish**. **Return to the room** uses the same note but needs no outcome.
 
 The board's recent-finished window remains capped at 20. Every accepted output
 of the mounted Design hydrates through the existing bounded targeted
@@ -80,10 +77,10 @@ even if a later phase completes the task; a finding never implies success.
 This evidence remains visible without a repository boundary. Commit evidence
 is separate, and no recorded review is distinct from loading or a read refusal.
 
-Concluding or collapsing atomically records that decision and the guarded
-Design conclusion; returning records only the material reason and keeps the
-Design open. Sending locks the row, refusal retains the reason, and only
-committed board authority moves the row.
+Finishing atomically records the decision, outcome, and note and withdraws
+unreleased controlled Drafts. Returning records the note and keeps the Design
+open. Sending locks the row, refusal retains the draft, and only committed
+board authority moves the row.
 
 ## Deciding a Design pass
 
@@ -133,9 +130,9 @@ authority witness or discard the operator's review. The draft, its answer,
 and the lock belong to that one pass: the Design's next completed pass opens
 an empty, unlocked draft without a reload.
 
-Conclusion and collapse decisions use the same preview, witness, pending, and
-refusal machinery as resolutions. Decisions and authorizations remain
-readable in the room's conversation, not a separate surface.
+Finish decisions use the same preview, witness, pending, and refusal machinery
+as resolutions. The finished Design's task detail shows its outcome and note;
+decisions and authorizations remain readable in the room's conversation.
 
 ## Preparation authority
 

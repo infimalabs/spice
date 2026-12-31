@@ -92,14 +92,15 @@ with no horizontal overflow or browser errors.
 Decision cards in the room and History share this same fact-code and
 output-state presentation.
 
-## Conclusion and collapse decisions
+## Design finish decisions
 
 A Design whose completed pass offers no output opens it in its **Yours** row.
 Check the pass fact, accepted decision comment, released output commit and
-final-review evidence, unfinished controlled work, and the
-statement/workflow/claim witnesses. **Conclude as done** is enabled only while
-the reason is blank; **Collapse the Design** and **Return to the room** are
-enabled only while it has material text.
+final-review evidence, Drafts finishing withdraws, and the
+statement/workflow/claim witnesses. **Finish** requires **Delivered** or
+**Premise failed** and a nonblank **Note**. **Return to the room** requires
+only the note. For each finish outcome, reopen the Design and verify its
+recorded outcome and note.
 
 The action bar and context disclosures are the complete GUI surface. They do
 not render a terminal command or serialized decision; the native actions own
@@ -118,8 +119,7 @@ pending clean review never reads as a clean final review. A completed clean
 review must retain its fact, reviewer, status, and note without Git; an output
 with no review must say so rather than imply success.
 
-Exercise accepted and returned decisions as under
-[Pass decisions](#pass-decisions), also verifying the conclusion fact.
+Exercise resolution and return as under [Pass decisions](#pass-decisions).
 
 ## Finished work disclosure
 
