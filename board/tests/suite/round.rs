@@ -117,6 +117,7 @@ fn arrived(index: u64, disposition: Option<body::PlanDisposition>) -> body::Task
         git: None,
         source: body::SourceBoundary::Proven { heads: Vec::new() },
         disposition,
+        design_outcome: None,
     }
 }
 

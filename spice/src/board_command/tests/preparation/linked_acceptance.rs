@@ -42,6 +42,7 @@ fn done(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHandle) -> Outc
         progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
             .expect("held work has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "the accepted behavior is verified")
         },
@@ -105,6 +106,7 @@ fn end_linked_pass(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(design, "the linked work settles this Design")
         },

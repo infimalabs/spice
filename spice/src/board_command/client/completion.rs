@@ -28,6 +28,19 @@ pub(super) fn client_done(
         .get_one::<String>("validation")
         .cloned()
         .unwrap_or_else(|| "completed by the authenticated lane".to_owned());
+    let design_outcome = match matches.get_one::<String>("finish").map(String::as_str) {
+        Some("delivered") => Some(body::DesignOutcome::Delivered),
+        Some("failed") => Some(body::DesignOutcome::Failed),
+        None => None,
+        Some(_) => unreachable!("CLI admits the two named finish outcomes"),
+    };
+    if design_outcome.is_some() && matches.get_one::<String>("validation").is_none() {
+        return refusal(
+            "task::finish-note-empty",
+            None,
+            "give --validation TEXT explaining the selected finish outcome",
+        );
+    }
     let disposition = match requested_disposition(repository, matches) {
         Ok(disposition) => disposition,
         Err(outcome) => return outcome,
@@ -42,6 +55,7 @@ pub(super) fn client_done(
         operation,
         validation.clone(),
         disposition.as_ref(),
+        design_outcome,
     ) {
         Ok(plan) => plan,
         Err(outcome) => return outcome,
@@ -69,6 +83,7 @@ pub(super) fn client_done(
         operation,
         validation,
         disposition.as_ref(),
+        design_outcome,
     ) {
         Ok(plan) => plan,
         Err(_) => return outcome,
@@ -144,6 +159,7 @@ fn completion_plan(
     operation: Option<wire::CanonicalUuid>,
     validation: String,
     disposition: Option<&DispositionRequest>,
+    design_outcome: Option<body::DesignOutcome>,
 ) -> Result<CompletionPlan, Outcome<CommandAnswer>> {
     let implicit = requested_task.is_none();
     let (task, heads) = match requested_task {
@@ -218,6 +234,7 @@ fn completion_plan(
             validation,
             operation: Some(operation),
             disposition,
+            design_outcome,
         },
         holder_acknowledged,
     })
@@ -228,7 +245,7 @@ pub(in crate::board_command) fn completion_plan_for_test(
     board: &BoardAnswer,
     task: &TaskHandle,
 ) -> Result<(), Outcome<CommandAnswer>> {
-    completion_plan(board, Some(task), None, String::new(), None).map(drop)
+    completion_plan(board, Some(task), None, String::new(), None, None).map(drop)
 }
 
 /// The typed disposition, witnessing a covering task's current statement. A

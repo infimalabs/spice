@@ -5,7 +5,7 @@ use board::round::{Closure, RoundError, RoundEvidence};
 use super::*;
 
 /// Whether `entry`'s held phase completes through a round: a shared target,
-/// or an open Design, whose every pass ends in a round awaiting the operator.
+/// or an open Design, whose every pass closes through a round.
 pub(in crate::board_command) fn shared_round(entry: &Entry) -> bool {
     wire::intent::is_open_design(entry.statement().intent, entry.workflow())
         || entry.completion().target(&entry.workflow().phase).get() > 1
@@ -25,11 +25,6 @@ pub(super) fn task_done_shared(
     let held = entry
         .claim_of(command.actor())
         .expect("shared completion requires an active claim");
-    let claimed = held.claimed();
-    let occupant = held.claim().occupant;
-    let phase = entry.workflow().phase;
-    let round = entry.completion().round;
-    let closes = entry.round_satisfied(Some(command.actor()));
     let (at, lane, _, placement, pass) = match done_transition(
         bus,
         snapshot,
@@ -42,6 +37,11 @@ pub(super) fn task_done_shared(
         Ok(value) => value,
         Err(outcome) => return outcome,
     };
+    let local =
+        match preparation::local::LocalPass::prepare(bus, snapshot, entry, done, pass.as_ref()) {
+            Ok(local) => local,
+            Err(outcome) => return outcome,
+        };
     let source = match bus.source_boundary(&lane) {
         Ok(source) => source,
         Err(error) => return store_fault("task::boundary-unreadable", error.to_string()),
@@ -58,36 +58,31 @@ pub(super) fn task_done_shared(
     let arrival = body::TaskArrived {
         task: entry.born().clone(),
         operation: Some(operation),
-        claimed,
+        claimed: held.claimed(),
         lane,
-        occupant,
-        phase,
-        round,
+        occupant: held.claim().occupant,
+        phase: entry.workflow().phase,
+        round: entry.completion().round,
         validation: done.validation.clone(),
         git: published,
         source,
         disposition: done.disposition.clone(),
+        design_outcome: done.design_outcome,
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
-    guard(&mut write, command.expected().to_vec());
-    snapshot.guard_ownership(&mut write);
-    snapshot.guard_design_round(&mut write, entry);
-    guard_planning_completion(snapshot, entry, &mut write);
-    let proposal = pass.map(|pass| {
-        guard_task_projection(&mut write, pass.task_barrier);
-        guard(&mut write, vec![pass.room]);
-        pass.proposal
-    });
-    let closure = match closes
-        .then(|| closing_round(snapshot, entry, command.actor(), &arrival, at))
-        .transpose()
-    {
-        Ok(closure) => closure.map(|closure| closure.with_proposal(proposal)),
+    let proposal = guard_round(&mut write, snapshot, command, entry, pass);
+    let closure = match closing_round(snapshot, entry, command.actor(), &arrival, at, proposal) {
+        Ok(closure) => closure,
         Err(error) => return rollback_release(parked, round_fault(error)),
     };
     let placed = super::placement::ClosePlacement::entry_or(placement.as_ref(), entry);
-    let (next, ownership, status) =
-        shared_receipt(snapshot, placed, command.actor(), closure.as_ref());
+    let (next, ownership, status) = shared_receipt(
+        snapshot,
+        placed,
+        command.actor(),
+        closure.as_ref(),
+        local.as_ref(),
+    );
     if let Some(closure) = &closure
         && let Err(outcome) = preparation::release::completed_plan(
             bus,
@@ -101,13 +96,21 @@ pub(super) fn task_done_shared(
     {
         return rollback_release(parked, outcome);
     }
-    let arrived = match append_arrival(&mut write, entry, command.actor(), arrival, FactCause::Root)
-    {
-        Ok(arrived) => arrived,
+    let released_by = match append_round(
+        &mut write,
+        entry,
+        command.actor(),
+        arrival,
+        closure,
+        next.clone(),
+    ) {
+        Ok(released_by) => released_by,
         Err(outcome) => return rollback_release(parked, outcome),
     };
-    let released_by = match append_closure(&mut write, closure, &next, arrived) {
-        Ok(released) => released,
+    let released_by = match local.map_or(Ok(released_by), |local| {
+        local.append(bus, command, repository, snapshot, &mut write, released_by)
+    }) {
+        Ok(released_by) => released_by,
         Err(outcome) => return rollback_release(parked, outcome),
     };
     commit_shared_arrival(
@@ -127,15 +130,36 @@ pub(super) fn task_done_shared(
     )
 }
 
-fn append_closure(
+fn guard_round(
     write: &mut JournalWrite,
+    snapshot: &ValidatedSnapshot,
+    command: &wire::AdmittedCommand,
+    entry: &Entry,
+    pass: Option<preparation::PassCheckout>,
+) -> Option<wire::rooms::SubmittedPass> {
+    guard(write, command.expected().to_vec());
+    snapshot.guard_ownership(write);
+    snapshot.guard_design_round(write, entry);
+    guard_planning_completion(snapshot, entry, write);
+    pass.map(|pass| {
+        guard_task_projection(write, pass.task_barrier);
+        guard(write, vec![pass.room]);
+        pass.proposal
+    })
+}
+
+fn append_round(
+    write: &mut JournalWrite,
+    entry: &Entry,
+    actor: &Actor,
+    arrival: body::TaskArrived,
     closure: Option<Closure>,
-    next: &Option<Box<str>>,
-    arrived: PendingFact,
+    next: Option<Box<str>>,
 ) -> Result<PendingFact, Outcome<CommandAnswer>> {
+    let arrived = append_arrival(write, entry, actor, arrival, FactCause::Root)?;
     match closure {
         Some(closure) => closure
-            .append(write, next.clone(), FactCause::Pending(arrived))
+            .append(write, next, FactCause::Pending(arrived))
             .map_err(|error| store_fault("task::round-completion-build", error.to_string())),
         None => Ok(arrived),
     }
@@ -149,7 +173,11 @@ fn closing_round(
     actor: &Actor,
     arrival: &body::TaskArrived,
     at: Instant,
-) -> Result<Closure, RoundError<Infallible>> {
+    proposal: Option<wire::rooms::SubmittedPass>,
+) -> Result<Option<Closure>, RoundError<Infallible>> {
+    if !entry.round_satisfied(Some(actor)) {
+        return Ok(None);
+    }
     let mut evidence = RoundEvidence::read(entry, snapshot_fact(snapshot))?;
     evidence.arrive(
         body::RoundParticipant {
@@ -163,7 +191,7 @@ fn closing_round(
         },
         arrival.disposition.clone(),
     );
-    Closure::new(entry, evidence, at)
+    Closure::new(entry, evidence, at).map(|closure| Some(closure.with_proposal(proposal)))
 }
 
 fn shared_receipt(
@@ -171,7 +199,20 @@ fn shared_receipt(
     entry: &Entry,
     actor: &Actor,
     closure: Option<&Closure>,
+    local: Option<&preparation::local::LocalPass<'_>>,
 ) -> (Option<Box<str>>, wire::intent::TaskOwnership, String) {
+    if let Some(local) = local {
+        let status = if local.finishes() {
+            "completed"
+        } else {
+            "pending"
+        };
+        return (
+            Some("spice task next".into()),
+            snapshot.ownership(entry),
+            status.to_owned(),
+        );
+    }
     let status = closure
         .map_or("arrived", |closure| {
             closure.transition().next().status.as_str()
@@ -331,12 +372,10 @@ impl ReviewArrival {
             git: evidence.git,
             source: evidence.source,
             disposition: snapshot.facts.plan_disposition(entry.born()).cloned(),
+            design_outcome: None,
         };
-        let closure = entry
-            .round_satisfied(Some(actor))
-            .then(|| closing_round(snapshot, entry, actor, &arrival, at))
-            .transpose()
-            .map_err(round_fault)?;
+        let closure =
+            closing_round(snapshot, entry, actor, &arrival, at, None).map_err(round_fault)?;
         Ok(Self { arrival, closure })
     }
 

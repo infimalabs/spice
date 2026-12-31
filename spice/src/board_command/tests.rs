@@ -246,6 +246,7 @@ fn verdict(task: &TaskHandle, finding: &str) -> TaskReview {
 /// A completion of `task` carrying only its validation.
 fn finished(task: &TaskHandle, validation: impl Into<String>) -> TaskDone {
     TaskDone {
+        design_outcome: None,
         task: task.clone(),
         validation: validation.into(),
         operation: None,

@@ -953,6 +953,7 @@ fn an_author_capture_submits_and_holds_its_own_draft() {
         progress_witnesses(&held, heads, author.lane, author.occupant, false)
             .expect("held draft has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&draft, "the draft is complete")
         },

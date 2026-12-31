@@ -44,6 +44,7 @@ fn end_pass(lanes: &Lanes, design: &wire::TaskHandle) -> Seq {
     let arrived = completed
         .fact(
             wire::body::TaskArrived {
+                design_outcome: None,
                 task: task.clone(),
                 operation: None,
                 claimed: round,

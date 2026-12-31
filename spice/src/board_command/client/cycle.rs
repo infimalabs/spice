@@ -12,7 +12,9 @@ pub(super) fn design_holder_next(handle: &TaskHandle) -> String {
     format!(
         "next: investigate every remaining question and record item-specific, source-backed \
          findings before `spice task done --validation \"...\"` ends your share of this pass \
-         of {handle}; only the operator decides a Design"
+         of {handle}. The operator decides a root pass; an accepted nested Design's final \
+         holder releases its filed Plans and Designs, or ends an empty pass with \
+         `spice task done --finish delivered|failed --validation \"...\"`"
     )
 }
 

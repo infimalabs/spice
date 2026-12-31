@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::*;
+use rooms::{admit_rooms, require_contribution_receipt, room_refusal};
+
+mod rooms;
 
 impl Journal {
     /// Evaluate a typed answer whose own error remains distinct from journal
@@ -59,15 +62,11 @@ impl Journal {
         run_guards(&transaction, current, std::mem::take(&mut write.guards))?;
         require_contribution_receipt(&write)?;
         let assigned = assign_positions(current, write.facts.len())?;
+        bind_decision_sources(&mut write, &assigned, current)?;
         let prepared = prepare_facts(&write, &assigned, current)?;
         insert_facts(&transaction, &write, &prepared)?;
-        fold_rooms(&transaction, &write.actor, &write.facts, &assigned)?;
+        admit_rooms(&transaction, &write.actor, &write.facts, &prepared)?;
         let proposed = || write.facts.iter().map(|proposed| &proposed.fact);
-        crate::rooms::require_packet_routes(proposed()).map_err(room_refusal)?;
-        crate::rooms::require_conversation_deliveries(&transaction, proposed())
-            .map_err(room_refusal)?;
-        crate::rooms::require_return_deliveries(&transaction, proposed()).map_err(room_refusal)?;
-        crate::rooms::require_open_controllers(&transaction, proposed()).map_err(room_refusal)?;
         let topic_mutation = apply_topic_moves(&transaction, proposed(), &assigned)?;
         let heads = std::mem::take(&mut write.heads);
         let task_topic_mutation = apply_heads(&transaction, &write, heads, &assigned)?;
@@ -82,6 +81,7 @@ impl Journal {
         prune_topic_projection(&transaction, topic_mutation, task_topic_mutation)?;
         crate::rooms::settle_controls(
             &transaction,
+            &write.actor,
             assigned
                 .iter()
                 .copied()
@@ -513,6 +513,30 @@ struct PreparedFact {
     envelope: Vec<u8>,
 }
 
+fn bind_decision_sources(
+    write: &mut JournalWrite,
+    assigned: &[wire::Seq],
+    current: Option<wire::Seq>,
+) -> Result<(), CommitError> {
+    for (index, proposed) in write.facts.iter_mut().enumerate() {
+        if !proposed.bind_decision_source {
+            continue;
+        }
+        let source = resolve_cause(proposed.cause, write.id, index, assigned, current)?
+            .expect("a staged pass decision has a cause");
+        let mut decided = proposed
+            .fact
+            .read::<wire::rooms::PreparationDecided>()
+            .expect("a pass decision has a decision body");
+        decided.decision.source = wire::rooms::RoomSource::Journal {
+            fact: wire::SequenceCode::new(source.get()),
+        };
+        let encoded = wire::encode(&wire::Fact::new(decided)).map_err(wire_fault)?;
+        proposed.fact = wire::decode(&encoded).map_err(wire_fault)?;
+    }
+    Ok(())
+}
+
 fn prepare_facts(
     write: &JournalWrite,
     assigned: &[wire::Seq],
@@ -577,83 +601,6 @@ fn insert_facts(
         insert_thread_index(transaction, fact.seq, fact.cause, write.origin.as_str())?;
     }
     Ok(())
-}
-
-/// Reject a raw contribution fact or a contribution command receipt unless
-/// the successful receipt proves exactly the one fact it spans.
-fn require_contribution_receipt(write: &JournalWrite) -> Result<(), CommitError> {
-    let contributions = write
-        .facts
-        .iter()
-        .filter_map(|proposed| proposed.fact.read::<wire::rooms::RoomContributed>())
-        .collect::<Vec<_>>();
-    let is_contribution_command = write
-        .receipt
-        .as_ref()
-        .is_some_and(|receipt| receipt.command.kind == wire::CommandKind::RoomContribute);
-    if contributions.is_empty() && !is_contribution_command {
-        return Ok(());
-    }
-    if write.facts.len() != 1 || contributions.len() != 1 {
-        return Err(room_refusal(crate::rooms::Refusal::Unsound(
-            "a room contribution receipt must span exactly one contribution fact".to_owned(),
-        )));
-    }
-    let Some(receipt) = write.receipt.as_ref() else {
-        return Err(room_refusal(crate::rooms::Refusal::Unsound(
-            "a room contribution fact has no command receipt".to_owned(),
-        )));
-    };
-    if !is_contribution_command {
-        return Err(room_refusal(crate::rooms::Refusal::Unsound(
-            "a room contribution fact has a receipt for another command".to_owned(),
-        )));
-    }
-    let request =
-        serde_json::from_value::<wire::intent::RoomContribute>(receipt.command.body.clone())
-            .map_err(|error| {
-                room_refusal(crate::rooms::Refusal::Unsound(format!(
-                    "room contribution request is not decodable: {error}"
-                )))
-            })?;
-    let answer =
-        serde_json::from_value::<wire::intent::RoomContributeAnswer>(receipt.result.clone())
-            .map_err(|error| {
-                room_refusal(crate::rooms::Refusal::Unsound(format!(
-                    "room contribution answer is not decodable: {error}"
-                )))
-            })?;
-    if !contributions[0].matches_command(&write.actor, &request, &receipt.command.expected, &answer)
-    {
-        return Err(room_refusal(crate::rooms::Refusal::Unsound(
-            "room contribution fact does not match its command receipt".to_owned(),
-        )));
-    }
-    Ok(())
-}
-
-/// Admit every room-authority consequence against stored authority before any
-/// head moves, so an unsound reference refuses the whole write.
-fn fold_rooms(
-    transaction: &Transaction<'_>,
-    actor: &wire::Actor,
-    facts: &[ProposedFact],
-    assigned: &[wire::Seq],
-) -> Result<(), CommitError> {
-    let mut stored = crate::rooms::Stored::new(transaction);
-    for (seq, proposed) in assigned.iter().zip(facts) {
-        crate::rooms::fold(&mut stored, *seq, actor, &proposed.fact).map_err(room_refusal)?;
-    }
-    Ok(())
-}
-
-fn room_refusal(refusal: crate::rooms::Refusal) -> CommitError {
-    match refusal {
-        crate::rooms::Refusal::Unsound(detail) => CommitError::Refused(
-            GuardRefusal::new(super::ROOM_AUTHORITY_REFUSED).with_detail(detail),
-        ),
-        other => CommitError::Fault(CommitFault::new(other.to_string())),
-    }
 }
 
 fn resolve_cause(

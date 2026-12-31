@@ -1,0 +1,149 @@
+use super::*;
+
+#[test]
+fn accepted_nested_design_releases_only_its_filed_plan_and_settles_locally() {
+    for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {
+        let (root, bus, epoch, seats) = fixture("nested-design-local-decision", 3);
+        let parent = add_controller(&bus, epoch, "Parent Design", wire::TaskIntent::Design, None);
+        capture_design(&bus, epoch, &seats[0], &parent);
+        let child = add_prepared(
+            &bus,
+            epoch,
+            &parent,
+            "Child Design",
+            Some(wire::TaskIntent::Design),
+            Some("design"),
+        );
+        assert_committed(end_pass(&bus, epoch, &seats[0], &parent));
+        let (_, proposal) = read_pass(&bus, epoch, &parent);
+        assert_eq!(
+            proposal
+                .outputs
+                .iter()
+                .map(|output| &output.task)
+                .collect::<Vec<_>>(),
+            vec![&child.born().unwrap()]
+        );
+        assert_committed(select_outputs(&bus, epoch, &parent, &[&child], 1));
+        let parent_stamp = parent.born().unwrap();
+        let child_stamp = child.born().unwrap();
+        assert!(open_workflow_waiting(&bus, epoch).contains(&parent_stamp));
+
+        capture_design(&bus, epoch, &seats[0], &child);
+        let plan = add_prepared(
+            &bus,
+            epoch,
+            &child,
+            "Local Plan",
+            Some(wire::TaskIntent::Plan),
+            Some("plan,review"),
+        );
+        let pinned = output_revision(at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &plan));
+        for target in [2, 1] {
+            assert_committed(crate::board_command::tests::completion_target::set_target(
+                &bus,
+                epoch,
+                &Actor::TEST_PRINCIPAL,
+                &child,
+                ("design", target),
+            ));
+        }
+        let holder = Actor::Lane(seats[0].lane);
+        if outcome == body::DesignOutcome::Delivered {
+            free_active(&bus, epoch, &holder, &seats[0], &child);
+        } else {
+            lapse_claim(&bus, epoch, &seats[0], &child);
+        }
+        let interrupted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert!(at(&interrupted, &plan).workflow.body.is_draft());
+        assert!(at(&interrupted, &child).design_cycle.pass.is_none());
+        assert_committed(end_pass(&bus, epoch, &seats[1], &child));
+        let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert!(at(&released, &plan).workflow.body.is_activated());
+        assert!(at(&released, &child).design_cycle.pass.is_none());
+        let waits = open_workflow_waiting(&bus, epoch);
+        assert!(waits.contains(&parent_stamp) && waits.contains(&child_stamp));
+        let plan_stamp = plan.born().unwrap();
+        let authorization = bus
+            .read(move |read| read.authorization_head(&plan_stamp))
+            .unwrap()
+            .unwrap();
+        assert_eq!(authorization.body().decision.controller, child_stamp);
+        assert_eq!(authorization.body().output_revisions, vec![pinned]);
+
+        claim_task(&bus, epoch, &seats[0], &holder, &plan);
+        let work = add_prepared(&bus, epoch, &plan, "Local execution", None, Some("todo"));
+        assert_committed(complete_share(&bus, epoch, &seats[0], &plan));
+        claim_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &plan);
+        assert_committed(review_clean(&bus, epoch, &seats[1], &plan));
+        let waits = open_workflow_waiting(&bus, epoch);
+        assert!(waits.contains(&parent_stamp) && waits.contains(&child_stamp));
+        claim_and_complete_task(&bus, epoch, &seats[1], &Actor::Lane(seats[1].lane), &work);
+        let settled_work = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert!(at(&settled_work, &work).workflow.body.status.is_completed());
+        let waiting = wire::rooms::DesignCycle::WaitingOnSelectedWork;
+        assert_eq!(
+            settled_work.design_cycles.get(&parent_stamp),
+            Some(&waiting)
+        );
+        assert_ne!(settled_work.design_cycles.get(&child_stamp), Some(&waiting));
+
+        finish_nested(&bus, epoch, &seats[2], &child, outcome);
+        let settled = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_ne!(settled.design_cycles.get(&parent_stamp), Some(&waiting));
+        clean(&root, bus);
+    }
+}
+
+fn finish_nested(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    child: &TaskHandle,
+    outcome: body::DesignOutcome,
+) {
+    wake_design(bus, epoch, child);
+    capture_for(bus, epoch, seat, child);
+    cover_questions(bus, epoch, seat, child);
+    let actor = Actor::Lane(seat.lane);
+    let note = "The final research pass recorded the outcome.";
+    post_observation(bus, epoch, actor.clone(), child, note);
+    assert_eq!(
+        refusal_reason(&complete_share(bus, epoch, seat, child)),
+        "preparation::local-outcome-required"
+    );
+    let held = board(bus, epoch, actor.clone());
+    assert_committed(issue(
+        bus,
+        epoch,
+        actor.clone(),
+        CommandKind::TaskDone,
+        progress_witnesses(&held, at(&held, child), seat.lane, seat.occupant, false).unwrap(),
+        &TaskDone {
+            design_outcome: Some(outcome),
+            operation: Some(completion_operation()),
+            ..finished(child, note)
+        },
+    ));
+    let settled = board(bus, epoch, actor);
+    let workflow = &at(&settled, child).workflow.body;
+    assert!(workflow.status.is_completed());
+    assert_eq!(
+        workflow.concluded_positively(),
+        outcome == body::DesignOutcome::Delivered
+    );
+    let facts = bus
+        .transact(|journal| bus::JournalTransaction::settled(journal.fact_snapshot().unwrap()))
+        .unwrap();
+    let child = child.born().unwrap();
+    let finish = facts
+        .facts()
+        .iter()
+        .find_map(|row| {
+            row.fact
+                .read::<body::TaskConcluded>()
+                .filter(|finish| finish.task == child)
+        })
+        .expect("nested finish retains its explicit note");
+    assert_eq!(finish.conclusion.note(), Some(note));
+}

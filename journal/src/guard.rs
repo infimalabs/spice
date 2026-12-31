@@ -689,7 +689,34 @@ impl JournalWrite {
             write: self.id,
             index: self.facts.len(),
         };
-        self.facts.push(ProposedFact { fact, cause });
+        self.facts.push(ProposedFact {
+            fact,
+            cause,
+            bind_decision_source: false,
+        });
+        Ok(pending)
+    }
+
+    /// Record a preparation decision whose source is the round completion
+    /// staged earlier in this same write.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a foreign round or an invalid decision body.
+    pub fn decide_after_pass(
+        &mut self,
+        mut decision: wire::rooms::PreparationDecision,
+        pass: PendingFact,
+    ) -> Result<PendingFact, BuildError> {
+        // Reserve the widest wire source for envelope admission before positions exist.
+        decision.source = wire::rooms::RoomSource::Journal {
+            fact: wire::SequenceCode::new(u64::MAX),
+        };
+        let pending = self.fact(
+            wire::rooms::PreparationDecided { decision },
+            FactCause::Pending(pass),
+        )?;
+        self.facts[pending.index].bind_decision_source = true;
         Ok(pending)
     }
     /// Commit instant shared by every fact and head in this proposal.
@@ -986,6 +1013,7 @@ impl JournalWrite {
 struct ProposedFact {
     fact: wire::AnyFact,
     cause: FactCause,
+    bind_decision_source: bool,
 }
 
 type HeadBuilder = dyn FnOnce(wire::Seq) -> Result<HeadRow, String> + Send + 'static;

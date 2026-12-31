@@ -19,11 +19,13 @@ pub(super) fn replay_task_completion(
         arrived.validation == done.validation
             && arrived.operation == Some(operation)
             && arrived.disposition == done.disposition
+            && arrived.design_outcome == done.design_outcome
     } else {
         let completed = envelope.fact.read::<body::TaskDone>()?;
         completed.terminal.is_some()
             && completed.validation == done.validation
             && completed.disposition == done.disposition
+            && done.design_outcome.is_none()
     };
     if envelope.actor != *command.actor() || !matches {
         return None;

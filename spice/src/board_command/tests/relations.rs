@@ -218,7 +218,7 @@ fn controller_edges_traverse_from_controller_or_controlled_task() {
         &bus,
         epoch,
         "Relationship controller",
-        wire::TaskIntent::Plan,
+        wire::TaskIntent::Design,
         None,
     );
     let controlled =

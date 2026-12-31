@@ -224,6 +224,7 @@ fn open_capacity_seats_distinct_lanes_whose_claims_end_one_at_a_time() {
             CommandKind::TaskDone,
             expected,
             &TaskDone {
+                design_outcome: None,
                 operation: Some(completion_operation()),
                 ..finished(&task, evidence.to_owned())
             },
@@ -300,6 +301,7 @@ fn shared_round_history_records_each_participants_own_completion_once() {
             CommandKind::TaskDone,
             expected,
             &TaskDone {
+                design_outcome: None,
                 operation: Some(completion_operation()),
                 ..finished(&task, format!("evidence from {actor}"))
             },
@@ -386,6 +388,7 @@ fn lowering_a_satisfied_unheld_round_advances_from_durable_arrivals() {
             CommandKind::TaskDone,
             expected,
             &TaskDone {
+                design_outcome: None,
                 operation: Some(completion_operation()),
                 ..finished(&task, format!("participant {}", seat.lane))
             },
@@ -456,6 +459,7 @@ fn ending_the_last_claim_closes_a_lowered_satisfied_round() {
             CommandKind::TaskDone,
             expected,
             &TaskDone {
+                design_outcome: None,
                 operation: Some(completion_operation()),
                 ..finished(&task, "first participant arrived")
             },

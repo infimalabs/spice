@@ -183,14 +183,28 @@ fn assert_amended_correction_refusals(fixture: &AmendedCorrectionFixture) {
 fn a_live_acceptance_free_child_is_the_only_completion_remedy() {
     let fixture = amended_correction_fixture();
     let finder = Actor::Lane(fixture.seats[0].lane);
-    let blocker = add_associated(
+    let born = stamp("Unfinished correction child");
+    let topic = "/board/test".parse::<wire::Topic>().expect("fixture topic");
+    let blocker = TaskHandle::for_topic(&topic, &born);
+    let add = TaskAdd {
+        preparation: Some(fixture.correction.clone()),
+        topic: Some(topic.into()),
+        ..adding(
+            "Unfinished correction child",
+            "This candidate lacks acceptance.",
+        )
+    };
+    let current = board(&fixture.bus, fixture.epoch, finder.clone());
+    let mut expected = vec![Witness::Absence { task: born }];
+    append_preparation_witnesses(&current, &add, &mut expected).expect("preparation witnesses");
+    assert_committed(issue(
         &fixture.bus,
         fixture.epoch,
         finder,
-        "Unfinished correction child",
-        Some(&fixture.correction),
-        Some(wire::TaskIntent::Plan),
-    );
+        CommandKind::TaskAdd,
+        expected,
+        &add,
+    ));
     let before = board(&fixture.bus, fixture.epoch, Actor::TEST_PRINCIPAL);
     let correction_before = at(&before, &fixture.correction).clone();
     let blocker_before = at(&before, &blocker).clone();

@@ -315,6 +315,7 @@ fn a_forced_withdrawal_stops_the_lane_it_displaced() {
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&task, "work the operator withdrew")
         },

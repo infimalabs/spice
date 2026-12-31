@@ -150,6 +150,9 @@ pub(super) fn task_done(
     {
         return replayed;
     }
+    if let Err(outcome) = preparation::local::admit_finish_request(done, entry) {
+        return outcome;
+    }
     if shared_round(entry) {
         return task_done_shared(bus, command, done, repository, &snapshot, entry, operation);
     }
@@ -794,7 +797,7 @@ fn carried_claim_answer(
 
 /// `entry` once `actor` frees its active claim under `statement` and
 /// `workflow`.
-fn freed_projection(
+pub(super) fn freed_projection(
     entry: &Entry,
     actor: &Actor,
     statement: wire::TaskHead,

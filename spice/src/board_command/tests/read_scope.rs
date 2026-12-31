@@ -206,6 +206,7 @@ fn scoped_reads_preserve_completed_dependencies_and_claim_conflicts_without_unre
         progress_witnesses(&held, heads, seats[0].lane, seats[0].occupant, false)
             .expect("held task has completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(TaskDone::operation_for_claim(
                 heads
                     .latest_claim()
@@ -303,6 +304,7 @@ fn open_read_offers_the_full_board_allocation_order_from_its_bounded_rows() {
         progress_witnesses(&held, heads, seats[0].lane, seats[0].occupant, false)
             .expect("held task has completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(TaskDone::operation_for_claim(
                 heads
                     .latest_claim()
@@ -919,6 +921,7 @@ fn implicit_completion_reads_completed_prerequisites_before_advancing_a_plan() {
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(TaskDone::operation_for_claim(
                 heads
                     .latest_claim()

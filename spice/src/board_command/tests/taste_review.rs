@@ -718,6 +718,7 @@ fn held_done(
         progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
             .expect("held taste review has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, "acceptance is already substantive")
         },

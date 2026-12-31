@@ -9,6 +9,7 @@ fn done_command(
     let lane = Actor::Lane(seat.lane);
     let held = board(bus, epoch, lane.clone());
     let done = TaskDone {
+        design_outcome: None,
         task: task.clone(),
         validation: "the remote answered".to_owned(),
         disposition: None,

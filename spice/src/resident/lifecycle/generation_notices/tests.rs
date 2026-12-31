@@ -593,6 +593,7 @@ fn arrive_participant(bus: &Bus, task: &TaskStamp, lane: CanonicalUuid) {
     let arrived = write
         .fact(
             wire::body::TaskArrived {
+                design_outcome: None,
                 task: task.clone(),
                 operation: None,
                 claimed,

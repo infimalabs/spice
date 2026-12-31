@@ -16,10 +16,13 @@ pub(super) fn expected(
     let (projection, refusals) = History::rebuild(facts.iter().filter_map(|(seq, record)| {
         let envelope = record.envelope.as_ref()?;
         Some((
-            wire::Seq::new(*seq)?,
-            &envelope.actor,
+            crate::rooms::pass::Row {
+                seq: wire::Seq::new(*seq)?,
+                actor: &envelope.actor,
+                cause: envelope.cause,
+                fact: &envelope.fact,
+            },
             envelope.at,
-            &envelope.fact,
         ))
     }));
     for (seq, refusal) in refusals {

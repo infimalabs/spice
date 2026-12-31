@@ -373,6 +373,7 @@ fn completion_receipt_resolves_the_entered_phase_not_the_phase_just_finished() {
         CommandKind::TaskDone,
         progress_witnesses(&held, at(&held, &task), seat.lane, seat.occupant, false).unwrap(),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(&task, "Current work is ready for review")
         },

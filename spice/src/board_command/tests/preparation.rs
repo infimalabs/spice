@@ -191,6 +191,7 @@ pub(super) fn complete_share(
         )
         .expect("pass completion witnesses"),
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(controller, "every question is investigated")
         },
@@ -524,16 +525,6 @@ fn add_output(bus: &Bus, epoch: CanonicalUuid, controller: &TaskHandle, name: &s
     add_prepared(bus, epoch, controller, name, None, None)
 }
 
-fn add_output_with_flow(
-    bus: &Bus,
-    epoch: CanonicalUuid,
-    controller: &TaskHandle,
-    name: &str,
-    flow: &str,
-) -> TaskHandle {
-    add_prepared(bus, epoch, controller, name, None, Some(flow))
-}
-
 /// Add a reviewed Plan under `controller` through explicit preparation.
 pub(super) fn add_plan_output(
     bus: &Bus,
@@ -625,6 +616,7 @@ mod decision_wait;
 mod graph;
 mod interruption;
 mod linked_acceptance;
+mod nested;
 mod ordinary_output;
 mod pass;
 mod returned;

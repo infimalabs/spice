@@ -10,13 +10,14 @@ use super::{
     require_task, subject, unsound,
 };
 
-/// The operator's decision of one completed pass. Every output it bases on or
-/// rules on is controlled by the decided Design; the command witnessed each
-/// basis head current when the decision was admitted.
+/// Record a decision over the controller's admitted outputs. A locally
+/// resolved nested pass uses its direct children, including retained Drafts
+/// whose older construction lineage recorded an outer controller.
 pub(super) fn decide(
     authority: &mut impl Authority,
     seq: Seq,
     decision: PreparationDecision,
+    local: bool,
 ) -> Result<(), Refusal> {
     let controller = &decision.decision.controller;
     require_task(authority, controller, "decision controller")?;
@@ -32,7 +33,12 @@ pub(super) fn decide(
         .chain(ruled)
     {
         match authority.task(output)? {
-            Some(Some(preparation)) if preparation.controller == *controller => {}
+            Some(Some(preparation))
+                if if local {
+                    preparation.parent == *controller
+                } else {
+                    preparation.controller == *controller
+                } => {}
             Some(_) => {
                 return unsound(format!(
                     "decided output {output} is not controlled by {controller}"

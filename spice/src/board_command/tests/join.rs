@@ -751,6 +751,7 @@ fn complete(
         CommandKind::TaskDone,
         expected,
         &TaskDone {
+            design_outcome: None,
             operation: Some(completion_operation()),
             ..finished(task, format!("evidence from {}", seat.lane))
         },

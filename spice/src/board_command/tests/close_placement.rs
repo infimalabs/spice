@@ -92,6 +92,7 @@ fn done(
         progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
             .expect("the claimant has progress witnesses"),
         &TaskDone {
+            design_outcome: None,
             task: task.clone(),
             validation: "the placed work is verified".to_owned(),
             disposition,

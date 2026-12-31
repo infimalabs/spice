@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use wire::{
-    Actor, AnyFact, CanonicalUuid, Instant, Seq, TaskPreparation, TaskStamp, TranscriptSourceHead,
-};
+use wire::{CanonicalUuid, Instant, Seq, TaskPreparation, TaskStamp, TranscriptSourceHead};
 
 use super::{Authority, Change, Projection, Refusal, claims, dependencies, fold};
 
@@ -28,11 +26,15 @@ impl History {
     /// Fold the complete canonical history, collecting every refusal by
     /// position instead of stopping at the first.
     pub(crate) fn rebuild<'a>(
-        facts: impl IntoIterator<Item = (Seq, &'a Actor, Instant, &'a AnyFact)>,
+        facts: impl IntoIterator<Item = (super::pass::Row<'a>, Instant)>,
     ) -> (Projection, Vec<(Seq, Refusal)>) {
         let mut history = Self::default();
         let mut refusals = Vec::new();
-        for (seq, actor, at, fact) in facts {
+        let mut recent = super::pass::Recent::default();
+        for (row, at) in facts {
+            let super::pass::Row {
+                seq, actor, fact, ..
+            } = row;
             if let Some((task, holder)) = history.acknowledgements.observe(actor, at, fact)
                 && let Some(claim) = history
                     .active_claims
@@ -41,9 +43,10 @@ impl History {
             {
                 claim.position = seq;
             }
-            if let Err(refusal) = fold(&mut history, seq, actor, fact) {
+            if let Err(refusal) = fold(&mut history, row, &recent) {
                 refusals.push((seq, refusal));
             }
+            recent.observe(row);
         }
         (history.projection, refusals)
     }
@@ -165,6 +168,21 @@ impl Authority for History {
             .authorizations
             .values()
             .any(|row| row.decision == decision))
+    }
+
+    fn selected_by(&self, output: &TaskStamp, controller: &TaskStamp) -> Result<bool, Refusal> {
+        let target = (output.to_string(), String::new());
+        Ok(self
+            .projection
+            .authorizations
+            .range(target..)
+            .take_while(|((selected, _), _)| selected == output.as_str())
+            .any(|(_, row)| {
+                self.projection
+                    .proposals
+                    .get(&row.decision)
+                    .is_some_and(|decision| decision.controller == controller.as_str())
+            }))
     }
 
     fn operator_direction(&self, key: &str) -> Result<Option<CanonicalUuid>, Refusal> {
