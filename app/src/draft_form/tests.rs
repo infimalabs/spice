@@ -79,14 +79,13 @@ fn refreshes_that_carry_no_newer_revision_keep_every_typed_field() {
 }
 
 #[test]
-fn a_newer_revision_rebases_untouched_fields_and_keeps_typed_ones() {
+fn a_newer_revision_rebases_disjoint_edits_without_replacing_them() {
     let row = draft(1);
     let mut form = DraftForm::open(&row);
     form.edit(DraftField::Description, "Typed".to_owned());
 
     form.refresh(&revised(&row, 5, |row| {
         row.presentation_title = "Retitled elsewhere".to_owned();
-        row.statement.body.description = Some("Elsewhere".to_owned());
     }));
 
     assert_eq!(form.fields().get(DraftField::Title), "Retitled elsewhere");
@@ -98,6 +97,97 @@ fn a_newer_revision_rebases_untouched_fields_and_keeps_typed_ones() {
     // the flow, so the plan phase keeps owning the contract.
     assert!(request.term.is_none());
     assert_eq!(request.flow, None);
+    assert_eq!(expected, witness(&row, 5));
+}
+
+#[test]
+fn a_conflict_blocks_saving_and_handoff_until_its_displayed_value_is_resolved() {
+    let row = draft(1);
+    let mut form = DraftForm::open(&row);
+    form.edit(DraftField::Description, "My description".to_owned());
+    form.edit(DraftField::Title, "My title".to_owned());
+    let peer = revised(&row, 5, |row| {
+        row.statement.body.description = Some("Peer description".to_owned());
+        row.presentation_title = "Peer title".to_owned();
+    });
+    form.refresh(&peer);
+    assert_eq!(
+        form.conflicts().collect::<Vec<_>>(),
+        vec![
+            (DraftField::Title, "Peer title"),
+            (DraftField::Description, "Peer description"),
+        ]
+    );
+    assert_eq!(form.fields().get(DraftField::Description), "My description");
+    assert_eq!(form.fields().get(DraftField::Title), "My title");
+    assert!(form.save(None).is_err());
+    let saved_context = prepare_context(composed("Peer description", &[])).unwrap();
+    form.edit(DraftField::Title, "Peer title".to_owned());
+    assert!(!form.matches_admitted(&saved_context, &[]));
+
+    let latest = revised(&peer, 7, |row| {
+        row.statement.body.description = Some("Newer description".to_owned());
+    });
+    form.refresh(&latest);
+    assert!(!form.resolve(DraftField::Description, "Peer description", true));
+    assert!(form.save(None).is_err());
+    assert!(form.resolve(DraftField::Description, "Newer description", true));
+    let (request, expected) = save(&form);
+    assert_eq!(request.description.as_deref(), Some("My description"));
+    assert_eq!(request.title, None);
+    assert_eq!(expected, witness(&row, 7));
+
+    let another = revised(&latest, 9, |row| {
+        row.statement.body.description = Some("Different again".to_owned());
+    });
+    form.refresh(&another);
+    assert!(form.save(None).is_err());
+    assert!(form.resolve(DraftField::Description, "Different again", false));
+    let saved_context = prepare_context(composed("Different again", &[])).unwrap();
+    assert!(form.matches_admitted(&saved_context, &[]));
+}
+
+#[test]
+fn a_landed_save_does_not_conflict_with_typing_after_submission() {
+    let row = draft(1);
+    let mut form = DraftForm::open(&row);
+    form.edit(DraftField::Description, "Submitted".to_owned());
+    let sent = form.fields().clone();
+    form.edit(DraftField::Description, "Continuing to type".to_owned());
+    form.refresh(&revised(&row, 5, |row| {
+        row.statement.body.description = Some("Submitted".to_owned());
+    }));
+    form.saved(sent, row.statement.position);
+    let (request, expected) = save(&form);
+    assert_eq!(request.description.as_deref(), Some("Continuing to type"));
+    assert_eq!(expected, witness(&row, 5));
+}
+
+#[test]
+fn reopening_a_locally_edited_description_does_not_authorize_overwriting_a_peer() {
+    let row = draft(1);
+    let key = "draft";
+    let mut store = DraftStore::default();
+    store.hydrate(key.to_owned(), "Before".to_owned(), Vec::new());
+    let peer = revised(&row, 5, |row| {
+        row.statement.body.description = Some("Peer description".to_owned());
+    });
+    let mut form = DraftForm::open(&peer);
+    form.restore_description("Before", store.drawn_body(key));
+    assert_eq!(
+        form.fields().get(DraftField::Description),
+        "Peer description"
+    );
+    store.keep_detached(key.to_owned(), None, "Before", "Stored locally".to_owned());
+    form.restore_description(&store.get(key).unwrap().body, store.drawn_body(key));
+    assert_eq!(form.fields().get(DraftField::Description), "Stored locally");
+    assert!(form.save(None).is_err());
+    assert!(form.resolve(DraftField::Description, "Peer description", true));
+    store.rebase_body(key.to_owned(), "Peer description".to_owned(), true);
+    let mut reopened = DraftForm::open(&peer);
+    reopened.restore_description(&store.get(key).unwrap().body, store.drawn_body(key));
+    let (request, expected) = save(&reopened);
+    assert_eq!(request.description.as_deref(), Some("Stored locally"));
     assert_eq!(expected, witness(&row, 5));
 }
 
@@ -116,7 +206,7 @@ fn only_a_landed_save_adopts_the_admitted_spelling_of_what_it_sent() {
 
     let mut landed = DraftForm::open(&row);
     let sent = typing(&mut landed);
-    landed.saved(sent);
+    landed.saved(sent, row.statement.position);
     landed.refresh(&admitted);
     assert_eq!(landed.fields().get(DraftField::Title), "Retitled");
     assert_eq!(
@@ -164,7 +254,7 @@ fn handoff_requires_admitted_fields_and_context() {
     assert!(!form.matches_admitted(&context("Before", &[]), &admitted));
 
     form.edit(DraftField::Title, "Revised title".to_owned());
-    form.saved(form.fields().clone());
+    form.saved(form.fields().clone(), row.statement.position);
     assert!(!form.matches_admitted(&edited, &admitted));
     let updated = revised(&row, 5, |row| {
         row.presentation_title = "Revised title".to_owned();

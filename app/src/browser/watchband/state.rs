@@ -114,11 +114,8 @@ pub(in crate::browser) enum ComposerAction {
         detail: Rc<wire::intent::TaskDetailAnswer>,
         discard: bool,
     },
-    /// Redraw a composer's text from a newer admitted revision.
-    SetBody {
-        lane: String,
-        body: String,
-    },
+    /// Advance the Draft description basis; optionally retain the local text.
+    RebaseDraftBody(String, String, bool),
     /// A save of `draft`, read from a Draft composer, landed.
     Saved {
         lane: String,
@@ -237,7 +234,7 @@ impl Reducible for ComposerDrafts {
                 next.0
                     .refresh_images(lane, detail.image_basis.as_deref(), &detail.media, discard);
             }
-            ComposerAction::SetBody { lane, body } => next.0.set_body(lane, body),
+            ComposerAction::RebaseDraftBody(id, body, keep) => next.0.rebase_body(id, body, keep),
             ComposerAction::Saved {
                 lane,
                 draft,

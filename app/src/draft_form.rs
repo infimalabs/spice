@@ -1,11 +1,8 @@
 //! An open Draft editor's own fields, and the one preparation every new or
 //! open Draft's rich context passes through.
 //!
-//! What the operator types belongs to the editor: a live projection of the
-//! Draft, whatever refreshed it, never rewrites a field they changed. The
-//! editor revises the latest admitted revision it has seen and witnesses it,
-//! so a Save sends exactly the fields the operator changed against that
-//! revision, and a refused Save keeps every typed field for the retry.
+//! Live refreshes rebase disjoint edits and hold overlapping edits for
+//! resolution. Saves witness the admitted revision and keep refused edits.
 //!
 //! A Draft's context is authored in the lane composer's draft state. Task,
 //! Plan, and Design prepare it the same way: a new Draft's first line is its
@@ -21,7 +18,7 @@
 use wire::intent::{BoardTask, TaskAdd, TaskEdit, TaskMedia};
 use wire::pitch::{PITCH_CHARS, PitchRefusal};
 use wire::title::{TITLE_CHARS, TitleTooLong};
-use wire::{Media, TaskHandle, TaskIntent, TaskIntentEdit, TaskStamp, Witness};
+use wire::{Media, Seq, TaskHandle, TaskIntent, TaskIntentEdit, TaskStamp, Witness};
 
 use crate::client_action::DraftRequest;
 use crate::composer_drafts::{
@@ -146,6 +143,16 @@ pub(crate) enum DraftField {
 
 impl DraftField {
     const ALL: [Self; 4] = [Self::Title, Self::Pitch, Self::Intent, Self::Description];
+
+    fn admitted(self, row: &BoardTask) -> &str {
+        let statement = &row.statement.body;
+        match self {
+            Self::Title => &row.presentation_title,
+            Self::Pitch => &statement.pitch,
+            Self::Intent => statement.intent.map_or("", TaskIntent::as_str),
+            Self::Description => statement.description.as_deref().unwrap_or_default(),
+        }
+    }
 }
 
 /// The text each control of an open Draft holds.
@@ -159,14 +166,11 @@ pub(crate) struct DraftFields {
 
 impl DraftFields {
     fn admitted(row: &BoardTask) -> Self {
-        let statement = &row.statement.body;
         Self {
-            title: row.presentation_title.clone(),
-            pitch: statement.pitch.clone(),
-            intent: statement
-                .intent
-                .map_or_else(String::new, |intent| intent.as_str().to_owned()),
-            description: statement.description.clone().unwrap_or_default(),
+            title: DraftField::Title.admitted(row).to_owned(),
+            pitch: DraftField::Pitch.admitted(row).to_owned(),
+            intent: DraftField::Intent.admitted(row).to_owned(),
+            description: DraftField::Description.admitted(row).to_owned(),
         }
     }
 
@@ -203,6 +207,7 @@ impl DraftFields {
 pub(crate) struct DraftForm {
     basis: BoardTask,
     fields: DraftFields,
+    conflicts: [bool; DraftField::ALL.len()],
     /// The fields of the operator's last landed Save, until the revision it
     /// admitted arrives.
     saved: Option<DraftFields>,
@@ -214,6 +219,7 @@ impl DraftForm {
         Self {
             basis: row.clone(),
             fields: DraftFields::admitted(row),
+            conflicts: Default::default(),
             saved: None,
         }
     }
@@ -227,18 +233,61 @@ impl DraftForm {
         *self.fields.slot(field) = value;
     }
 
+    /// The context composer can retain local text after the editor closes.
+    /// Compare it with the value it was drawn from, not today's description.
+    pub(crate) fn restore_description(&mut self, typed: &str, drawn: Option<&str>) {
+        let field = DraftField::Description;
+        let saved = field.admitted(&self.basis).trim();
+        if drawn.is_some_and(|drawn| drawn.trim() == typed.trim()) || typed.trim() == saved {
+            return;
+        }
+        self.conflicts[field as usize] = drawn.is_none_or(|drawn| drawn.trim() != saved);
+        typed.clone_into(self.fields.slot(field));
+    }
+
+    pub(crate) fn has_conflicts(&self) -> bool {
+        self.conflicts.iter().any(|&conflict| conflict)
+    }
+
+    pub(crate) fn conflicts(&self) -> impl Iterator<Item = (DraftField, &str)> {
+        DraftField::ALL
+            .into_iter()
+            .filter(|&field| self.conflicts[field as usize])
+            .map(|field| (field, field.admitted(&self.basis)))
+    }
+
+    /// Resolve this field against the displayed saved value, not a later one.
+    /// Choosing the stored version leaves every other local field untouched.
+    pub(crate) fn resolve(&mut self, field: DraftField, saved: &str, keep_local: bool) -> bool {
+        let conflict = &mut self.conflicts[field as usize];
+        if !*conflict || field.admitted(&self.basis) != saved {
+            return false;
+        }
+        if !keep_local {
+            saved.clone_into(self.fields.slot(field));
+        }
+        *conflict = false;
+        true
+    }
+
     /// The operator's Save of `fields` landed.
-    pub(crate) fn saved(&mut self, fields: DraftFields) {
-        self.saved = Some(fields);
+    pub(crate) fn saved(&mut self, fields: DraftFields, based_on: Seq) {
+        if self.basis.statement.position == based_on {
+            self.saved = Some(fields);
+        } else {
+            // The board can show our own write before the command reply.
+            for field in DraftField::ALL {
+                if field.admitted(&self.basis).trim() == fields.get(field).trim() {
+                    self.conflicts[field as usize] = false;
+                }
+            }
+        }
     }
 
     /// A projection of the Draft rendered.
     ///
-    /// Another task reopens the editor on it, and a revision no newer than
-    /// the basis changes nothing. A newer revision becomes the basis: each
-    /// field the operator has not changed from the old basis, or still holds
-    /// as their landed Save sent it, takes the newly admitted value, and every
-    /// other field keeps their text.
+    /// Rebase untouched and converged fields. Keep independently typed text;
+    /// if the same field moved remotely, hold it for explicit resolution.
     pub(crate) fn refresh(&mut self, row: &BoardTask) {
         if row.statement.body.born != self.basis.statement.body.born {
             *self = Self::open(row);
@@ -247,14 +296,27 @@ impl DraftForm {
         if !newer(row, &self.basis) {
             return;
         }
-        let was = DraftFields::admitted(&self.basis);
-        let now = DraftFields::admitted(row);
         let sent = self.saved.take();
         for field in DraftField::ALL {
+            let was = field.admitted(&self.basis);
+            let now = field.admitted(row);
             let typed = self.fields.get(field);
-            if typed == was.get(field) || sent.as_ref().is_some_and(|sent| sent.get(field) == typed)
+            let conflict = &mut self.conflicts[field as usize];
+            if typed.trim() == was.trim()
+                || sent.as_ref().is_some_and(|sent| {
+                    sent.get(field) == typed && sent.get(field).trim() == now.trim()
+                })
             {
-                now.get(field).clone_into(self.fields.slot(field));
+                now.clone_into(self.fields.slot(field));
+                *conflict = false;
+            } else if typed.trim() == now.trim() {
+                *conflict = false;
+            } else if was.trim() != now.trim()
+                && sent
+                    .as_ref()
+                    .is_none_or(|sent| sent.get(field).trim() != now.trim())
+            {
+                *conflict = true;
             }
         }
         self.basis = row.clone();
@@ -263,7 +325,8 @@ impl DraftForm {
     /// A handoff witnesses the saved row, never the editor's unsaved changes.
     pub(crate) fn matches_admitted(&self, context: &PreparedSubmission, media: &[Media]) -> bool {
         let statement = &self.basis.statement.body;
-        self.fields.title.trim() == self.basis.presentation_title.trim()
+        !self.has_conflicts()
+            && self.fields.title.trim() == self.basis.presentation_title.trim()
             && self.fields.pitch.trim() == statement.pitch.trim()
             && self
                 .fields
@@ -279,6 +342,9 @@ impl DraftForm {
         &self,
         media: Option<(Vec<String>, Vec<Media>)>,
     ) -> Result<Vec<DraftRequest>, String> {
+        if self.has_conflicts() {
+            return Err("Resolve overlapping Draft edits before saving.".to_owned());
+        }
         let edit = self.statement_edit()?;
         let media = media
             .map(|(basis, media)| media_request(&self.basis.statement.body.handle, basis, media))

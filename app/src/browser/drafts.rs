@@ -128,9 +128,17 @@ impl Controls {
         mut requests: Vec<DraftRequest>,
         landed: Callback<TaskAnswer>,
         settled: Callback<bool>,
+        edited: Callback<()>,
     ) {
         let first = requests.remove(0);
+        let is_edit = matches!(&first, DraftRequest::Edit { .. });
         if requests.is_empty() {
+            let landed = Callback::from(move |answer| {
+                if is_edit {
+                    edited.emit(());
+                }
+                landed.emit(answer);
+            });
             self.send_settled(sender, first, landed, settled);
             return;
         }
@@ -141,11 +149,15 @@ impl Controls {
             sender,
             first,
             Callback::from(move |_: TaskAnswer| {
+                if is_edit {
+                    edited.emit(());
+                }
                 controls.send_each(
                     &next,
                     requests.clone(),
                     landed.clone(),
                     rest_settled.clone(),
+                    edited.clone(),
                 );
             }),
             Callback::from(move |accepted: bool| {
@@ -340,7 +352,7 @@ fn DraftEditor(props: &EditorProps) -> Html {
     let form = use_mut_ref(|| {
         let mut form = DraftForm::open(&props.row);
         if let Some(kept) = props.controls.composer.get(&key) {
-            form.edit(DraftField::Description, kept.body.clone());
+            form.restore_description(&kept.body, props.controls.composer.store().drawn_body(&key));
         }
         form
     });
@@ -392,6 +404,7 @@ fn DraftEditor(props: &EditorProps) -> Html {
         true,
     );
     let fields = form.borrow();
+    let conflicted = fields.has_conflicts();
     let preparation = props.row.statement.body.preparation.as_ref();
     let controlled = preparation.is_some();
     let parked = preparation.is_some_and(|scope| scope.is_parked(&props.row.workflow.body));
@@ -404,7 +417,7 @@ fn DraftEditor(props: &EditorProps) -> Html {
     };
     let create = (!controlled || parked).then(|| {
         html! {
-            <button type="submit" class="app-compact-control" value={FILE_SUBMITTER} disabled={!props.files}>
+            <button type="submit" class="app-compact-control" value={FILE_SUBMITTER} disabled={!props.files || conflicted}>
                 {if parked { "File Candidate" } else { "Create" }}
             </button>
         }
@@ -415,6 +428,7 @@ fn DraftEditor(props: &EditorProps) -> Html {
             <p class="muted">{guidance}</p>
             <form class="draft-form" onsubmit={submit}>
                 {content_fields(fields.fields(), &edit, context)}
+                {field_conflicts(props, &key, &form, &fields, &edit)}
                 <div class="draft-actions">
                     if let Some(issue) = image_issue {
                         <p role="status">{issue}
@@ -424,12 +438,70 @@ fn DraftEditor(props: &EditorProps) -> Html {
                             </button>
                         </p>
                     }
-                    <button type="submit" class="app-compact-control" disabled={!props.edits}>{"Save Draft"}</button>
+                    <button type="submit" class="app-compact-control" disabled={!props.edits || conflicted}>{"Save Draft"}</button>
                     {create}
                 </div>
             </form>
         </section>
     }
+}
+
+fn field_conflicts(
+    props: &EditorProps,
+    key: &str,
+    form: &Rc<std::cell::RefCell<DraftForm>>,
+    fields: &DraftForm,
+    edit: &Callback<(DraftField, String)>,
+) -> Html {
+    html! { for fields.conflicts().map(|(field, saved)| {
+        let label = match field {
+            DraftField::Title => "title",
+            DraftField::Pitch => "pitch",
+            DraftField::Intent => "kind",
+            DraftField::Description => "description",
+        };
+        let shown = match (field, saved) {
+            (DraftField::Intent, "") => "Task",
+            (_, "") => "(empty)",
+            (_, value) => value,
+        }.to_owned();
+        let saved: Rc<str> = Rc::from(saved);
+        let choose = |keep_local| {
+            let (form, edit) = (form.clone(), edit.clone());
+            let composer = props.controls.composer.clone();
+            let (key, saved) = (key.to_owned(), saved.clone());
+            Callback::from(move |_: MouseEvent| {
+                let mut draft = form.borrow_mut();
+                if !draft.resolve(field, &saved, keep_local) {
+                    return;
+                }
+                let value = draft.fields().get(field).to_owned();
+                drop(draft);
+                if field == DraftField::Description {
+                    composer.dispatch(ComposerAction::RebaseDraftBody(
+                        key.clone(),
+                        saved.to_string(),
+                        keep_local,
+                    ));
+                }
+                edit.emit((field, value));
+            })
+        };
+        html! {
+            <fieldset class="draft-conflict">
+                <legend>{format!("Your {label} and the saved {label} differ")}</legend>
+                <p>{"Saved value: "}{shown}</p>
+                <div class="draft-actions">
+                    <button type="button" class="app-compact-control" onclick={choose(true)}>
+                        {format!("Keep my {label}")}
+                    </button>
+                    <button type="button" class="app-compact-control" onclick={choose(false)}>
+                        {format!("Use saved {label}")}
+                    </button>
+                </div>
+            </fieldset>
+        }
+    }) }
 }
 
 /// Hand off a Draft-off creation exactly once after its images and admitted row
@@ -541,19 +613,15 @@ fn use_context_composer(key: &str, props: &EditorProps, description: &str) {
         },
     );
     let composer = props.controls.composer.clone();
-    let seen = use_mut_ref(|| None::<String>);
     let key = key.to_owned();
     let rebased = description == admitted;
-    use_effect_with(admitted, move |admitted| {
-        let previous = seen.borrow_mut().replace(admitted.clone());
-        if rebased
-            && previous.is_some_and(|previous| previous != *admitted)
-            && current_composer_draft(&key, &composer).body != *admitted
-        {
-            composer.dispatch(ComposerAction::SetBody {
-                lane: key,
-                body: admitted.clone(),
-            });
+    use_effect_with((admitted, rebased), move |(admitted, rebased)| {
+        if *rebased && composer.store().drawn_body(&key) != Some(admitted.as_str()) {
+            composer.dispatch(ComposerAction::RebaseDraftBody(
+                key,
+                admitted.clone(),
+                false,
+            ));
         }
     });
 }
@@ -596,6 +664,10 @@ fn editor_submit(
         let task = &row.statement.body.born;
         if controls.saving.borrow().contains(task) || !current_detail {
             results.settled("Wait for the saved Draft to refresh.");
+            return;
+        }
+        if form.borrow().has_conflicts() {
+            results.settled("Resolve overlapping Draft edits before saving or handing off.");
             return;
         }
         let Some(dom) = submitted_form(&event) else {
@@ -659,16 +731,27 @@ fn save_editor(
             return;
         }
     };
+    let based_on = requests.iter().find_map(|request| match request {
+        DraftRequest::Edit { expected, .. } => expected.iter().find_map(|witness| match witness {
+            Witness::Task { head, .. } => Some(*head),
+            _ => None,
+        }),
+        _ => None,
+    });
     let draft = context.snapshot;
     controls.saving.borrow_mut().insert(task.clone());
     controls.results.pending("Saving Draft…");
-    let sent = form.borrow().fields().clone();
-    let form = form.clone();
+    let edited = if let Some(based_on) = based_on {
+        let sent = form.borrow().fields().clone();
+        let form = form.clone();
+        Callback::from(move |()| form.borrow_mut().saved(sent.clone(), based_on))
+    } else {
+        Callback::noop()
+    };
     let composer = controls.composer.clone();
     let results = controls.results.clone();
     let key = key.to_owned();
     let landed = Callback::from(move |answer: TaskAnswer| {
-        form.borrow_mut().saved(sent.clone());
         composer.dispatch(ComposerAction::Saved {
             lane: key.clone(),
             draft: draft.clone(),
@@ -681,7 +764,7 @@ fn save_editor(
     let settled = Callback::from(move |_: bool| {
         saving.borrow_mut().remove(&task);
     });
-    controls.send_each(sender, requests, landed, settled);
+    controls.send_each(sender, requests, landed, settled, edited);
 }
 
 /// A pending author-held Draft no lane claims. Submitted Drafts have already

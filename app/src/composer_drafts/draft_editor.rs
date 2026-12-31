@@ -23,6 +23,20 @@ impl DraftStore {
         self.2.insert(target, saved);
     }
 
+    pub(crate) fn drawn_body(&self, target: &str) -> Option<&str> {
+        self.2.get(target).map(|drawn| drawn.body.as_str())
+    }
+
+    /// Record the description basis independently of the local text and images.
+    pub(crate) fn rebase_body(&mut self, target: String, body: String, keep_local: bool) {
+        if keep_local {
+            self.2.entry(target).or_default().body = body;
+        } else {
+            self.2.entry(target.clone()).or_default();
+            self.set_body(target, body);
+        }
+    }
+
     /// Draw the saved context unless the operator already holds a composition.
     pub(crate) fn hydrate(&mut self, target: String, body: String, media: Vec<Media>) {
         if self.0.contains_key(&target) {
