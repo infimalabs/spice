@@ -45,11 +45,6 @@ pub(crate) fn render_received_with_media_quotes(
     )
 }
 
-pub(crate) struct AttributedReceivedContext<'a> {
-    pub(crate) media_quotes: &'a [wire::MediaQuote],
-    pub(crate) speaker: Option<wire::CanonicalUuid>,
-}
-
 /// Render received text exactly as authored, with one leading card signoff.
 pub(crate) fn render_attributed_received_with_media_quotes(
     markdown: &str,
@@ -57,12 +52,8 @@ pub(crate) fn render_attributed_received_with_media_quotes(
     quotes: &[wire::QuotePresentation],
     quote_agents: &QuoteAgents,
     quote_sources: &QuoteSources,
-    context: AttributedReceivedContext<'_>,
+    media_quotes: &[wire::MediaQuote],
 ) -> RenderedMarkdown {
-    let AttributedReceivedContext {
-        media_quotes,
-        speaker,
-    } = context;
     render(
         markdown,
         Annotations {
@@ -75,7 +66,6 @@ pub(crate) fn render_attributed_received_with_media_quotes(
         media_quotes,
         Finish::ProseCard {
             card: &SENDLESS_CARD,
-            speaker,
             punctuate: false,
         },
     )
@@ -89,9 +79,6 @@ pub(crate) fn render_attributed_received(markdown: &str) -> RenderedMarkdown {
         &[],
         &QuoteAgents::new(),
         &BTreeMap::new(),
-        AttributedReceivedContext {
-            media_quotes: &[],
-            speaker: None,
-        },
+        &[],
     )
 }
