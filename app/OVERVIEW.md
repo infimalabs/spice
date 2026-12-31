@@ -299,12 +299,15 @@ draft phase.
 
 Recording opens task detail's full editor with its contract and images.
 **Save Draft** writes only changed title, pitch, intent or description, never
-acceptance or flow, and replaces images only when their set differs. Board,
-room, connection and detail refreshes never rewrite edited text, selection
-or focus. Reopening loads admitted images. A newer revision updates only
-untouched fields or values matching the landed Save; the next Save witnesses
-that revision. Refusal keeps all edits for retry. Opening another Draft starts
-from its latest admitted content.
+acceptance or flow. Text-only saves leave images alone. A refresh brings in
+saved images when you have not edited them. If another editor saves images
+while you are changing them, your images stay in the editor and neither Save
+nor handoff replaces the saved set. **Use saved images** discards only your
+local image changes; you can then apply them again to the current set.
+Board, room, connection and detail refreshes never rewrite edited text,
+selection or focus. A newer revision updates only untouched fields or values
+matching the landed Save. Refusal keeps edits for retry. Opening another
+Draft starts from its latest admitted content.
 The editor's **Create** advances the draft as a complete ordinary Task, Plan,
 or Design. A construction refusal marks the draft submitted, which closes the
 editor; an authority refusal writes nothing. Success replaces the draft with

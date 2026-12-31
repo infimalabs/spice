@@ -24,7 +24,7 @@ fn revised(row: &BoardTask, position: u64, revise: impl FnOnce(&mut BoardTask)) 
 }
 
 fn save(form: &DraftForm) -> (TaskEdit, Vec<Witness>) {
-    let Ok(mut requests) = form.save(Vec::new(), &[]) else {
+    let Ok(mut requests) = form.save(None) else {
         panic!("the form revises its Draft");
     };
     let Some(DraftRequest::Edit { request, expected }) = requests.pop() else {
@@ -54,7 +54,7 @@ fn an_opened_form_holds_the_admitted_content_and_saves_nothing_untouched() {
         .map(|field| fields.get(field)),
         ["Draft 1", "", "Before"],
     );
-    assert!(form.save(Vec::new(), &[]).is_err());
+    assert!(form.save(None).is_err());
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn another_task_reopens_the_form_on_its_own_latest_content() {
     form.refresh(&latest);
     assert_eq!(form.fields().get(DraftField::Title), "First, revised");
     assert_eq!(form.fields().get(DraftField::Description), "Before");
-    assert!(form.save(Vec::new(), &[]).is_err());
+    assert!(form.save(None).is_err());
 }
 
 fn image(name: &str) -> Media {
@@ -405,7 +405,7 @@ fn a_reopened_draft_rehydrates_its_images_and_saves_only_a_changed_set() {
     assert_eq!(context.message, "Before");
     let snapshot = context.snapshot.clone();
     let form = DraftForm::open(&row);
-    assert!(form.save(context.attachments.clone(), &admitted).is_err());
+    assert!(form.save(None).is_err());
 
     store.hydrate(key.clone(), String::new(), Vec::new());
     let rehydrated = prepared(&store);
@@ -413,8 +413,12 @@ fn a_reopened_draft_rehydrates_its_images_and_saves_only_a_changed_set() {
     assert_eq!(rehydrated.attachments, context.attachments);
     assert_eq!(rehydrated.snapshot, snapshot);
 
-    let trimmed = vec![admitted[1].clone()];
-    let Ok(mut requests) = form.save(trimmed, &admitted) else {
+    let basis = vec!["A1".to_owned(), "A2".to_owned()];
+    store.refresh_images(key.clone(), Some(&basis), &admitted, false);
+    store.draft_mut(key.clone()).attachments.remove(0);
+    let edit_basis = store.image_edit_basis(&key, Some(&basis)).unwrap().unwrap();
+    let Ok(mut requests) = form.save(Some((edit_basis.to_vec(), prepared(&store).attachments)))
+    else {
         panic!("a changed image set saves");
     };
     let (Some(DraftRequest::Media { request, expected }), true) =
@@ -423,6 +427,7 @@ fn a_reopened_draft_rehydrates_its_images_and_saves_only_a_changed_set() {
         panic!("only the image set is saved");
     };
     assert_eq!(request.task, row.statement.body.handle);
+    assert_eq!(request.expected_images, basis);
     assert_eq!(request.media, vec![admitted[1].clone()]);
     assert_eq!(
         expected,
@@ -430,4 +435,66 @@ fn a_reopened_draft_rehydrates_its_images_and_saves_only_a_changed_set() {
             task: row.statement.body.born.clone()
         }]
     );
+}
+
+#[test]
+fn a_title_edit_rebases_clean_images_but_a_media_edit_requires_resolution() {
+    let row = draft(1);
+    let mut form = DraftForm::open(&row);
+    let mut store = DraftStore::default();
+    let key = "spice-draft:1";
+    store.hydrate(key.to_owned(), "Before".to_owned(), Vec::new());
+    store.refresh_images(key.to_owned(), Some(&[]), &[], false);
+    store.draft_mut(key.to_owned()).body = "Local description".to_owned();
+    form.edit(DraftField::Title, "My title".to_owned());
+    let text_only_sent = store.get(key).unwrap().clone();
+    let saved = vec![image("peer.png")];
+    let first = vec!["A1".to_owned()];
+    store.refresh_images(key.to_owned(), Some(&first), &saved, false);
+    store.saved(key.to_owned(), text_only_sent, false);
+    let after = prepare_context(store.get(key).unwrap().clone()).unwrap();
+    assert_eq!(after.message, "Local description");
+    assert_eq!(after.attachments, saved);
+    assert_eq!(store.image_edit_basis(key, Some(&first)), Ok(None));
+    let (edit, _) = save(&form);
+    assert_eq!(edit.title.as_deref(), Some("My title"));
+
+    store.draft_mut(key.to_owned()).attachments.clear();
+    let second = vec!["A2".to_owned()];
+    let newer = vec![image("newer.png")];
+    store.refresh_images(key.to_owned(), Some(&second), &newer, false);
+    assert!(store.get(key).unwrap().attachments.is_empty());
+    assert!(store.image_edit_basis(key, Some(&second)).is_err());
+    store.refresh_images(key.to_owned(), Some(&second), &newer, true);
+    let after = prepare_context(store.get(key).unwrap().clone()).unwrap();
+    assert_eq!(after.attachments, newer);
+    assert_eq!(after.message, "Local description");
+    assert_eq!(store.image_edit_basis(key, Some(&second)), Ok(None));
+
+    store.draft_mut(key.to_owned()).attachments.clear();
+    assert_eq!(
+        store.image_edit_basis(key, Some(&second)),
+        Ok(Some(second.as_slice()))
+    );
+    assert!(store.image_edit_basis(key, None).is_err());
+}
+
+#[test]
+fn a_new_draft_keeps_unpublished_images_until_they_are_admitted() {
+    let key = "spice-draft:1";
+    let mut store = DraftStore::default();
+    let media = vec![image("pending.png")];
+    store.seed_draft(key.to_owned(), "New description".to_owned(), media.clone());
+    store.refresh_images(key.to_owned(), Some(&[]), &[], false);
+    let retry = prepare_context(store.get(key).unwrap().clone()).unwrap();
+    assert_eq!(retry.message, "New description");
+    assert_eq!(retry.attachments, media);
+    assert_eq!(
+        store.image_edit_basis(key, Some(&[])),
+        Ok(Some([].as_slice()))
+    );
+
+    let landed = ["A1".to_owned()];
+    store.refresh_images(key.to_owned(), Some(&landed), &media, false);
+    assert_eq!(store.image_edit_basis(key, Some(&landed)), Ok(None));
 }

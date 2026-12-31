@@ -368,6 +368,7 @@ fn task_detail_answer_round_trips_through_its_registered_shape() {
             wire::Media::from_base64("capture.png", "image/png", "iVBORw0KGgo=")
                 .expect("fixture media admits"),
         ],
+        image_basis: Some(vec!["A1".to_owned()]),
         closure: Some(TaskDetailClosure {
             position: seq(9),
             at: instant("2026-08-01T06:52:03.000Z"),

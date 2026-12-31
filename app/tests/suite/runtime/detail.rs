@@ -15,6 +15,7 @@ fn detail_answer(label: &str, title: &str) -> TaskDetailAnswer {
             wire::EnvironmentRequirements::default(),
         ),
         media: Vec::new(),
+        image_basis: None,
         closure: None,
         deletion: None,
         finish: None,

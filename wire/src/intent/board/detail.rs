@@ -211,6 +211,14 @@ pub struct TaskDetailAnswer {
     /// Bounded browser-renderable artifacts in task citation order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<crate::Media>,
+    /// Citation IDs for the complete image set in `media`, if the editor can
+    /// represent it. An empty list witnesses an empty set.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub image_basis: Option<Vec<String>>,
     /// The operator's closure, when the task was closed rather than done.
     #[serde(
         default,
