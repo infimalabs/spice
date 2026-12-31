@@ -112,7 +112,10 @@ fn detail_refusal_replaces_loading_with_explicit_unavailable_state() {
     let task = fixture_stamp("detail-missing");
 
     runtime.show_task_details([task.clone()]);
-    runtime.apply_task_detail(&task, &detail_refusal(&session, "task::detail-unknown"));
+    assert_eq!(runtime.task_detail(&task), Some(&TaskDetailState::Loading));
+    let sent = runtime.take_task_detail_reads(1, |_| false);
+    assert_eq!(sent.as_slice(), std::slice::from_ref(&task));
+    runtime.apply_task_detail(&sent[0], &detail_refusal(&session, "task::detail-unknown"));
 
     assert!(matches!(
         runtime.task_detail(&task),
