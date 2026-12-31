@@ -316,7 +316,7 @@ pub(super) fn render_media(media: &[wire::Media]) -> Html {
 }
 
 /// Command submits an observation; Shift+Command uses the composer's offered
-/// completion, Close for a task or Conclude for a Design.
+/// action, Finish when offered, otherwise Close.
 fn note_keyboard_submit(enabled: bool) -> Callback<KeyboardEvent> {
     Callback::from(move |event: KeyboardEvent| {
         if !enabled || event.key() != "Enter" || !(event.meta_key() || event.ctrl_key()) {
@@ -387,7 +387,9 @@ pub(super) fn creator_context_link(
 pub(super) struct TaskClosure {
     holder: Option<wire::Actor>,
     controlled: Vec<wire::TaskHandle>,
-    completion: Option<ComposerSettlement>,
+    design: bool,
+    close: bool,
+    finish: bool,
 }
 
 /// The settlement a composer offers for `heads`: none without the capability
@@ -402,15 +404,22 @@ pub(super) fn closure(
     if settled || !(can_close || can_conclude) {
         return None;
     }
-    let completion = match heads.design_standing() {
-        Some(standing) => (can_conclude && standing.is_open() && heads.nested_acceptance.is_none())
-            .then_some(ComposerSettlement::Conclude),
-        None => can_close.then_some(ComposerSettlement::Close),
-    };
+    let design = heads
+        .statement
+        .body
+        .intent
+        .is_some_and(wire::TaskIntent::is_design);
+    let finish = can_conclude
+        && heads
+            .design_standing()
+            .is_some_and(|standing| standing.is_open())
+        && heads.nested_acceptance.is_none();
     Some(TaskClosure {
         holder: live_holder(heads),
         controlled: heads.controlled.clone(),
-        completion,
+        design,
+        close: can_close,
+        finish,
     })
 }
 
@@ -501,12 +510,11 @@ fn close_witnesses(heads: &wire::intent::BoardTask) -> Vec<wire::Witness> {
 
 /// Submitter values that settle the task with the composed text.
 const CLOSE_SUBMITTER: &str = "close";
-const CONCLUDE_SUBMITTER: &str = "conclude";
-const COLLAPSE_SUBMITTER: &str = "collapse";
+const FINISH_SUBMITTER: &str = "finish";
 const DELETE_SUBMITTER: &str = "delete";
 /// The enabled completion button the Shift+Command chord submits with.
 const COMPLETION_SUBMITTERS: &str =
-    "button[value=\"close\"]:enabled, button[value=\"conclude\"]:enabled";
+    "button[value=\"finish\"]:enabled, button[value=\"close\"]:enabled";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ComposerSettlement {
@@ -520,8 +528,7 @@ impl ComposerSettlement {
     const fn submitter(self) -> &'static str {
         match self {
             Self::Close => CLOSE_SUBMITTER,
-            Self::Conclude => CONCLUDE_SUBMITTER,
-            Self::Collapse => COLLAPSE_SUBMITTER,
+            Self::Conclude | Self::Collapse => FINISH_SUBMITTER,
             Self::Delete => DELETE_SUBMITTER,
         }
     }
@@ -551,14 +558,6 @@ impl ComposerSettlement {
             Self::Delete => NoteSubmission::Deleting,
         }
     }
-
-    /// A Design offers both explicit outcomes; other work offers Close.
-    const fn offered(self) -> &'static [Self] {
-        match self {
-            Self::Conclude | Self::Collapse => &[Self::Conclude, Self::Collapse],
-            Self::Close | Self::Delete => &[Self::Close],
-        }
-    }
 }
 
 fn submitted_settlement(event: &SubmitEvent) -> Option<ComposerSettlement> {
@@ -568,8 +567,21 @@ fn submitted_settlement(event: &SubmitEvent) -> Option<ComposerSettlement> {
         .as_deref()
     {
         Some(CLOSE_SUBMITTER) => Some(ComposerSettlement::Close),
-        Some(CONCLUDE_SUBMITTER) => Some(ComposerSettlement::Conclude),
-        Some(COLLAPSE_SUBMITTER) => Some(ComposerSettlement::Collapse),
+        Some(FINISH_SUBMITTER) => {
+            let select = event
+                .target()?
+                .dyn_into::<web_sys::Element>()
+                .ok()?
+                .query_selector("select[name=\"finish-outcome\"]")
+                .ok()??
+                .dyn_into::<web_sys::HtmlSelectElement>()
+                .ok()?;
+            match select.value().as_str() {
+                "delivered" => Some(ComposerSettlement::Conclude),
+                "failed" => Some(ComposerSettlement::Collapse),
+                _ => None,
+            }
+        }
         Some(DELETE_SUBMITTER) => Some(ComposerSettlement::Delete),
         _ => None,
     }
@@ -655,7 +667,7 @@ pub(super) fn render_note_composer(
             settlement.verb()
         };
         html! {
-            <button type="submit" class="app-compact-control" value={settlement.submitter()} disabled={locked} {title}>
+            <button type="submit" class="app-compact-control" value={settlement.submitter()} disabled={locked} formnovalidate=true {title}>
                 {label}
             </button>
         }
@@ -668,7 +680,13 @@ pub(super) fn render_note_composer(
             class="form work-note-composer"
             onsubmit={submit.reform(move |event| (task.clone(), event))}
         >
-            <label for={label_id}>{format!("Observation for {handle}")}</label>
+            <label for={label_id}>
+                {if closure.is_some_and(|closure| closure.design) {
+                    format!("Observation or optional settlement note for {handle}")
+                } else {
+                    format!("Observation for {handle}")
+                }}
+            </label>
             <textarea
                 id={id}
                 data-note-task={form_key}
@@ -678,12 +696,29 @@ pub(super) fn render_note_composer(
                 onkeydown={note_keyboard_submit(!locked)}
             />
             <div class="team-composer-controls work-note-actions">
-                <button type="submit" class="app-compact-control" disabled={locked}>
+                <button type="submit" class="app-compact-control" disabled={locked} formnovalidate=true>
                     {if posting { "Posting…" } else { "Add" }}
                 </button>
                 if let Some(closure) = closure {
-                    if let Some(completion) = closure.completion {
-                        {for completion.offered().iter().map(|offer| settle_button(*offer))}
+                    if closure.finish {
+                        <label>
+                            {"Finish outcome "}
+                            <select name="finish-outcome" required=true disabled={locked}>
+                                <option value="" selected=true>{"Choose outcome"}</option>
+                                <option value="delivered">{"Delivered"}</option>
+                                <option value="failed">{"Premise failed"}</option>
+                            </select>
+                        </label>
+                        <button type="submit" class="app-compact-control" value={FINISH_SUBMITTER} disabled={locked}>
+                            {if matches!(composer.submission, NoteSubmission::Concluding | NoteSubmission::Collapsing) {
+                                "Finishing…"
+                            } else {
+                                "Finish"
+                            }}
+                        </button>
+                    }
+                    if closure.close {
+                        {settle_button(ComposerSettlement::Close)}
                     }
                     {settle_button(ComposerSettlement::Delete)}
                 }
@@ -735,6 +770,12 @@ pub(super) fn note_submit_callback(
                     expected: close_witnesses(&detail.task),
                     force_claimed: live_holder(&detail.task).is_some(),
                     controlled: detail.task.controlled.clone(),
+                    design: detail
+                        .task
+                        .statement
+                        .body
+                        .intent
+                        .is_some_and(wire::TaskIntent::is_design),
                 }),
             )
         };
@@ -787,6 +828,7 @@ struct WitnessedSettlement {
     expected: Vec<wire::Witness>,
     force_claimed: bool,
     controlled: Vec<wire::TaskHandle>,
+    design: bool,
 }
 
 /// Validate and confirm settlement against the observed heads and controlled
@@ -803,7 +845,8 @@ fn queue_settlement(
 ) {
     let kind = settlement.kind;
     let composed = match kind {
-        ComposerSettlement::Conclude | ComposerSettlement::Collapse => compose::finish_note(text),
+        ComposerSettlement::Conclude | ComposerSettlement::Collapse => Ok(text.trim().to_owned()),
+        ComposerSettlement::Close if settlement.design => Ok(text.trim().to_owned()),
         ComposerSettlement::Close | ComposerSettlement::Delete => compose::close(text),
     };
     let text = match composed {
@@ -816,10 +859,11 @@ fn queue_settlement(
     if !confirm_settlement(kind, &handle, &text, &settlement.controlled) {
         return;
     }
-    let direct = match kind {
-        ComposerSettlement::Conclude | ComposerSettlement::Collapse => true,
-        ComposerSettlement::Close | ComposerSettlement::Delete => false,
-    };
+    let direct = text.is_empty()
+        || matches!(
+            kind,
+            ComposerSettlement::Conclude | ComposerSettlement::Collapse
+        );
     let queued = if direct {
         admit_settlement(sender, notes, task, handle, text, settlement)
     } else {
@@ -946,11 +990,15 @@ fn confirm_settlement(
     };
     let mut message = match settlement {
         ComposerSettlement::Conclude | ComposerSettlement::Collapse => {
-            format!(
-                "{} ({handle})?\n\nThis records the following note on the finish:\n{text}",
-                settlement.verb()
-            )
+            let mut prompt = format!("{} ({handle})?", settlement.verb());
+            if !text.is_empty() {
+                prompt.push_str(&format!(
+                    "\n\nThis records the following note on the finish:\n{text}"
+                ));
+            }
+            prompt
         }
+        ComposerSettlement::Close if text.is_empty() => format!("Close {handle} without a note?"),
         ComposerSettlement::Close => publish("closes the task with it as its validation"),
         ComposerSettlement::Delete => publish("deletes the task with it as its reason"),
     };

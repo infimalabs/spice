@@ -228,7 +228,7 @@ fn an_undecided_output_refuses_preview_until_every_offered_output_is_marked() {
 }
 
 #[test]
-fn either_outputless_finish_requires_and_keeps_the_same_note() {
+fn either_outputless_finish_accepts_an_optional_note() {
     let tasks = vec![design()];
     for (choice, expected) in [
         (
@@ -246,7 +246,13 @@ fn either_outputless_finish_requires_and_keeps_the_same_note() {
     ] {
         let mut draft = DecisionDraft::new(stamp(1), pass());
         preview(&mut draft, &tasks, Choice::Finish(choice));
-        assert_eq!(refusal(&draft), "preparation::finish-note-empty");
+        let without_note = match choice {
+            DesignOutcome::Delivered => DecisionOutcome::Concluded { note: None },
+            DesignOutcome::Failed => DecisionOutcome::Collapsed {
+                reason: String::new(),
+            },
+        };
+        assert_eq!(submitted(&draft).request.decision.outcome, without_note);
         draft.set_comment("  reviewed the evidence  ".to_owned());
         preview(&mut draft, &tasks, Choice::Finish(choice));
         let submission = submitted(&draft);

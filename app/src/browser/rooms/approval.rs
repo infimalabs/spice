@@ -321,9 +321,13 @@ pub(super) fn render_decision_card(
 
 fn decision_notes(runtime: &AppRuntime, open_task: &OpenTask, outcome: &DecisionOutcome) -> Html {
     match outcome {
-        DecisionOutcome::Returned { reason } | DecisionOutcome::Collapsed { reason } => {
+        DecisionOutcome::Returned { reason } => {
             html! { <p class="room-decision-note">{reason.clone()}</p> }
         }
+        DecisionOutcome::Collapsed { reason } if !reason.is_empty() => {
+            html! { <p class="room-decision-note">{reason.clone()}</p> }
+        }
+        DecisionOutcome::Collapsed { .. } => Html::default(),
         DecisionOutcome::Resolved {
             outputs, comment, ..
         } => {

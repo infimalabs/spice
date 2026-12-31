@@ -715,7 +715,7 @@ pub enum DesignOutcome {
     Failed,
 }
 
-/// How an open Design finished. Historical delivered conclusions have no note.
+/// How an open Design finished, with an optional note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "lowercase", deny_unknown_fields)]
 pub enum DesignConclusion {
@@ -731,28 +731,37 @@ pub enum DesignConclusion {
     },
     /// The Design collapsed because its premise did not hold.
     Collapsed {
-        /// Why the premise did not hold; never empty.
+        /// Why the premise did not hold, or empty when no note was supplied.
+        #[serde(default)]
         reason: String,
     },
 }
 
 impl DesignConclusion {
-    /// Record a finish with an explicit outcome and its note.
+    /// Record a finish with an explicit outcome, omitting a blank note.
     #[must_use]
     pub fn finish(outcome: DesignOutcome, note: String) -> Self {
+        let note = if note.trim().len() == note.len() {
+            note
+        } else {
+            note.trim().to_owned()
+        };
         match outcome {
-            DesignOutcome::Delivered => Self::Done { note: Some(note) },
+            DesignOutcome::Delivered => Self::Done {
+                note: (!note.is_empty()).then_some(note),
+            },
             DesignOutcome::Failed => Self::Collapsed { reason: note },
         }
     }
 
-    /// The retained finish note, absent on older delivered conclusions.
+    /// The retained finish note, if supplied.
     #[must_use]
     pub fn note(&self) -> Option<&str> {
         match self {
             Self::Done { note } => note.as_deref(),
-            Self::Collapsed { reason } => Some(reason),
+            Self::Collapsed { reason } => Some(reason.as_str()),
         }
+        .filter(|note| !note.trim().is_empty())
     }
 }
 

@@ -149,7 +149,7 @@ fn review_finding_and_note_are_declared_on_the_only_review_leaf() {
 }
 
 #[test]
-fn operator_task_close_requires_validation_and_preserves_force_flag() {
+fn operator_task_close_leaves_design_validation_to_admission() {
     let matches = command()
         .try_get_matches_from([
             "spice",
@@ -171,12 +171,13 @@ fn operator_task_close_requires_validation_and_preserves_force_flag() {
     );
     assert!(leaf.get_flag("force-claimed"));
 
-    let missing = command()
+    let no_note = command()
         .try_get_matches_from(["spice", "task", "close", "BOARD-close001"])
-        .expect_err("validation is required");
-    assert_eq!(
-        missing.kind(),
-        clap::error::ErrorKind::MissingRequiredArgument
+        .expect("Design closure may omit validation");
+    assert!(
+        selected_matches(&no_note)
+            .get_one::<String>("validation")
+            .is_none()
     );
 }
 
@@ -825,21 +826,29 @@ fn contract_syntax_rejects_unregistered_arguments() {
 }
 
 #[test]
-fn task_finish_requires_both_an_explicit_outcome_and_a_note() {
+fn task_finish_requires_an_explicit_outcome_but_not_a_note() {
     let parser = command();
     let prefix = ["spice", "task", "finish", "TASK-1k4Q5gJwx"];
-    for args in [
-        ["--outcome", "delivered"],
-        ["--note", "Reviewed the evidence."],
-    ] {
-        assert!(
-            parser
-                .clone()
-                .try_get_matches_from(prefix.into_iter().chain(args))
-                .is_err()
-        );
-    }
+    assert!(
+        parser
+            .clone()
+            .try_get_matches_from(
+                prefix
+                    .into_iter()
+                    .chain(["--note", "Reviewed the evidence."])
+            )
+            .is_err()
+    );
     for outcome in ["delivered", "failed"] {
+        let without_note = parser
+            .clone()
+            .try_get_matches_from(prefix.into_iter().chain(["--outcome", outcome]))
+            .expect("both outcomes accept an omitted note");
+        assert!(
+            selected_matches(&without_note)
+                .get_one::<String>("note")
+                .is_none()
+        );
         let matched = parser
             .clone()
             .try_get_matches_from(prefix.into_iter().chain([

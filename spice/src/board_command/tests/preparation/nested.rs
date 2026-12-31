@@ -421,7 +421,7 @@ fn finish_nested(
         &TaskDone {
             design_outcome: Some(outcome),
             operation: Some(completion_operation()),
-            ..finished(child, note)
+            ..finished(child, " \t")
         },
     ));
     let settled = board(bus, epoch, actor);
@@ -443,6 +443,6 @@ fn finish_nested(
                 .read::<body::TaskConcluded>()
                 .filter(|finish| finish.task == child)
         })
-        .expect("nested finish retains its explicit note");
-    assert_eq!(finish.conclusion.note(), Some(note));
+        .expect("the final holder's outcome is retained");
+    assert_eq!(finish.conclusion.note(), None);
 }

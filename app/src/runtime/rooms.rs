@@ -69,10 +69,12 @@ pub enum DesignStanding {
     Open(wire::rooms::DesignCycle),
     /// Open, and a lane claims it for one pass.
     Claimed,
-    /// The operator concluded it done.
+    /// Its purpose was delivered.
     Done,
-    /// The operator concluded it collapsed.
+    /// Its premise failed.
     Collapsed,
+    /// The operator closed it without recording a Finish outcome.
+    Closed,
     /// The operator withdrew it.
     Deleted,
 }
@@ -87,6 +89,7 @@ impl DesignStanding {
             Self::Claimed => "claimed",
             Self::Done => "done",
             Self::Collapsed => "collapsed",
+            Self::Closed => "closed",
             Self::Deleted => "deleted",
         }
     }
@@ -98,8 +101,9 @@ impl DesignStanding {
             Self::Deferred => "open, deferred".to_owned(),
             Self::Open(cycle) => format!("open, {}", cycle.label()),
             Self::Claimed => "open, claimed".to_owned(),
-            Self::Done => "concluded done".to_owned(),
-            Self::Collapsed => "concluded collapsed".to_owned(),
+            Self::Done => "finished as delivered".to_owned(),
+            Self::Collapsed => "premise failed".to_owned(),
+            Self::Closed => "closed".to_owned(),
             Self::Deleted => "deleted".to_owned(),
         }
     }
@@ -445,6 +449,7 @@ impl RoomProjection {
             Some(wire::intent::DesignStanding::Deferred) => DesignStanding::Deferred,
             Some(wire::intent::DesignStanding::Done) => DesignStanding::Done,
             Some(wire::intent::DesignStanding::Collapsed { .. }) => DesignStanding::Collapsed,
+            Some(wire::intent::DesignStanding::Closed) => DesignStanding::Closed,
             Some(wire::intent::DesignStanding::Deleted) => DesignStanding::Deleted,
             Some(wire::intent::DesignStanding::Open) => {
                 if design.design_availability() == wire::rooms::DesignAvailability::Claimed {

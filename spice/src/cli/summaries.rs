@@ -314,7 +314,10 @@ const SUMMARIES: &[(&str, &str)] = &[
         "task capture",
         "Claim a task, adopting loose commits and dirty work",
     ),
-    ("task close", "Close a task with recorded validation"),
+    (
+        "task close",
+        "Close a task; validation is optional for a Design",
+    ),
     (
         "task decide",
         "Record the operator's decision on a completed Design pass",
@@ -336,7 +339,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     (
         "task finish",
-        "Finish an open, unheld Design with a note: delivered or failed",
+        "Finish an open, unheld Design as delivered or failed, with an optional note",
     ),
     ("task free", "Release your claim on a task"),
     (

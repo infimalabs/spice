@@ -19,9 +19,9 @@ limiting label jitter as the Design moves.
 - **open, claimed**: open, undeferred, and claimed by a lane for one pass.
 - **open, CYCLE**: open and undeferred, named by its pass cycle, so
   allocation and capture may reach it once that cycle allows.
-- **concluded done**: the operator concluded it done.
-- **concluded collapsed**: the operator collapsed it, with the durable reason
-  that collapse recorded.
+- **finished as delivered**: its purpose was delivered.
+- **premise failed**: its premise did not hold; the room retains a note if supplied.
+- **closed**: the operator closed it without recording a Finish outcome.
 - **deleted**.
 
 A concluded or deleted Design keeps its terminal standing when read. The work

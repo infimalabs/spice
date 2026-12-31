@@ -614,6 +614,16 @@ fn a_body_spelled_for_another_kind_is_refused() {
         shape.decode(bare.as_bytes()).is_err(),
         "a body missing its required validation decoded as task::done",
     );
+
+    for (outcome, expected) in [
+        ("delivered", wire::body::DesignOutcome::Delivered),
+        ("failed", wire::body::DesignOutcome::Failed),
+    ] {
+        let input = format!(r#"{{ "task": "SPICE-1kKRRsDPx", "design_outcome": "{outcome}" }}"#);
+        let finish: wire::intent::TaskDone = wire::decode(input.as_bytes()).unwrap();
+        assert_eq!(finish.design_outcome, Some(expected));
+        assert!(finish.validation.is_empty());
+    }
 }
 
 #[test]

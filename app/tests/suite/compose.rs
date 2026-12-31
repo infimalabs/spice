@@ -36,15 +36,3 @@ fn steering_a_blank_message_is_refused_by_name() {
         assert!(matches!(refusal, Refusal::Missing { .. }));
     }
 }
-
-#[test]
-fn finishing_a_design_needs_a_note_and_trims_it() {
-    for blank in ["", " ", "\n\t "] {
-        let refusal = compose::finish_note(blank).expect_err("a finish needs a note");
-        assert!(matches!(refusal, Refusal::Missing { .. }));
-    }
-    assert_eq!(
-        compose::finish_note(" the premise did not hold ").expect("the note is valid"),
-        "the premise did not hold"
-    );
-}

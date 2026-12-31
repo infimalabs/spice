@@ -97,13 +97,14 @@ pub enum DesignStanding {
     Open,
     /// Its purpose was delivered.
     Done,
-    /// Its premise failed. A retained record concluded
-    /// before collapse recorded a reason carries none.
+    /// Its premise failed, with a note if supplied.
     Collapsed {
         /// Why its premise did not hold.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// The operator closed it without recording a Finish outcome.
+    Closed,
     /// The operator withdrew it.
     Deleted,
 }
@@ -132,8 +133,11 @@ impl DesignStanding {
             crate::WorkflowStatus::Settled {
                 conclusion: crate::WorkflowConclusion::Negative(crate::WorkflowNegative::Closed),
                 ..
-            } => Self::Collapsed {
-                reason: collapse_reason.map(str::to_owned),
+            } => match collapse_reason {
+                Some(note) => Self::Collapsed {
+                    reason: (!note.trim().is_empty()).then(|| note.to_owned()),
+                },
+                None => Self::Closed,
             },
             crate::WorkflowStatus::Pending(_) if !is_open_design(intent, workflow) => return None,
             crate::WorkflowStatus::Pending(_) if workflow.deferral.is_some() => Self::Deferred,
@@ -155,6 +159,7 @@ impl DesignStanding {
             Self::Open => "open",
             Self::Done => "done",
             Self::Collapsed { .. } => "collapsed",
+            Self::Closed => "closed",
             Self::Deleted => "deleted",
         }
     }
@@ -165,13 +170,12 @@ impl std::fmt::Display for DesignStanding {
         match self {
             Self::Deferred => formatter.write_str("open deferred (wake it to resume)"),
             Self::Open => formatter.write_str("open"),
-            Self::Done => formatter.write_str("concluded done"),
+            Self::Done => formatter.write_str("finished as delivered"),
             Self::Collapsed {
                 reason: Some(reason),
-            } => write!(formatter, "concluded collapsed: {reason}"),
-            Self::Collapsed { reason: None } => {
-                formatter.write_str("concluded collapsed (no reason recorded)")
-            }
+            } => write!(formatter, "premise failed: {reason}"),
+            Self::Collapsed { reason: None } => formatter.write_str("premise failed"),
+            Self::Closed => formatter.write_str("closed"),
             Self::Deleted => formatter.write_str("deleted"),
         }
     }

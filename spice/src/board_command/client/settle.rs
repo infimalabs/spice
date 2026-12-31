@@ -32,7 +32,10 @@ fn client_close(
             ],
             serde_json::to_value(TaskClose {
                 task,
-                validation: required(matches, "validation"),
+                validation: matches
+                    .get_one::<String>("validation")
+                    .cloned()
+                    .unwrap_or_default(),
                 force_claimed: matches.get_flag("force-claimed"),
             })
             .expect("typed intent encodes"),
@@ -68,7 +71,7 @@ fn client_delete(
     })
 }
 
-/// Finish a Design with an explicit outcome and one note.
+/// Finish a Design with an explicit outcome and an optional note.
 fn client_finish(
     repository: Host<'_>,
     contract: &Contract,
@@ -87,16 +90,9 @@ fn client_finish(
     };
     let note = matches
         .get_one::<String>("note")
-        .expect("finish requires --note")
-        .trim();
-    if note.is_empty() {
-        return refusal(
-            "task::finish-note-empty",
-            None,
-            "give a note explaining the outcome",
-        );
-    }
-    let conclusion = body::DesignConclusion::finish(outcome, note.to_owned());
+        .cloned()
+        .unwrap_or_default();
+    let conclusion = body::DesignConclusion::finish(outcome, note);
     mutate_task_from_board(repository, contract, matches, |_board, task, heads| {
         if wire::intent::is_open_design(heads.statement.body.intent, &heads.workflow.body)
             && heads.nested_acceptance.is_some()

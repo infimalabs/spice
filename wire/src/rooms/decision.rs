@@ -83,7 +83,8 @@ pub enum DecisionOutcome {
     },
     /// Collapse the Design: its premise does not hold.
     Collapsed {
-        /// Nonempty reason the premise failed.
+        /// Why the premise failed, or empty when no note was supplied.
+        #[serde(default)]
         reason: String,
     },
 }
@@ -164,11 +165,11 @@ struct PreparationDecisionWire {
 impl TryFrom<PreparationDecisionWire> for PreparationDecision {
     type Error = &'static str;
 
-    fn try_from(value: PreparationDecisionWire) -> Result<Self, Self::Error> {
+    fn try_from(mut value: PreparationDecisionWire) -> Result<Self, Self::Error> {
         if !unique(value.basis.outputs.iter().map(|revision| &revision.task)) {
             return Err("a decision basis names each offered output once");
         }
-        match &value.outcome {
+        match &mut value.outcome {
             DecisionOutcome::Resolved { outputs, comment } => {
                 if outputs.is_empty() || !unique(outputs.iter().map(|output| &output.output)) {
                     return Err("an output resolution must name a nonempty unique output set");
@@ -181,17 +182,27 @@ impl TryFrom<PreparationDecisionWire> for PreparationDecision {
                     return Err("decision comments must be nonempty and trimmed when present");
                 }
             }
-            DecisionOutcome::Returned { reason } | DecisionOutcome::Collapsed { reason }
+            DecisionOutcome::Returned { reason }
                 if reason.is_empty() || reason.trim() != reason =>
             {
-                return Err("a return or collapse requires a nonempty trimmed reason");
+                return Err("a return requires a nonempty trimmed reason");
             }
-            DecisionOutcome::Concluded { note } if invalid_optional_comment(note.as_deref()) => {
-                return Err("a finish note must be nonempty and trimmed when present");
+            DecisionOutcome::Concluded { note } => {
+                if note.as_deref().is_some_and(|note| note.trim().is_empty()) {
+                    *note = None;
+                }
+                if invalid_optional_comment(note.as_deref()) {
+                    return Err("a finish note must be trimmed when present");
+                }
             }
-            DecisionOutcome::Returned { .. }
-            | DecisionOutcome::Concluded { .. }
-            | DecisionOutcome::Collapsed { .. } => {}
+            DecisionOutcome::Collapsed { reason } => {
+                if reason.trim().is_empty() {
+                    reason.clear();
+                } else if reason.trim() != reason {
+                    return Err("a finish note must be trimmed when present");
+                }
+            }
+            DecisionOutcome::Returned { .. } => {}
         }
         Ok(Self {
             decision: value.decision,

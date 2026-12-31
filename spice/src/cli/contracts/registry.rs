@@ -769,7 +769,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     operator!(
         ["task", "close"],
-        "task close HANDLE --validation TEXT [--force-claimed]",
+        "task close HANDLE [--validation TEXT] [--force-claimed]",
         Command,
         [TaskClosed],
         Reply,
@@ -777,7 +777,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     operator!(
         ["task", "finish"],
-        "task finish HANDLE --outcome OUTCOME --note TEXT",
+        "task finish HANDLE --outcome OUTCOME [--note TEXT]",
         Command,
         [TaskConcluded, TaskDeleted],
         Reply,

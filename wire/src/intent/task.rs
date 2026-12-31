@@ -363,7 +363,8 @@ pub struct TaskDelete {
 pub struct TaskClose {
     /// Task the operator closes.
     pub task: TaskHandle,
-    /// Evidence or reason the task is complete; recorded as its validation.
+    /// Evidence or reason the task is complete; optional for a Design.
+    #[serde(default)]
     pub validation: String,
     /// Override a live claim rather than refusing the closure.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -376,7 +377,7 @@ pub struct TaskClose {
 pub struct TaskConclude {
     /// Design the operator concludes.
     pub task: TaskHandle,
-    /// Explicit terminal outcome and its note.
+    /// Explicit terminal outcome and its optional note.
     pub conclusion: crate::body::DesignConclusion,
 }
 
@@ -722,33 +723,54 @@ pub struct TaskTarget {
 
 /// Complete the phase held by the caller's active claim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "TaskDoneInput")]
 pub struct TaskDone {
     /// Task being completed.
     pub task: TaskHandle,
-    /// How completion was verified.
+    /// How completion was verified, or an optional note for a Design finish.
     pub validation: String,
     /// Durable completion identity minted by the initiating client.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::optional::present"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub operation: Option<CanonicalUuid>,
     /// Why a Plan's plan phase completes without constructing work.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::optional::present"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disposition: Option<crate::body::PlanDisposition>,
     /// Explicit terminal outcome on a nested Design's final arrival; validation supplies its note.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::optional::present"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub design_outcome: Option<crate::body::DesignOutcome>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskDoneInput {
+    task: TaskHandle,
+    #[serde(default, deserialize_with = "crate::optional::present")]
+    validation: Option<String>,
+    #[serde(default, deserialize_with = "crate::optional::present")]
+    operation: Option<CanonicalUuid>,
+    #[serde(default, deserialize_with = "crate::optional::present")]
+    disposition: Option<crate::body::PlanDisposition>,
+    #[serde(default, deserialize_with = "crate::optional::present")]
+    design_outcome: Option<crate::body::DesignOutcome>,
+}
+
+impl TryFrom<TaskDoneInput> for TaskDone {
+    type Error = &'static str;
+
+    fn try_from(input: TaskDoneInput) -> Result<Self, Self::Error> {
+        let validation = match input.validation {
+            Some(validation) => validation,
+            None if input.design_outcome.is_some() => String::new(),
+            None => return Err("task completion requires validation"),
+        };
+        Ok(Self {
+            task: input.task,
+            validation,
+            operation: input.operation,
+            disposition: input.disposition,
+            design_outcome: input.design_outcome,
+        })
+    }
 }
 
 impl TaskDone {

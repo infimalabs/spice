@@ -735,6 +735,7 @@ mod tests {
             serde_json::json!({"kind": "returned", "reason": "revise the premise"}),
             serde_json::json!({"kind": "concluded"}),
             serde_json::json!({"kind": "collapsed", "reason": "the premise failed"}),
+            serde_json::json!({"kind": "collapsed", "reason": ""}),
         ] {
             let mut value = decision_value.clone();
             value["outcome"] = outcome;
@@ -750,10 +751,6 @@ mod tests {
             (
                 "outcome",
                 serde_json::json!({"kind": "returned", "reason": " "}),
-            ),
-            (
-                "outcome",
-                serde_json::json!({"kind": "collapsed", "reason": ""}),
             ),
             (
                 "outcome",
