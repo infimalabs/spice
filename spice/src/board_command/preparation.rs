@@ -374,7 +374,7 @@ pub(super) fn adopt_output(
         );
     }
     let preparation = wire::TaskPreparation {
-        filing_required: false,
+        filing_required: true,
         parent: parent.clone(),
         controller: parent_heads
             .statement()

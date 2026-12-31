@@ -85,9 +85,10 @@ board authority moves the row.
 ## Deciding a Design pass
 
 A completed pass whose Design offers outputs opens in its **Yours** row in
-Work. The offered outputs are the Design's pending, acceptance-bearing
-controlled Drafts. The row names the pass fact and the current tally: undecided, or accepted and rejected counts, plus **with comment** when
-the overall comment has text. Each output card keeps its handle-linked
+Work. The final `task done` pins the revisions of the Design's filed direct
+Drafts. Saved or later-filed Drafts wait for another pass. The row names the
+pass and its tally: undecided, or accepted and rejected counts, plus
+**with comment** when the overall comment has text. Each output card keeps its handle-linked
 acceptance criteria directly between its pitch and its Accept/Reject controls,
 so every criterion and verdict are visible together without selecting an
 output. Each card pairs a short multiline comment with a compact vertical

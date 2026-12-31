@@ -487,11 +487,27 @@ fn adoption_refuses_claimed_work() {
     );
     claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &output);
     let controller = add_plan(&bus, epoch, "Refusal controller");
-    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let mut expected = transition_witnesses(at(&current, &output));
-    expected.extend(transition_witnesses(at(&current, &controller)));
-    let refused = issue(
-        &bus,
+    let refused = adopt_output(&bus, epoch, &output, &controller);
+    assert!(matches!(
+        refused,
+        Outcome::Refusal(refusal)
+            if refusal.reason() == "preparation::adoption-output-ineligible"
+    ));
+
+    clean(&root, bus);
+}
+
+pub(super) fn adopt_output(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    output: &TaskHandle,
+    controller: &TaskHandle,
+) -> Outcome<CommandAnswer> {
+    let current = board(bus, epoch, Actor::TEST_PRINCIPAL);
+    let mut expected = transition_witnesses(at(&current, output));
+    expected.extend(transition_witnesses(at(&current, controller)));
+    issue(
+        bus,
         epoch,
         Actor::TEST_PRINCIPAL,
         CommandKind::OutputAdopt,
@@ -500,14 +516,7 @@ fn adoption_refuses_claimed_work() {
             output: output.clone(),
             preparation: controller.clone(),
         },
-    );
-    assert!(matches!(
-        refused,
-        Outcome::Refusal(refusal)
-            if refusal.reason() == "preparation::adoption-output-ineligible"
-    ));
-
-    clean(&root, bus);
+    )
 }
 
 /// Add an output under `controller` through explicit preparation.
