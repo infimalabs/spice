@@ -139,6 +139,7 @@ fn activate_sweep_rows(
     plan.activate(snapshot, command, repository, false, placed, &prospective)?;
     for child in &mut children {
         child.statement.preparation = Some(wire::TaskPreparation {
+            filing_required: false,
             parent: sweep.plan.clone(),
             controller: sweep.plan.clone(),
             construction: child.born.clone(),

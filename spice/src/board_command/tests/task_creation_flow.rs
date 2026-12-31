@@ -511,6 +511,12 @@ fn an_ambient_plan_releases_its_output_on_positive_completion_without_selection(
     };
     assert_committed(correct(&bus, epoch, Actor::TEST_PRINCIPAL, &declare));
     offered(false, "an output cannot declare its way past its Plan");
+    let executable = TaskEdit {
+        intent: Some(wire::TaskIntentEdit::Clear {}),
+        flow: Some("todo,review".to_owned()),
+        ..only(&child)
+    };
+    assert_committed(correct(&bus, epoch, Actor::TEST_PRINCIPAL, &executable));
 
     let linked = board(&bus, epoch, lane.clone());
     let expected = progress_witnesses(&linked, at(&linked, &plan), seat.lane, seat.occupant, false)

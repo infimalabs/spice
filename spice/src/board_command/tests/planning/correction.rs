@@ -32,13 +32,13 @@ fn amended_correction_fixture() -> AmendedCorrectionFixture {
         Some(&plan),
         None,
     );
-    let acceptance_free = add_associated(
+    let acceptance_free = super::filing::candidate(
         &bus,
         epoch,
-        finder.clone(),
-        "Planning child is not executable acceptance",
-        Some(&plan),
-        Some(wire::TaskIntent::Plan),
+        &plan,
+        "Park an option without executable acceptance",
+        true,
+        &[],
     );
     let unrelated = add_task_with_term(
         &bus,
@@ -214,13 +214,13 @@ fn a_live_acceptance_free_child_is_the_only_completion_remedy() {
     let Outcome::Refusal(refusal) = missing else {
         panic!("the live child must block completion: {missing:?}");
     };
-    assert_eq!(refusal.reason(), "task::plan-output-missing");
-    let detail = refusal
-        .diagnostic()
-        .and_then(wire::RefusalDiagnostic::detail)
-        .expect("child-specific completion remedy");
-    assert!(detail.contains(&blocker_handle), "{detail}");
-    assert!(!detail.contains("--disposition covered"), "{detail}");
+    assert_eq!(refusal.reason(), "task::plan-candidate-incomplete");
+    assert_eq!(
+        refusal
+            .diagnostic()
+            .and_then(wire::RefusalDiagnostic::observed),
+        Some(blocker_handle.as_str()),
+    );
 
     let covered = dispose(
         &fixture.bus,

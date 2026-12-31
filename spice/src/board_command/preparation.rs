@@ -148,10 +148,11 @@ pub(super) fn require_question_coverage(
 /// the positive regime, what already delivered the purpose; otherwise, that
 /// or a failed premise. Without it the pass reads as an unstated collapse, or
 /// in the positive regime as work the lanes agree on but never build.
-pub(super) fn require_pass_outcome(
+fn require_pass_outcome(
     snapshot: &bus::TaskSnapshot,
     controller: &TaskStamp,
     actor: &wire::Actor,
+    offered: &[&journal::TaskHeads],
 ) -> Result<(), Outcome<CommandAnswer>> {
     let heads = task_heads(snapshot, controller)?;
     let statement = heads.statement().body();
@@ -163,7 +164,6 @@ pub(super) fn require_pass_outcome(
         .unwrap_or(&quiet)
         .nets(&statement.term);
     let regime = nets.regime();
-    let offered = decision::offered_outputs(snapshot, controller).collect::<Vec<_>>();
     let named = |outputs: &[&journal::TaskHeads]| {
         outputs
             .iter()
@@ -181,7 +181,7 @@ pub(super) fn require_pass_outcome(
         wire::rooms::DesignRegime::Negative if !offered.is_empty() => {
             return Err(refusal(
                 "preparation::pass-negative-offered",
-                Some(named(&offered)),
+                Some(named(offered)),
                 format!(
                     "every term of {handle} nets negative ({}), so no work should exist: \
                      withdraw each offered output with `spice task delete OUTPUT REASON`, then \
@@ -255,6 +255,73 @@ pub(super) fn require_pass_outcome(
     ))
 }
 
+/// An exact proposal and the read boundary on which completion relies.
+pub(super) struct PassCheckout {
+    pub(super) proposal: wire::rooms::SubmittedPass,
+    pub(super) task_barrier: Digest,
+    pub(super) room: Witness,
+}
+
+pub(super) fn prepare_pass(
+    bus: &Bus,
+    controller: &TaskStamp,
+    actor: &Actor,
+) -> Result<PassCheckout, Outcome<CommandAnswer>> {
+    let snapshot = bus
+        .task_snapshot()
+        .map_err(|error| store_fault("task::heads-unreadable", error.to_string()))?;
+    require_question_coverage(&snapshot, controller)?;
+    let heads = task_heads(&snapshot, controller)?;
+    let mut offered = Vec::new();
+    for output in snapshot.tasks() {
+        let statement = output.statement().body();
+        let workflow = output.workflow().body();
+        let Some(preparation) = &statement.preparation else {
+            continue;
+        };
+        if !preparation.candidate_for(controller, workflow) {
+            continue;
+        }
+        let ready = if preparation.filing_required {
+            term::substantive_term(&statement.term)
+        } else {
+            !statement.term.is_empty()
+        };
+        if ready {
+            offered.push(output);
+        } else if preparation.filing_required {
+            return Err(refusal(
+                "preparation::candidate-incomplete",
+                Some(statement.handle(workflow.phase).to_string()),
+                "give the filed Design candidate substantive acceptance before ending the pass",
+            ));
+        }
+    }
+    require_pass_outcome(&snapshot, controller, actor, &offered)?;
+    let room = controller.clone();
+    let head = bus
+        .read(move |read| read.room_publication_head(&room))
+        .map_err(|error| store_fault("preparation::room-unreadable", error.to_string()))?;
+    if head > snapshot.cursor() {
+        return Err(refusal(
+            "preparation::room-moved",
+            Some(controller.to_string()),
+            "reread the latest room input before ending the pass",
+        ));
+    }
+    Ok(PassCheckout {
+        proposal: wire::rooms::SubmittedPass {
+            statement: heads.statement().position(),
+            outputs: offered.into_iter().map(decision::revision).collect(),
+        },
+        task_barrier: read_guard::task_projection_barrier(snapshot.task_projection_cursor()),
+        room: Witness::Room {
+            room: controller.clone(),
+            head,
+        },
+    })
+}
+
 pub(super) fn adopt_output(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -307,6 +374,7 @@ pub(super) fn adopt_output(
         );
     }
     let preparation = wire::TaskPreparation {
+        filing_required: false,
         parent: parent.clone(),
         controller: parent_heads
             .statement()

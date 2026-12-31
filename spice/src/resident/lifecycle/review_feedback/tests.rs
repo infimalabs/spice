@@ -195,6 +195,7 @@ fn a_shared_finding_reaches_each_author_once_including_prior_delivery() {
                     status: TaskCompletionStatus::Pending,
                     next: None,
                     disposition: None,
+                    proposal: None,
                 },
                 FactCause::Root,
             )

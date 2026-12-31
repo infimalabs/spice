@@ -35,6 +35,7 @@ fn concluded(
 fn output() -> BoardTask {
     let mut output = task(2, "/rooms/output");
     output.statement.body.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: stamp(1),
         controller: stamp(1),
         construction: output.statement.body.born.clone(),
@@ -174,6 +175,7 @@ fn design_membership_tracks_each_current_dependency_edge() {
     let mut selected_by_first = task(3, "/rooms/selected");
     selected_by_first.statement.body.dependencies = vec![second.clone()];
     selected_by_first.statement.body.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: first.clone(),
         controller: first.clone(),
         construction: selected_by_first.statement.body.born.clone(),

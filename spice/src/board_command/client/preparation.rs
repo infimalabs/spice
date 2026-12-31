@@ -35,7 +35,8 @@ pub(super) fn client_preparation_decide(
     let mut tasks = vec![design.clone()];
     tasks.extend(decision.outcome.accepted_outputs().cloned());
     let outcome = submit_with_tasks(repository, contract, tasks, true, |board| {
-        let mut expected = transition_witnesses(task(board, &design)?);
+        let controller = task(board, &design)?;
+        let mut expected = transition_witnesses(controller);
         expected.push(Witness::Proposal {
             proposal: ProposalRef::Decision {
                 decision: decision.decision.clone(),
@@ -46,7 +47,11 @@ pub(super) fn client_preparation_decide(
             room: design.clone(),
             head: decision.basis.room,
         });
-        for revision in &decision.basis.outputs {
+        let revised_return = matches!(
+            decision.outcome,
+            wire::rooms::DecisionOutcome::Returned { .. }
+        ) && controller.design_proposal.is_some();
+        for revision in decision.basis.outputs.iter().filter(|_| !revised_return) {
             expected.push(Witness::Task {
                 task: revision.task.clone(),
                 head: revision.statement,

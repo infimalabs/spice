@@ -67,6 +67,7 @@ fn released_output_write() -> JournalWrite {
     let output = task(NEWER_TASK_MOMENT);
     let design = task(TASK_MOMENT);
     let preparation = wire::TaskPreparation {
+        filing_required: false,
         parent: design.clone(),
         controller: design.clone(),
         construction: design,

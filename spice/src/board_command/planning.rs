@@ -100,6 +100,7 @@ pub(super) fn admit_preparation(
     command: &wire::AdmittedCommand,
     add: &TaskAdd,
     statement: &mut TaskHead,
+    workflow: &mut WorkflowHead,
 ) -> Result<(), Outcome<CommandAnswer>> {
     if command.kind() != CommandKind::TaskAdd {
         return Ok(());
@@ -109,6 +110,15 @@ pub(super) fn admit_preparation(
             require_expected(command, &claim_witness(parent))?;
         }
         bind_preparation(command, parent, statement)?;
+        statement
+            .preparation
+            .as_mut()
+            .expect("bound preparation")
+            .filing_required = true;
+        workflow.submitted = !add.draft;
+        if workflow.submitted {
+            refuse_disposed_construction(snapshot, statement, &[])?;
+        }
     }
     Ok(())
 }
@@ -139,6 +149,7 @@ pub(super) fn bind_preparation(
         ));
     }
     statement.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: parent.statement.body.born.clone(),
         controller: parent.statement.body.preparation.as_ref().map_or_else(
             || parent.statement.body.born.clone(),
@@ -147,6 +158,31 @@ pub(super) fn bind_preparation(
         construction: statement.born.clone(),
     });
     Ok(())
+}
+
+pub(super) fn creation_stays_draft(
+    add: &TaskAdd,
+    statement: &TaskHead,
+) -> Result<bool, Outcome<CommandAnswer>> {
+    let draft = add.draft || statement.preparation.is_some();
+    if draft && add.claim {
+        return Err(refusal(
+            "task::draft-claim-refused",
+            None,
+            "construct controlled drafts without claiming them",
+        ));
+    }
+    Ok(draft)
+}
+
+pub(super) fn guard_candidate_creation(
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+    write: &mut JournalWrite,
+) {
+    if entry.is_controlled() && entry.workflow().submitted {
+        guard_task_projection(write, snapshot.answer.task_barrier.clone());
+    }
 }
 
 pub(super) fn correction_preparation(entry: &BoardTask) -> Option<wire::TaskPreparation> {
@@ -158,6 +194,7 @@ pub(super) fn correction_preparation(entry: &BoardTask) -> Option<wire::TaskPrep
         return None;
     }
     Some(wire::TaskPreparation {
+        filing_required: false,
         parent: statement.born.clone(),
         controller: statement.preparation.as_ref().map_or_else(
             || statement.born.clone(),
@@ -192,7 +229,8 @@ pub(crate) fn plan_outputs<'a, T: TermRow + 'a>(
 ) -> Vec<&'a T> {
     rows.filter(|row| {
         row.preparation().is_some_and(|preparation| {
-            preparation.parent == *born || preparation.construction == *born
+            (preparation.parent == *born || preparation.construction == *born)
+                && !preparation.is_parked(row.workflow())
         }) && constructs(row.intent(), row.term(), row.workflow())
     })
     .collect()
@@ -205,8 +243,9 @@ pub(crate) fn pending_child<'a, T: TermRow + 'a>(
 ) -> Option<&'a T> {
     rows.filter(|row| row.workflow().status.is_pending())
         .find(|row| {
-            row.preparation()
-                .is_some_and(|preparation| preparation.parent == *born)
+            row.preparation().is_some_and(|preparation| {
+                preparation.parent == *born && !preparation.is_parked(row.workflow())
+            })
         })
 }
 
@@ -218,6 +257,7 @@ pub(super) fn require_output(
     command: &wire::AdmittedCommand,
     entry: &Entry,
 ) -> Result<(), Outcome<CommandAnswer>> {
+    require_ready_candidates(entry.born(), snapshot.answer.tasks.iter())?;
     let expected = command.expected();
     let outputs = plan_outputs(entry.born(), snapshot.answer.tasks.iter());
     if outputs.iter().any(|output| {
@@ -276,6 +316,29 @@ pub(super) fn require_output(
     ))
 }
 
+/// A newly filed candidate may be edited before release, but cannot silently
+/// disappear from a successful Plan completion.
+pub(super) fn require_ready_candidates<'a, T: TermRow + 'a>(
+    parent: &TaskStamp,
+    rows: impl Iterator<Item = &'a T>,
+) -> Result<(), Outcome<CommandAnswer>> {
+    let incomplete = rows
+        .filter(|row| {
+            row.preparation().is_some_and(|preparation| {
+                preparation.filing_required && preparation.candidate_for(parent, row.workflow())
+            })
+        })
+        .find(|row| !constructs(row.intent(), row.term(), row.workflow()));
+    match incomplete {
+        Some(row) => Err(refusal(
+            "task::plan-candidate-incomplete",
+            Some(row.term_handle()),
+            "give the filed Plan candidate an executable flow and substantive acceptance",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Whether work in this state is accepted non-planning output that answers a
 /// Plan's need, which contradicts a no-construction disposition.
 fn constructs(
@@ -322,6 +385,21 @@ pub(super) fn refuse_disposed_construction(
         }
     }
     Ok(())
+}
+
+pub(super) fn refuse_live_construction(
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+) -> Result<(), Outcome<CommandAnswer>> {
+    if entry
+        .statement()
+        .preparation
+        .as_ref()
+        .is_some_and(|preparation| preparation.is_parked(entry.workflow()))
+    {
+        return Ok(());
+    }
+    refuse_disposed_construction(snapshot, entry.statement(), &[])
 }
 
 fn disposed_refusal(plan: &BoardTask) -> Outcome<CommandAnswer> {

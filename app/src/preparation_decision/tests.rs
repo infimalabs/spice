@@ -24,6 +24,7 @@ fn output(value: i64) -> BoardTask {
     output.workflow.body.phase = wire::Phase::Draft;
     output.statement.body.term = vec!["The output is delivered.".to_owned()];
     output.statement.body.preparation = Some(wire::TaskPreparation {
+        filing_required: false,
         parent: stamp(1),
         controller: stamp(1),
         construction: stamp(value),
@@ -117,6 +118,39 @@ fn a_resolution_offers_exactly_the_controlled_drafts_and_witnesses_their_heads()
         room: stamp(1),
         head: Seq::new(40),
     }));
+}
+
+#[test]
+fn only_the_pinned_offer_enters_preview_when_a_draft_is_filed_late() {
+    let mut tasks = board();
+    let pinned = super::revision(&tasks[1]);
+    let late = &mut tasks[2];
+    late.statement
+        .body
+        .preparation
+        .as_mut()
+        .unwrap()
+        .filing_required = true;
+    late.workflow.body.submitted = true;
+    assert!(
+        super::offered_outputs(&stamp(1), &tasks)
+            .map(|row| &row.statement.body.born)
+            .eq(std::iter::once(&pinned.task))
+    );
+    tasks[0].design_proposal = Some(wire::rooms::SubmittedPass {
+        statement: tasks[0].statement.position,
+        outputs: vec![pinned.clone()],
+    });
+    let mut draft = DecisionDraft::new(stamp(1), pass());
+    draft.set_output_verdict(stamp(3), OutputVerdict::Accepted);
+    draft.preview(
+        &tasks[0],
+        Seq::new(40),
+        SequenceCode::new(2),
+        &tasks,
+        Choice::Resolve,
+    );
+    assert_eq!(submitted(&draft).request.decision.basis.outputs, [pinned]);
 }
 
 #[test]

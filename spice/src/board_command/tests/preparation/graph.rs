@@ -15,6 +15,19 @@ fn accept_all(outputs: &[&TaskHandle]) -> DecisionOutcome {
     }
 }
 
+fn return_and_resubmit(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, design: &TaskHandle) {
+    assert_committed(decide(
+        bus,
+        epoch,
+        design,
+        2,
+        DecisionOutcome::Returned {
+            reason: "Review the changed output in a fresh pass.".to_owned(),
+        },
+    ));
+    assert_committed(end_pass(bus, epoch, seat, design));
+}
+
 #[test]
 fn selected_draft_prerequisites_advance_together_but_execution_stays_blocked() {
     let (root, bus, epoch, seats) = fixture("preparation-draft-graph", 2);
@@ -61,6 +74,7 @@ fn selected_draft_prerequisites_advance_together_but_execution_stays_blocked() {
     let pending = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert!(at(&pending, &first).workflow.body.is_draft());
     assert!(at(&pending, &second).workflow.body.is_draft());
+    return_and_resubmit(&bus, epoch, &seats[0], &design);
     assert_committed(select_outputs(&bus, epoch, &design, &[&first, &second], 3));
     let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     for output in [&first, &second] {
@@ -135,6 +149,7 @@ fn changing_an_offered_flow_or_dependencies_refuses_a_stale_decision() {
         let unchanged = board(&bus, epoch, Actor::TEST_PRINCIPAL);
         assert!(at(&unchanged, &first).workflow.body.is_draft());
         assert!(at(&unchanged, &second).workflow.body.is_draft());
+        return_and_resubmit(&bus, epoch, &seats[0], &design);
         assert_committed(select_outputs(&bus, epoch, &design, &[&first, &second], 3));
         assert!(
             at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &first)

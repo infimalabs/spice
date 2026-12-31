@@ -160,6 +160,7 @@ fn seed_board_glance_tasks(write: &mut JournalWrite) {
         "draft",
         None,
         Some(wire::TaskPreparation {
+            filing_required: false,
             parent: design.clone(),
             controller: design,
             construction: stamp("SESSION-output"),
@@ -193,6 +194,7 @@ fn seed_board_glance_tasks(write: &mut JournalWrite) {
         "todo",
         None,
         Some(wire::TaskPreparation {
+            filing_required: false,
             parent: released_plan,
             controller: released_design,
             construction: stamp("SESSION-released-output"),

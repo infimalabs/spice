@@ -274,6 +274,14 @@ fn output_revision(row: &BoardTask) -> OutputRevision {
 /// `design`'s offered work as the operator reads it from `board`: every
 /// pending, acceptance-bearing Draft it controls.
 pub(super) fn offered(board: &BoardAnswer, design: &TaskStamp) -> Vec<OutputRevision> {
+    if let Some(pass) = board
+        .tasks
+        .iter()
+        .find(|row| row.statement.body.born == *design)
+        .and_then(|row| row.design_proposal.as_ref())
+    {
+        return pass.outputs.clone();
+    }
     board
         .tasks
         .iter()
@@ -286,7 +294,9 @@ pub(super) fn offered(board: &BoardAnswer, design: &TaskStamp) -> Vec<OutputRevi
                     .body
                     .preparation
                     .as_ref()
-                    .is_some_and(|preparation| preparation.controller == *design)
+                    .is_some_and(|preparation| {
+                        preparation.controller == *design && !preparation.filing_required
+                    })
         })
         .map(output_revision)
         .collect()
@@ -317,7 +327,10 @@ pub(super) fn read_pass(
             fact: wire::SequenceCode::new(pass.get()),
         },
         DecisionBasis {
-            statement: design.statement.position,
+            statement: design
+                .design_proposal
+                .as_ref()
+                .map_or(design.statement.position, |pass| pass.statement),
             room: room_head(bus, controller),
             outputs: offered(&current, &design.statement.body.born),
         },
@@ -351,7 +364,9 @@ pub(super) fn decide_read(
         room: born,
         head: basis.room,
     });
-    for revision in &basis.outputs {
+    let revised_return = matches!(outcome, DecisionOutcome::Returned { .. })
+        && at(&current, controller).design_proposal.is_some();
+    for revision in basis.outputs.iter().filter(|_| !revised_return) {
         expected.push(Witness::Task {
             task: revision.task.clone(),
             head: revision.statement,
@@ -875,9 +890,9 @@ fn a_design_refuses_authorization_until_its_pending_dependencies_settle() {
     capture_design(&bus, epoch, &seats[0], &design);
     let selected = add_plan_output(&bus, epoch, &design, "Selected plan");
     let sibling = add_plan_output(&bus, epoch, &design, "Sibling plan");
-    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
     let correction = todo_task(&bus, epoch, "PREP-correct01", "Open review correction");
     connect_child(&bus, epoch, &design, &correction);
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
 
     let refused = select_outputs(&bus, epoch, &design, &[&selected], 3);
     assert!(

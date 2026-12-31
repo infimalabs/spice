@@ -30,7 +30,7 @@ pub(super) fn task_done_shared(
     let phase = entry.workflow().phase;
     let round = entry.completion().round;
     let closes = entry.round_satisfied(Some(command.actor()));
-    let (at, lane, _, placement) = match done_transition(
+    let (at, lane, _, placement, pass) = match done_transition(
         bus,
         snapshot,
         entry,
@@ -68,20 +68,26 @@ pub(super) fn task_done_shared(
         source,
         disposition: done.disposition.clone(),
     };
+    let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
+    guard(&mut write, command.expected().to_vec());
+    snapshot.guard_ownership(&mut write);
+    snapshot.guard_design_round(&mut write, entry);
+    guard_planning_completion(snapshot, entry, &mut write);
+    let proposal = pass.map(|pass| {
+        guard_task_projection(&mut write, pass.task_barrier);
+        guard(&mut write, vec![pass.room]);
+        pass.proposal
+    });
     let closure = match closes
         .then(|| closing_round(snapshot, entry, command.actor(), &arrival, at))
         .transpose()
     {
-        Ok(closure) => closure,
+        Ok(closure) => closure.map(|closure| closure.with_proposal(proposal)),
         Err(error) => return rollback_release(parked, round_fault(error)),
     };
     let placed = super::placement::ClosePlacement::entry_or(placement.as_ref(), entry);
     let (next, ownership, status) =
         shared_receipt(snapshot, placed, command.actor(), closure.as_ref());
-    let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
-    guard(&mut write, command.expected().to_vec());
-    snapshot.guard_ownership(&mut write);
-    snapshot.guard_design_round(&mut write, entry);
     if let Some(closure) = &closure
         && let Err(outcome) = preparation::release::completed_plan(
             bus,

@@ -169,7 +169,10 @@ fn completion_plan(
             "name the completed task to replay its terminal completion",
         ));
     }
-    if !active && heads.workflow.body.is_draft() && !heads.workflow.body.submitted {
+    if !active
+        && heads.workflow.body.is_draft()
+        && (!heads.workflow.body.submitted || heads.statement.body.preparation.is_some())
+    {
         return Err(match &heads.statement.body.preparation {
             Some(preparation) => refusal(
                 "task::draft-controlled",

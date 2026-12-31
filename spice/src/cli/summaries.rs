@@ -332,7 +332,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     (
         "task file",
-        "File a Draft as ordinary work, optionally claiming it",
+        "File a Draft as work or as a planning candidate",
     ),
     (
         "task finish",

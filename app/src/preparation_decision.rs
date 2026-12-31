@@ -320,13 +320,28 @@ impl DecisionDraft {
         let Some(pass) = design.design_cycle.pass else {
             return Err("preparation::pass-open: decide after the Design's pass ends".to_owned());
         };
-        let offered = offered_outputs(design_stamp, tasks).collect::<Vec<_>>();
+        let submitted = design.design_proposal.as_ref();
         let basis = DecisionBasis {
-            statement: design.statement.position,
+            statement: submitted.map_or(design.statement.position, |pass| pass.statement),
             room,
-            outputs: offered.iter().map(|task| revision(task)).collect(),
+            outputs: submitted.map_or_else(
+                || offered_outputs(design_stamp, tasks).map(revision).collect(),
+                |pass| pass.outputs.clone(),
+            ),
         };
         let outcome = self.decision_outcome(&basis.outputs, choice)?;
+        if submitted.is_some()
+            && !matches!(outcome, DecisionOutcome::Returned { .. })
+            && (basis.statement != design.statement.position
+                || basis.outputs.iter().any(|pinned| {
+                    find_task(tasks, &pinned.task).is_none_or(|row| revision(row) != *pinned)
+                }))
+        {
+            return Err(
+                "The submitted revisions changed. Return this pass to the room to resubmit."
+                    .to_owned(),
+            );
+        }
         let decision = DecisionRef {
             controller: design_stamp.clone(),
             decision: next_decision,
@@ -435,10 +450,9 @@ pub fn offered_outputs<'a>(
         task.workflow.body.status.is_pending()
             && task.workflow.body.is_draft()
             && !statement.term.is_empty()
-            && statement
-                .preparation
-                .as_ref()
-                .is_some_and(|preparation| preparation.controller == *design)
+            && statement.preparation.as_ref().is_some_and(|preparation| {
+                preparation.controller == *design && !preparation.filing_required
+            })
     })
 }
 
@@ -477,7 +491,9 @@ fn decision_witnesses(
         room: design.statement.body.born.clone(),
         head: basis.room,
     });
-    for revision in &basis.outputs {
+    let revised_return =
+        design.design_proposal.is_some() && matches!(outcome, DecisionOutcome::Returned { .. });
+    for revision in basis.outputs.iter().filter(|_| !revised_return) {
         expected.push(Witness::Task {
             task: revision.task.clone(),
             head: revision.statement,

@@ -237,7 +237,7 @@ fn prepare_correction(
         })?
         .with_design(entry.design())
         .with_creator_team(entry.creator_team());
-    planning::refuse_disposed_construction(snapshot, &statement, &[])?;
+    planning::refuse_live_construction(snapshot, &post)?;
     // The command carries exact statement, workflow, and completion witnesses;
     // their one publication guard refuses every concurrent route, advancement,
     // arrival, invitation, or staffing move.

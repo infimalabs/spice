@@ -539,6 +539,7 @@ fn close_round(bus: &Bus, task: &TaskStamp) {
                 status: wire::body::TaskCompletionStatus::Pending,
                 next: None,
                 disposition: None,
+                proposal: None,
             },
             FactCause::Root,
         )

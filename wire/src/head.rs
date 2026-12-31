@@ -198,6 +198,27 @@ pub struct TaskPreparation {
     pub controller: TaskStamp,
     /// Native task whose construction contract this preparation carries.
     pub construction: TaskStamp,
+    /// This construction uses explicit Draft filing. Older controlled rows
+    /// were candidates without a submission mark and retain that standing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filing_required: bool,
+}
+
+impl TaskPreparation {
+    /// Whether the author saved this controlled Draft without filing it.
+    #[must_use]
+    pub const fn is_parked(&self, workflow: &WorkflowHead) -> bool {
+        workflow.is_draft() && self.filing_required && !workflow.submitted
+    }
+
+    /// Whether this is a filed, pending Draft under the immediate parent.
+    #[must_use]
+    pub fn candidate_for(&self, parent: &TaskStamp, workflow: &WorkflowHead) -> bool {
+        self.parent == *parent
+            && workflow.is_draft()
+            && workflow.status.is_pending()
+            && !self.is_parked(workflow)
+    }
 }
 
 /// Declared scheduling priority of a task.

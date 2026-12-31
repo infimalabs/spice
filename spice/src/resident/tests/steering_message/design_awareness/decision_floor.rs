@@ -69,6 +69,7 @@ fn end_pass(lanes: &Lanes, design: &wire::TaskHandle) -> Seq {
                 status: wire::body::TaskCompletionStatus::Pending,
                 next: None,
                 disposition: None,
+                proposal: None,
             },
             FactCause::Pending(arrived),
         )

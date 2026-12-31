@@ -232,11 +232,11 @@ owns each rule summarized here.
   request target. Active Plan and Design claims refuse implementation commits.
   A Design plans Plans; a Plan plans executable tasks.
 
-  Ordinary creation under a held Plan or Design defaults to Draft and binds
-  preparation atomically. Explicit `--origin` stays independent; explicit
-  `--preparation` binds deliberately, including with `--draft`. Construction
-  records parent, controller and construction identity without adding an
-  execution dependency. A parent reference grants no edit or activation right.
+  [Controlled Drafts](invariants/identity.md#work-preparation-is-explicit-and-provenance-is-not-a-gate)
+  file by default without activating. `--draft` parks a candidate until
+  `task file HANDLE`. Parked Drafts stay editable and neither count for a Plan
+  nor block its no-work disposition. A filed candidate missing acceptance is
+  named rather than silently skipped.
 
   A claimed Design pass is a shared round: each participant records its share
   with `task done --validation "..."`. A non-final arrival releases its claim;
@@ -321,26 +321,16 @@ owns each rule summarized here.
   A deferred Design keeps its cycle and history, but no lane may possess it
   until it wakes.
 
-  A Design
-  [stays open until the operator settles it](invariants/identity.md#work-a-design-stays-open-until-the-operator-concludes-it):
-  lane `task done` submits the pass; it does not close the Design.
-  For an outputless pass the decision card can finish it with a note, as
-  delivered or because its premise failed, or return it for another pass.
-  From the CLI, use `spice task finish HANDLE --outcome delivered|failed
-  --note TEXT`. Finishing tombstones unreleased Drafts under the Design and
-  leaves released and independently controlled work alone. `spice task close
-  HANDLE --validation TEXT [--force-claimed]` and `task delete` remain
-  explicit emergency settlements.
+  The last validated arrival, not a refresh of the board, sets the
+  [exact offer](invariants/identity.md#work-execution-authorization-is-a-designs-exact-selection).
+  Newly filed candidates wait for the next pass. Return an offer with a changed
+  statement or output to research; refresh to pick up room changes alone.
 
-  The offered work is every pending, acceptance-bearing Draft the Design
-  controls. `task decide` records the basis it read: the Design statement
-  head, the room head, and every offered output's identity, statement head,
-  workflow head and exact execution prerequisites. It refuses
-  `preparation::statement-moved`, `preparation::room-moved` or
-  `preparation::output-revised` when any of them moved after that read, and
-  `preparation::pass-open` before the pass completes; read again and decide
-  again. The authorization retains the selected pins. Dependency edits never
-  grant or revoke construction authority.
+  [Terminal settlement](invariants/identity.md#work-a-design-stays-open-until-the-operator-concludes-it)
+  is separate from `task done`. The operator can finish an outputless offer
+  with a note as delivered or failed, or return it. From the CLI use
+  `spice task finish HANDLE --outcome delivered|failed --note TEXT`.
+  `task close` and `task delete` remain emergency settlements.
 
   Acceptance discharges that Design's gate and advances selected Drafts through
   the ordinary Draft-exit validator in the same write, without claiming them.

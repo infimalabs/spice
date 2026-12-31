@@ -112,6 +112,7 @@ pub struct Closure {
     round: Seq,
     participants: Vec<body::RoundParticipant>,
     disposition: Option<body::PlanDisposition>,
+    proposal: Option<wire::rooms::SubmittedPass>,
     transition: Transition,
     completion: wire::CompletionHead,
 }
@@ -163,9 +164,17 @@ impl Closure {
             round: entry.completion().round,
             participants: evidence.participants,
             disposition,
+            proposal: None,
             transition,
             completion: entry.completion().clone(),
         })
+    }
+
+    /// Record the exact proposal validated by the final Design arrival.
+    #[must_use]
+    pub fn with_proposal(mut self, proposal: Option<wire::rooms::SubmittedPass>) -> Self {
+        self.proposal = proposal;
+        self
     }
 
     /// The workflow change this closure commits.
@@ -202,6 +211,7 @@ impl Closure {
                 status,
                 next,
                 disposition: self.disposition,
+                proposal: self.proposal,
             },
             cause,
         )?;

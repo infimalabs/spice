@@ -1120,6 +1120,7 @@ mod tests {
             dependencies: Vec::new(),
             intent: None,
             preparation: Some(TaskPreparation {
+                filing_required: false,
                 parent: room.clone(),
                 controller: room.clone(),
                 construction: room.clone(),

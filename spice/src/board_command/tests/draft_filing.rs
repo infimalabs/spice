@@ -63,12 +63,21 @@ fn flow_edit_witnesses(heads: &BoardTask) -> Vec<Witness> {
     ]
 }
 
-fn file(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) -> Outcome<CommandAnswer> {
-    let current = board(bus, epoch, Actor::TEST_PRINCIPAL);
+pub(super) fn file(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) -> Outcome<CommandAnswer> {
+    file_as(bus, epoch, task, Actor::TEST_PRINCIPAL)
+}
+
+pub(super) fn file_as(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    task: &TaskHandle,
+    actor: Actor,
+) -> Outcome<CommandAnswer> {
+    let current = board(bus, epoch, actor.clone());
     issue(
         bus,
         epoch,
-        Actor::TEST_PRINCIPAL,
+        actor,
         CommandKind::TaskFile,
         file_witnesses(at(&current, task)),
         &TaskFile {
