@@ -948,6 +948,10 @@
   margin: 0;
   vertical-align: baseline;
 }
+/* Directed quotes keep the route on its own line, not in the quoted prose. */
+.markdown-body .message-attribution:has(> .message-quote-signoff[data-quote-direction]) {
+  display: block;
+}
 .markdown-body .message-hunk-content { display: contents; }
 .markdown-body .message-hunk-content > p:first-child {
   display: inline;

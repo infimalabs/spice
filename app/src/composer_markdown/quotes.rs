@@ -27,15 +27,13 @@ pub(super) fn skip_review_envelope_event(event: &MarkdownEvent<'_>, depth: &mut 
     true
 }
 
-/// Replace each structural quote link with its card. `speaker` is the lane the
-/// surrounding signoff names, which a quote addressed only to it leaves implied.
+/// Replace each structural quote link with its card.
 pub(super) fn expand<'a>(
     events: Vec<MarkdownEvent<'a>>,
     presentations: &[QuotePresentation],
     agents: &super::QuoteAgents,
     sources: &super::QuoteSources,
     quote_depth: usize,
-    speaker: Option<wire::CanonicalUuid>,
 ) -> Vec<MarkdownEvent<'a>> {
     if presentations.is_empty() {
         return events;
@@ -63,14 +61,7 @@ pub(super) fn expand<'a>(
             continue;
         };
         expanded.push(MarkdownEvent::InlineHtml(
-            render(
-                node,
-                agents,
-                sources,
-                quote_depth + raw_quote_depth + 1,
-                speaker,
-            )
-            .into(),
+            render(node, agents, sources, quote_depth + raw_quote_depth + 1).into(),
         ));
         event += 3;
         presentation += 1;
@@ -210,54 +201,24 @@ const fn author_lane(author: &QuoteAuthor) -> Option<wire::CanonicalUuid> {
     }
 }
 
-/// The lead of each hunk of quoted words, the same wherever the source
-/// appears: source age, author name, then every recipient its record proves.
-/// Where `speaker`, the lane the surrounding signoff names, is the sole
-/// recipient, the arrow and receiver are left to that context: they stay in
-/// the accessible name, and the hover title names both ends, but they take no
-/// visible space.
+/// Each quoted source names its author and every recipient its record proves.
 pub(super) fn signoff_html(
     attribution: &QuoteAttribution,
     target: &str,
     agents: &super::QuoteAgents,
     sources: &super::QuoteSources,
-    speaker: Option<wire::CanonicalUuid>,
 ) -> String {
     let Some(source) = sources.get(target) else {
         return String::new();
     };
     let age = quote_age_slot_html(&attribution.author, agents, source);
-    let (name, author) = quote_author_name_html(&attribution.author, agents, source);
+    let name = quote_author_name_html(&attribution.author, agents, source);
     let mut destination = String::new();
     for recipient in &attribution.recipients {
         push_recipient_separator(&mut destination);
         destination.push_str(&recipient_html(recipient, agents));
     }
-    let implied = speaker
-        .and_then(|lane| implied_recipient(attribution, lane, agents))
-        .map(|receiver| match author {
-            Some(author) => format!("{author} → {receiver}"),
-            None => format!("→ {receiver}"),
-        });
-    packet_signoff_html(&age, &name, &destination, "incoming", implied.as_deref())
-}
-
-/// The sole recipient's name when it is `lane` under the name that lane's
-/// own signoff wears; any other recipient set stays visible.
-fn implied_recipient<'a>(
-    attribution: &QuoteAttribution,
-    lane: wire::CanonicalUuid,
-    agents: &'a super::QuoteAgents,
-) -> Option<&'a str> {
-    let [recipient] = attribution.recipients.as_slice() else {
-        return None;
-    };
-    let member = lane_member_agent(agents, lane).filter(|_| recipient.lane == lane)?;
-    let label = match recipient.occupant {
-        Some(occupant) => &occupant_agent(agents, lane, occupant)?.0.label,
-        None => &member.label,
-    };
-    (*label == member.label).then_some(label.as_str())
+    packet_signoff_html(&age, &name, &destination, "incoming")
 }
 
 /// One recipient: the exact occupant its record proves, else its lane.
@@ -268,34 +229,14 @@ fn recipient_html(recipient: &wire::QuoteRecipient, agents: &super::QuoteAgents)
     )
 }
 
-/// A signoff whose receiver is already named around it keeps the arrow and
-/// recipients for assistive technology, shows only the age and sender, and
-/// carries the full direction, `implied`, as its hover title.
-fn packet_signoff_html(
-    age: &str,
-    sender: &str,
-    recipients: &str,
-    direction: &str,
-    implied: Option<&str>,
-) -> String {
+fn packet_signoff_html(age: &str, sender: &str, recipients: &str, direction: &str) -> String {
     if recipients.is_empty() {
         return format!("<span class=\"message-quote-signoff\">{age}{sender}</span>");
     }
-    let destination = format!(
-        "<span class=\"message-quote-direction\" role=\"img\" aria-label=\"sent to\">→</span>\
-         <span class=\"message-quote-recipients\">{recipients}</span>"
-    );
-    let Some(implied) = implied else {
-        return format!(
-            "<span class=\"message-quote-signoff\" data-quote-direction=\"{direction}\">\
-             {age}{sender}{destination}</span>"
-        );
-    };
     format!(
-        "<span class=\"message-quote-signoff\" data-quote-direction=\"{direction}\" \
-         data-quote-receiver=\"implied\" title=\"{}\">{age}{sender}\
-         <span class=\"visually-hidden\">{destination}</span></span>",
-        super::escape_html_attribute(implied)
+        "<span class=\"message-quote-signoff\" data-quote-direction=\"{direction}\">\
+         {age}{sender}<span class=\"message-quote-direction\" role=\"img\" aria-label=\"sent to\">→</span>\
+         <span class=\"message-quote-recipients\">{recipients}</span></span>"
     )
 }
 
@@ -462,7 +403,7 @@ fn send_signoff_html(
     let lead = card.map_or_else(String::new, |card| {
         quote_age_slot_html(&author, agents, card)
     });
-    packet_signoff_html(&lead, &sender, &recipients, "outgoing", None)
+    packet_signoff_html(&lead, &sender, &recipients, "outgoing")
 }
 
 fn push_recipient_separator(recipients: &mut String) {
@@ -499,12 +440,11 @@ pub(super) fn directive_attribution(
     context: &wire::MessageDirective,
     agents: &super::QuoteAgents,
     sources: &super::QuoteSources,
-    speaker: Option<wire::CanonicalUuid>,
 ) -> super::image_flow::Attribution {
     let target = context.quote_target.to_string();
     super::image_flow::Attribution {
         controls_target: target.clone(),
-        signoff: signoff_html(&context.attribution, &target, agents, sources, speaker),
+        signoff: signoff_html(&context.attribution, &target, agents, sources),
         disposition: String::new(),
         badge: directive_badges_html(context),
         task_tail: task_tail_html(&target),
@@ -519,7 +459,6 @@ pub(super) fn review_html(
     context: &wire::MessageDirective,
     agents: &super::QuoteAgents,
     sources: &super::QuoteSources,
-    speaker: Option<wire::CanonicalUuid>,
 ) -> String {
     let review = context
         .review
@@ -532,11 +471,10 @@ pub(super) fn review_html(
         sources,
         &[],
         super::Finish::QuoteCard {
-            attribution: directive_attribution(context, agents, sources, speaker),
+            attribution: directive_attribution(context, agents, sources),
             leading_task: Some(&review.task),
             trailing_guidance: Some(&review.guidance),
             quote_depth: 1,
-            speaker: author_lane(&context.attribution.author),
         },
     );
     format!(
@@ -660,14 +598,12 @@ fn presentation_target(presentation: &QuotePresentation) -> &str {
     }
 }
 
-/// One quote card. Its signoff leaves a receiver implied by the surrounding
-/// `speaker`; its own words surround nested quotes as its author's.
+/// One quote card, independently attributed to its recorded source.
 fn render(
     presentation: &QuotePresentation,
     agents: &super::QuoteAgents,
     sources: &super::QuoteSources,
     quote_depth: usize,
-    speaker: Option<wire::CanonicalUuid>,
 ) -> String {
     match presentation {
         QuotePresentation::Resolved {
@@ -679,7 +615,7 @@ fn render(
             media_quotes,
         } => {
             let disposition = disposition.map(disposition_html).unwrap_or_default();
-            let signoff = signoff_html(attribution, target, agents, sources, speaker);
+            let signoff = signoff_html(attribution, target, agents, sources);
             let task_tail = task_tail_html(target);
             let body = super::render_quote_card_body(
                 text,
@@ -699,7 +635,6 @@ fn render(
                     leading_task: None,
                     trailing_guidance: None,
                     quote_depth,
-                    speaker: author_lane(&attribution.author),
                 },
             );
             let accent = speaker_accent(&attribution.author, target, agents, sources)
@@ -718,7 +653,7 @@ fn render(
             disposition,
         } => {
             let disposition = disposition.map(disposition_html).unwrap_or_default();
-            let signoff = signoff_html(attribution, target, agents, sources, speaker);
+            let signoff = signoff_html(attribution, target, agents, sources);
             let task_tail = task_tail_html(target);
             let own_quote = target.parse().ok().map(|target| wire::MediaQuote {
                 target,
@@ -745,7 +680,6 @@ fn render(
                     leading_task: None,
                     trailing_guidance: None,
                     quote_depth,
-                    speaker: author_lane(&attribution.author),
                 },
             );
             let accent = speaker_accent(&attribution.author, target, agents, sources)
@@ -771,27 +705,25 @@ fn render(
     }
 }
 
-/// The author's name element, and the plain name assistive technology hears
-/// for it; a principal with no recorded initials has neither.
-fn quote_author_name_html<'a>(
+/// The author's name element; a principal with no recorded initials has none.
+fn quote_author_name_html(
     author: &QuoteAuthor,
-    agents: &'a super::QuoteAgents,
-    source: &'a super::QuoteSource,
-) -> (String, Option<Cow<'a, str>>) {
+    agents: &super::QuoteAgents,
+    source: &super::QuoteSource,
+) -> String {
     match author {
         QuoteAuthor::Agent { lane, occupant } => {
             let (agent, state) = agent_author(agents, source, *lane, *occupant)
                 .map_or((None, "unresolved"), |(agent, state)| (Some(agent), state));
             let label = agent.map_or(UNAVAILABLE, |agent| agent.label.as_str());
-            let html = quote_name_html(
+            quote_name_html(
                 label,
                 &format!(
                     " data-quote-agent-lane=\"{lane}\" data-quote-agent-occupant=\"{occupant}\" \
                      data-quote-author-state=\"{state}\""
                 ),
                 author_accent(author, agents, source),
-            );
-            (html, Some(Cow::Borrowed(label)))
+            )
         }
         // A principal directive names its author by the initials of the
         // recorded profile, and by nothing before that profile is known or
@@ -804,7 +736,7 @@ fn quote_author_name_html<'a>(
             .and_then(|identity| {
                 let initials = identity.initials.as_deref()?;
                 let name = identity.name.as_deref().unwrap_or(initials);
-                let html = quote_name_html(
+                Some(quote_name_html(
                     initials,
                     &format!(
                         " data-quote-author=\"directive\" data-quote-actor=\"principal\" \
@@ -812,19 +744,15 @@ fn quote_author_name_html<'a>(
                         super::escape_html_attribute(name),
                     ),
                     None,
-                );
-                Some((html, Some(Cow::Borrowed(name))))
+                ))
             })
             .unwrap_or_default(),
         QuoteAuthor::Directive {
             actor: wire::Actor::Spice,
-        } => (
-            quote_name_html(
-                "🌶️",
-                " data-quote-author=\"directive\" data-quote-actor=\"spice\" aria-label=\"Spice\"",
-                None,
-            ),
-            Some(Cow::Borrowed("Spice")),
+        } => quote_name_html(
+            "🌶️",
+            " data-quote-author=\"directive\" data-quote-actor=\"spice\" aria-label=\"Spice\"",
+            None,
         ),
         QuoteAuthor::Directive {
             actor: wire::Actor::Lane(lane),
@@ -842,15 +770,14 @@ fn quote_author_name_html<'a>(
                 },
                 |agent| (Cow::Borrowed(agent.label.as_str()), "current"),
             );
-            let html = quote_name_html(
+            quote_name_html(
                 &label,
                 &format!(
                     " data-quote-author=\"directive\" data-quote-actor=\"lane:{lane}\" \
                      data-quote-author-state=\"{state}\""
                 ),
                 author_accent(author, agents, source),
-            );
-            (html, Some(label))
+            )
         }
     }
 }

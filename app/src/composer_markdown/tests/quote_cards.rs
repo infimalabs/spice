@@ -879,7 +879,7 @@ fn a_card_that_only_sent_a_syn_leads_it_with_the_cards_age() {
         &[],
         &sends,
         &[],
-        QuoteRenderContext::new(&QuoteAgents::new(), &QuoteSources::new(), &card, None),
+        QuoteRenderContext::new(&QuoteAgents::new(), &QuoteSources::new(), &card),
         &[],
     )
     .html;

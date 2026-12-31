@@ -400,8 +400,7 @@ fn a_quoted_direct_direction_names_the_same_two_ends_as_its_card() {
             .parse()
             .unwrap()
     };
-    let (lane, receiver, successor, agent_lane, agent_seat) =
-        (id("0a"), id("1a"), id("2a"), id("0b"), id("1b"));
+    let (lane, receiver, successor) = (id("0a"), id("1a"), id("2a"));
     let text = "How is it going?";
     let body = format!("> {text}");
     let direction = steering_target("dTVQdQfLv", text);
@@ -439,8 +438,8 @@ fn a_quoted_direct_direction_names_the_same_two_ends_as_its_card() {
     };
     let reply = format!("Looking good. {}", direction.markdown());
     let outer = wire::QuoteTarget::Tape {
-        lane: agent_lane,
-        source: agent_seat,
+        lane,
+        source: receiver,
         locus: wire::MessageLocus {
             member: 1,
             offset: 24,
@@ -455,8 +454,8 @@ fn a_quoted_direct_direction_names_the_same_two_ends_as_its_card() {
             target: outer.to_string(),
             text: reply,
             attribution: attributed(wire::QuoteAuthor::Agent {
-                lane: agent_lane,
-                occupant: agent_seat,
+                lane,
+                occupant: receiver,
             }),
             disposition: None,
             quotes: vec![quoted],
@@ -482,8 +481,7 @@ fn a_quoted_direct_direction_names_the_same_two_ends_as_its_card() {
             label: label.to_owned(),
         };
         let solo = seat.map(|seat| ((lane, seat), agent(4, "Solo")));
-        let kite = ((agent_lane, Some(agent_seat)), agent(3, "Kite"));
-        let roster = principal_roster(solo.into_iter().chain([kite]), id("f1"));
+        let roster = principal_roster(solo, id("f1"));
         let expected = ("CA".to_owned(), recipient.to_owned());
 
         let card_agents =
@@ -514,180 +512,101 @@ fn a_quoted_direct_direction_names_the_same_two_ends_as_its_card() {
     }
 }
 
-/// The direction both implied-receiver tests quote.
-const IMPLIED_BODY: &str = "> Cover the design controller.";
-
-/// Hiro's lane and seat, another lane, and a roster naming both and an
-/// operator principal whose name needs attribute escaping.
-fn implied_roster() -> ([wire::CanonicalUuid; 3], QuoteAgents) {
+/// Identical packet text doesn't make an operator-directed send the source of
+/// a peer's ACK. Each lead names its own recipient, and the answer follows the
+/// closed quote as the replying agent's own hunk.
+#[test]
+fn an_ack_quote_names_its_peer_recipient_even_beside_an_identical_operator_send() {
     let id = |suffix: &str| -> wire::CanonicalUuid {
         format!("018f82d4-6f59-7d06-92e3-bce9131169{suffix}")
             .parse()
             .unwrap()
     };
-    let (hiro, hiro_seat, other) = (id("0a"), id("1a"), id("0b"));
-    let agent = |accent, label: &str| QuoteAgent {
-        accent,
-        label: label.to_owned(),
-    };
-    let mut roster = QuoteAgents::from_iter([
-        ((hiro, Some(hiro_seat)), agent(1, "Hiro")),
-        ((other, Some(id("1b"))), agent(2, "Other")),
+    let (cat, cat_seat, bre, bre_seat) = (id("0a"), id("1a"), id("0b"), id("1b"));
+    let agents = QuoteAgents::from_iter([
+        (
+            (cat, Some(cat_seat)),
+            QuoteAgent {
+                accent: 1,
+                label: "Cat".into(),
+            },
+        ),
+        (
+            (bre, Some(bre_seat)),
+            QuoteAgent {
+                accent: 2,
+                label: "Bre".into(),
+            },
+        ),
     ]);
-    roster.principals = serde_json::from_value(serde_json::json!([{
-        "principal": id("f1"),
-        "code": "6wB",
-        "name": "C \"Ace\" & Co", "initials": "CA",
-    }]))
-    .expect("fixture principal directory decodes");
-    ([hiro, hiro_seat, other], roster)
-}
-
-/// The hover title an implied-receiver signoff from the fixture operator to
-/// Hiro wears: both ends, escaped.
-const IMPLIED_TITLE: &str = "title=\"C &quot;Ace&quot; &amp; Co → Hiro\"";
-
-/// The operator's direction to `recipients`, as a card quotes it.
-fn direction_to(recipients: &[wire::CanonicalUuid]) -> MessageDirective {
-    MessageDirective {
+    let body = "I will run the check once.";
+    let quoted = format!("> {body}");
+    let end = u32::try_from(quoted.len()).unwrap();
+    let operator_send = wire::MessageSend {
         start: 0,
-        end: u32::try_from(IMPLIED_BODY.len()).unwrap(),
-        quote_target: steering_target("dTVQdQfLz", IMPLIED_BODY),
+        end,
+        from: cat,
+        sender: cat_seat,
+        recipients: Vec::new(),
+        lanes: Vec::new(),
+        operator: true,
+        contexts: Vec::new(),
+        source: wire::rooms::TextRange {
+            start: 0,
+            end: u64::try_from(body.len()).unwrap(),
+        },
+        body: body.into(),
+    };
+    let context = MessageDirective {
+        start: 0,
+        end,
+        quote_target: steering_target("dTVQdQfLz", body),
         media_quotes: Vec::new(),
         attribution: wire::QuoteAttribution {
-            recipients: recipients
-                .iter()
-                .map(|&lane| wire::QuoteRecipient {
-                    lane,
-                    occupant: None,
-                })
-                .collect(),
-            ..attributed(principal(
-                "018f82d4-6f59-7d06-92e3-bce9131169f1"
-                    .parse()
-                    .expect("fixture principal is canonical"),
-            ))
+            author: wire::QuoteAuthor::Agent {
+                lane: cat,
+                occupant: cat_seat,
+            },
+            recipients: vec![wire::QuoteRecipient {
+                lane: bre,
+                occupant: Some(bre_seat),
+            }],
+            packet: true,
         },
         authored: "1970-01-01T00:00:01.000Z".parse().unwrap(),
         badge: None,
         review: None,
         line: None,
         delivery: None,
-    }
-}
+    };
+    let sources = BTreeMap::from([(
+        context.quote_target.to_string(),
+        QuoteSource::directive(&context),
+    )]);
 
-/// A prose card's own lane already names the receiver of a quote addressed
-/// only to it, so that signoff shows its sender alone while the arrow and
-/// receiver stay in its accessible name and hover title. Several receivers,
-/// or a card speaking for another lane, still show them.
-#[test]
-fn a_quote_to_the_card_speaker_leaves_its_receiver_implied() {
-    let ([hiro, _, other], roster) = implied_roster();
-    let markdown = format!("{IMPLIED_BODY}\n\nCovered.");
-    let card = QuoteSource {
-        card_id: None,
-        display_millis: 0,
-        agent: None,
-    };
-    let render = |recipients: &[wire::CanonicalUuid], speaker| {
-        let context = direction_to(recipients);
-        let sources = BTreeMap::from([(
-            context.quote_target.to_string(),
-            QuoteSource::directive(&context),
-        )]);
-        render_prose_card_with_media_quotes(
-            &markdown,
-            std::slice::from_ref(&context),
-            &[],
-            &[],
-            QuoteRenderContext::new(&roster, &sources, &card, Some(speaker)),
-            &[],
-        )
-        .html
-    };
-
-    let implied = render(&[hiro], hiro);
-    let (_, hidden) = implied
-        .split_once(&format!("data-quote-receiver=\"implied\" {IMPLIED_TITLE}"))
-        .expect("the implied signoff's hover title names its speaker and receiver");
-    let (_, hidden) = hidden
-        .split_once("<span class=\"visually-hidden\"><span class=\"message-quote-direction\"")
-        .expect("the arrow stays for assistive technology only");
-    assert!(hidden.contains(">Hiro</span>"), "{implied}");
-    for (recipients, speaker) in [(&[hiro][..], other), (&[hiro, other][..], hiro)] {
-        let shown = render(recipients, speaker);
-        assert!(!shown.contains("data-quote-receiver"), "{shown}");
-        assert!(!shown.contains("visually-hidden"), "{shown}");
-        assert!(!shown.contains(" → Hiro\""), "{shown}");
-        assert!(shown.contains(">Hiro</span>"), "{shown}");
-    }
-}
-
-/// A quote Hiro spoke surrounds a nested direction to Hiro as Hiro's card
-/// does, while the same direction quoted at the top of received text has no
-/// speaker around it and names Hiro.
-#[test]
-fn a_quote_nested_in_its_receivers_quote_leaves_that_receiver_implied() {
-    let ([hiro, hiro_seat, _], roster) = implied_roster();
-    let context = direction_to(&[hiro]);
-    let quoted = wire::QuotePresentation::Resolved {
-        target: context.quote_target.to_string(),
-        text: IMPLIED_BODY.trim_start_matches("> ").to_owned(),
-        attribution: context.attribution.clone(),
-        disposition: None,
-        quotes: Vec::new(),
-        media_quotes: Vec::new(),
-    };
-    let reply = format!("On it. {}", context.quote_target.markdown());
-    let outer = wire::QuoteTarget::Tape {
-        lane: hiro,
-        source: hiro_seat,
-        locus: wire::MessageLocus {
-            member: 1,
-            offset: 24,
-            length: 80,
-            event: 2,
-        },
-        digest: wire::QuoteTarget::text_digest(&reply),
-    };
-    let quotes = [
-        quoted.clone(),
-        wire::QuotePresentation::Resolved {
-            target: outer.to_string(),
-            text: reply,
-            attribution: attributed(wire::QuoteAuthor::Agent {
-                lane: hiro,
-                occupant: hiro_seat,
-            }),
-            disposition: None,
-            quotes: vec![quoted],
-            media_quotes: Vec::new(),
-        },
-    ];
-    let sources = BTreeMap::from([
-        (
-            context.quote_target.to_string(),
-            QuoteSource::directive(&context),
-        ),
-        (
-            outer.to_string(),
-            quote_source("message-agent-reply", 2_000),
-        ),
-    ]);
-    let markdown = format!(
-        "{}\n\n{}",
-        context.quote_target.markdown(),
-        outer.markdown()
+    let sent = render_prose_card(&quoted, &[], &[operator_send], &[], &agents, &sources).html;
+    let reply = "I will not duplicate it.";
+    let ack = render_prose_card(
+        &format!("{quoted}\n\n{reply}"),
+        &[context],
+        &[],
+        &[],
+        &agents,
+        &sources,
+    )
+    .html;
+    assert_eq!(
+        signoff_ends(&sent),
+        [("Cat".into(), "Operator".into())],
+        "{sent}"
     );
-    let html = render_received_with_quotes(&markdown, &[], &quotes, &roster, &sources).html;
-    let visible = html
-        .find("data-quote-direction=\"incoming\">")
-        .unwrap_or_else(|| panic!("the top-level quote names its receiver: {html}"));
-    let implied = html
-        .find(&format!("data-quote-receiver=\"implied\" {IMPLIED_TITLE}"))
-        .unwrap_or_else(|| panic!("the nested quote leaves its receiver implied: {html}"));
-    assert!(visible < implied, "{html}");
-    assert_eq!(html.matches("data-quote-receiver").count(), 1, "{html}");
+    assert_eq!(signoff_ends(&ack), [("Cat".into(), "Bre".into())], "{ack}");
+    let (quote, response) = ack.split_once("</blockquote>").expect("peer quote closes");
+    assert!(quote.contains(body) && !quote.contains(reply), "{ack}");
+    assert!(
+        response.contains(SIGNOFF_SLOT) && response.contains(reply),
+        "{ack}"
+    );
 }
 
 /// Each signoff that names a recipient, as (author, recipient) labels.
@@ -701,7 +620,7 @@ fn signoff_ends(html: &str) -> Vec<(String, String)> {
         .skip(1)
         .filter_map(|signoff| {
             let (lead, recipients) = signoff.split_once("class=\"message-quote-recipients\">")?;
-            if lead.contains("message-quote-body") {
+            if lead.contains("message-quote-body") || lead.contains("visually-hidden") {
                 return None;
             }
             let (_, author) = lead.split_once("class=\"message-quote-name\"")?;

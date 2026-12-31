@@ -35,12 +35,7 @@ pub(super) fn render_agent_markdown(
             &shown.directives,
             &shown.sends,
             &message.quotes,
-            crate::composer_markdown::QuoteRenderContext::new(
-                quote_agents,
-                quote_sources,
-                &card,
-                Some(props.member.lane),
-            ),
+            crate::composer_markdown::QuoteRenderContext::new(quote_agents, quote_sources, &card),
             &message.media_quotes,
         )
     } else if signed_body {
@@ -50,10 +45,7 @@ pub(super) fn render_agent_markdown(
             &message.quotes,
             quote_agents,
             quote_sources,
-            crate::composer_markdown::received::AttributedReceivedContext {
-                media_quotes: &message.media_quotes,
-                speaker: Some(props.member.lane),
-            },
+            &message.media_quotes,
         )
     } else {
         crate::composer_markdown::render_received_with_media_quotes(

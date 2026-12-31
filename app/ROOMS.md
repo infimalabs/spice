@@ -239,18 +239,12 @@ whether its lane is vacant or reseated, still reads under them as a historical
 attribution. A lane absent from the roster reads as unavailable, or as the
 recipient's address, never as raw identifiers.
 
-A quote whose sole recipient is the lane already named around it leaves that
-receiver implied. Around a quote means the prose card that lane spoke, or the
-quote card it spoke for a nested quote. The signoff then shows only the age and
-sender. The arrow and receiver stay in its accessible name, and its hover title
-names both ends, speaker → receiver. Several recipients, another lane, or a
-context with no speaker, such as a direction card in the team plane, keep the
-arrow and receivers visible.
-
-A room publication authenticates a quoted packet's header- and pill-free body;
-other directive prose stays literal. Operator packets and their quotes name
-the acknowledging occupant after the arrow. Quote heads keep the card head's
-type scale and name color.
+Every quote shows its recorded recipients even when the replying card belongs
+to one of them. The route stands on its own line above the quoted words; the
+reply and its ACK or NAK stay outside the quote. Identical words sent to two
+destinations do not give their cards the same attribution. A room publication
+authenticates a quoted packet's header- and pill-free body; other directive
+prose stays literal. Quote heads keep the card head's type scale and name color.
 
 An operator direction appears as a provisional card when its `steer::sent` fact
 commits, before the receiving transcript records delivery. Its frame keeps its

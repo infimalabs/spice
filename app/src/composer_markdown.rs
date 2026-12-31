@@ -150,14 +150,12 @@ impl QuoteSource {
 
 pub(crate) type QuoteSources = BTreeMap<String, QuoteSource>;
 
-/// Borrowed identity and source authority used while presenting quotes, the
-/// presented card's own source, and the lane that card speaks for.
+/// Borrowed identity and source authority for the quotes and their containing card.
 #[derive(Clone, Copy)]
 pub(crate) struct QuoteRenderContext<'a> {
     agents: &'a QuoteAgents,
     sources: &'a QuoteSources,
     card: &'a QuoteSource,
-    speaker: Option<wire::CanonicalUuid>,
 }
 
 impl<'a> QuoteRenderContext<'a> {
@@ -165,13 +163,11 @@ impl<'a> QuoteRenderContext<'a> {
         agents: &'a QuoteAgents,
         sources: &'a QuoteSources,
         card: &'a QuoteSource,
-        speaker: Option<wire::CanonicalUuid>,
     ) -> Self {
         Self {
             agents,
             sources,
             card,
-            speaker,
         }
     }
 }
@@ -366,7 +362,7 @@ pub(crate) fn render_prose_card(
         directives,
         sends,
         quotes,
-        QuoteRenderContext::new(quote_agents, quote_sources, &SENDLESS_CARD, None),
+        QuoteRenderContext::new(quote_agents, quote_sources, &SENDLESS_CARD),
         &[],
     )
 }
@@ -389,7 +385,6 @@ pub(crate) fn render_prose_card_with_media_quotes(
         media_quotes,
         Finish::ProseCard {
             card: quote_context.card,
-            speaker: quote_context.speaker,
             punctuate: true,
         },
     )
@@ -414,7 +409,6 @@ pub(crate) fn render_room_card(
         &[],
         Finish::ProseCard {
             card: &SENDLESS_CARD,
-            speaker: None,
             punctuate: false,
         },
     )
@@ -442,10 +436,6 @@ fn render_quote_card_body<'r>(
 }
 
 /// How a rendering presents its body.
-///
-/// A prose card's or quote card's `speaker` is the lane its own signoff
-/// already names, so a quote inside it whose sole recipient is that lane
-/// leaves the receiver implied rather than repeating it.
 enum Finish<'r> {
     /// Received text as written.
     Received,
@@ -457,7 +447,6 @@ enum Finish<'r> {
     /// where it sent a SYN by `card`, its own source.
     ProseCard {
         card: &'r QuoteSource,
-        speaker: Option<wire::CanonicalUuid>,
         /// Whether unpunctuated terminal prose gains a period, as an
         /// assistant's final prose does; authored room words stay as written.
         punctuate: bool,
@@ -472,7 +461,6 @@ enum Finish<'r> {
         trailing_guidance: Option<&'r str>,
         /// Quote shells around this card's hunks, raw and authenticated alike.
         quote_depth: usize,
-        speaker: Option<wire::CanonicalUuid>,
     },
     /// Authored task text nested under a detail's own headings, whose chips
     /// name only the tasks `resolves` admits.
@@ -489,14 +477,6 @@ impl<'r> Finish<'r> {
             | Self::QuoteCard { .. }
             | Self::TaskText { .. }
             | Self::Document { .. } => None,
-        }
-    }
-
-    /// The lane this rendering's surrounding signoff names, if any.
-    const fn speaker(&self) -> Option<wire::CanonicalUuid> {
-        match self {
-            Self::ProseCard { speaker, .. } | Self::QuoteCard { speaker, .. } => *speaker,
-            Self::Received | Self::TaskText { .. } | Self::Document { .. } => None,
         }
     }
 
@@ -598,14 +578,7 @@ fn render<'r>(
         Finish::Received | Finish::ProseCard { .. } | Finish::QuoteCard { .. } => &|_| true,
     };
     let heading = matches!(finish, Finish::TaskText { .. }).then_some(TASK_TEXT_HEADING);
-    let events = quotes::expand(
-        events,
-        quotes,
-        quote_agents,
-        quote_sources,
-        quote_depth,
-        finish.speaker(),
-    );
+    let events = quotes::expand(events, quotes, quote_agents, quote_sources, quote_depth);
     let (events, diagrams) = diagrams::extract(events);
     let has_diagrams = !diagrams.is_empty();
     let image_count = markdown_image_only_count(&events, has_diagrams);
@@ -680,8 +653,7 @@ struct OuterQuote {
 
 /// Parse sanitized Markdown, inline each exact classification as its pill, and
 /// record every outermost directive context's and sent SYN's hunk attribution.
-/// A prose card's own source leads each SYN it sent, and its speaker is the
-/// lane each directive context's receiver may already be implied by.
+/// A prose card's own source leads each SYN it sent.
 fn parse_events<'m>(
     markdown: &'m str,
     directives: Vec<MessageDirective>,
@@ -719,13 +691,7 @@ fn parse_events<'m>(
                     if let Some(context) = contexts.remove(&source.start) {
                         if context.review.is_some() {
                             events.push(MarkdownEvent::InlineHtml(
-                                quotes::review_html(
-                                    &context,
-                                    quote_agents,
-                                    quote_sources,
-                                    finish.speaker(),
-                                )
-                                .into(),
+                                quotes::review_html(&context, quote_agents, quote_sources).into(),
                             ));
                             skipped_review_depth = 1;
                             continue;
@@ -741,7 +707,6 @@ fn parse_events<'m>(
                                 &context,
                                 quote_agents,
                                 quote_sources,
-                                finish.speaker(),
                             )),
                         });
                     } else if let Some(send) = sends.remove(&source.start) {
