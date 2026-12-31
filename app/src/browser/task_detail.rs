@@ -331,22 +331,23 @@ fn note_keyboard_submit(enabled: bool) -> Callback<KeyboardEvent> {
             return;
         };
         event.prevent_default();
-        if event.shift_key() {
+        let selector = if event.shift_key() {
             if event.repeat() {
                 return;
             }
-            let Some(button) = form
-                .query_selector(COMPLETION_SUBMITTERS)
-                .ok()
-                .flatten()
-                .and_then(|button| button.dyn_into::<web_sys::HtmlElement>().ok())
-            else {
-                return;
-            };
-            let _ = form.request_submit_with_submitter(Some(&button));
+            COMPLETION_SUBMITTERS
         } else {
-            let _ = form.request_submit();
-        }
+            "button[value=\"add\"]:enabled"
+        };
+        let Some(button) = form
+            .query_selector(selector)
+            .ok()
+            .flatten()
+            .and_then(|button| button.dyn_into::<web_sys::HtmlElement>().ok())
+        else {
+            return;
+        };
+        let _ = form.request_submit_with_submitter(Some(&button));
     })
 }
 
@@ -696,7 +697,7 @@ pub(super) fn render_note_composer(
                 onkeydown={note_keyboard_submit(!locked)}
             />
             <div class="team-composer-controls work-note-actions">
-                <button type="submit" class="app-compact-control" disabled={locked} formnovalidate=true>
+                <button type="submit" class="app-compact-control" value="add" disabled={locked} formnovalidate=true>
                     {if posting { "Posting…" } else { "Add" }}
                 </button>
                 if let Some(closure) = closure {
