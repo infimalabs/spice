@@ -986,6 +986,15 @@ button.room-flow-control:disabled { cursor: not-allowed; opacity: .52; }
 }
 .draft-form textarea { resize: vertical; }
 
+.draft-conflict {
+  min-inline-size: 0;
+}
+
+.draft-conflict p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .draft-actions {
   display: flex;
   justify-content: flex-end;

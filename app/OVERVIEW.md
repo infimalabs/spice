@@ -304,10 +304,12 @@ saved images when you have not edited them. If another editor saves images
 while you are changing them, your images stay in the editor and neither Save
 nor handoff replaces the saved set. **Use saved images** discards only your
 local image changes; you can then apply them again to the current set.
-Board, room, connection and detail refreshes never rewrite edited text,
-selection or focus. A newer revision updates only untouched fields or values
-matching the landed Save. Refusal keeps edits for retry. Opening another
-Draft starts from its latest admitted content.
+Refreshes bring in untouched fields without changing the editor’s selection or
+focus. If you and a peer changed the same field to different values, both
+versions stay visible. Choose **Keep my …** or **Use saved …** for each
+conflict before saving or handing off. Edits to different fields can still be
+saved together. Refusal keeps edits for retry. Opening another Draft starts
+from its latest admitted content.
 The editor's **Create** advances the draft as a complete ordinary Task, Plan,
 or Design. A construction refusal marks the draft submitted, which closes the
 editor; an authority refusal writes nothing. Success replaces the draft with
