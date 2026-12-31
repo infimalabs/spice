@@ -13,7 +13,7 @@ impl Kind {
     fn of(intent: Option<wire::TaskIntent>, flow: &[wire::Phase]) -> Self {
         if intent.is_some_and(wire::TaskIntent::is_design) {
             Self::Design
-        } else if board::control::declares_plan(intent, flow) {
+        } else if wire::head::declares_plan(intent, flow) {
             Self::Plan
         } else {
             Self::Work

@@ -6,20 +6,6 @@ use wire::TaskStamp;
 
 use crate::Entry;
 
-/// Whether this workflow has Plan completion semantics, including flows
-/// written before Plan intent was explicit.
-#[must_use]
-pub fn declares_plan(intent: Option<wire::TaskIntent>, flow: &[wire::Phase]) -> bool {
-    use wire::{Phase, TaskIntent};
-
-    intent == Some(TaskIntent::Plan)
-        || (intent.is_none()
-            && flow.contains(&Phase::Plan)
-            && flow
-                .iter()
-                .all(|phase| matches!(phase, Phase::Draft | Phase::Plan | Phase::Review)))
-}
-
 /// The immediate gate for a pending controlled Draft; retained lineage on
 /// activated or terminal work is not an open gate.
 #[must_use]

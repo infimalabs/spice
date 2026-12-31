@@ -37,6 +37,7 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
             "Each status record is one complete JSON object.",
             "Human-readable status output remains unchanged.",
         ],
+        (Some(wire::TaskIntent::Plan), &["plan", "review"]),
         "2026-07-11T05:14:00.000000Z",
     )?;
     let second: wire::TaskStamp = SECOND_OUTPUT_STAMP
@@ -51,6 +52,7 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
             "Compatibility guarantees name every stable field.",
             "Examples cover successful and failed lane records.",
         ],
+        (Some(wire::TaskIntent::Plan), &["plan", "review"]),
         "2026-07-11T05:15:00.000000Z",
     )?;
 
@@ -61,6 +63,48 @@ pub(super) fn seed(journal: &mut journal::Journal) -> DemoResult<()> {
         statement,
         vec![first, second],
         "2026-07-11T05:16:00.000000Z",
+    )?;
+    seed_retained_offer(journal)
+}
+
+/// One undecided offer from before Designs required direct planning outputs.
+fn seed_retained_offer(journal: &mut journal::Journal) -> DemoResult<()> {
+    let birth = |at| {
+        wire::TaskStamp::for_micros(instant(at).get().as_microsecond())
+            .expect("retained offer stamp")
+    };
+    let at = "2026-07-11T05:17:00.000000Z";
+    let design = birth(at);
+    let statement = seed_board_task(
+        journal,
+        DemoBoardTask {
+            born: design.clone(),
+            title: "Revisit an earlier status output offer",
+            topic: DEMO_TOPIC,
+            term: &[],
+            preparation: None,
+            intent: Some(wire::TaskIntent::Design),
+            dependencies: Vec::new(),
+            flow: &["design"],
+            at,
+        },
+    )?;
+    let at = "2026-07-11T05:18:00.000000Z";
+    let output = seed_output(
+        journal,
+        &design,
+        &birth(at),
+        "Implement the status output directly",
+        &["Each status record is one complete JSON object."],
+        (None, &["todo", "review"]),
+        at,
+    )?;
+    complete_pass(
+        journal,
+        &design,
+        statement,
+        vec![output],
+        "2026-07-11T05:19:00.000000Z",
     )?;
     Ok(())
 }
@@ -176,6 +220,7 @@ fn seed_output(
     output: &wire::TaskStamp,
     title: &str,
     term: &[&str],
+    (intent, flow): (Option<wire::TaskIntent>, &[&str]),
     at: &str,
 ) -> DemoResult<wire::rooms::OutputRevision> {
     let position = seed_board_task(
@@ -191,9 +236,9 @@ fn seed_output(
                 controller: design.clone(),
                 construction: output.clone(),
             }),
-            intent: None,
+            intent,
             dependencies: Vec::new(),
-            flow: &["todo", "review"],
+            flow,
             at,
         },
     )?;

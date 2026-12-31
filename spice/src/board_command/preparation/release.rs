@@ -27,9 +27,7 @@ impl Release {
     }
 }
 
-/// The controller discharges only its own gate; an unfinished immediate parent
-/// still owns construction. Already activated parents prove their ancestor gate
-/// was discharged, without erasing that ancestry.
+/// A Design releases only the direct Plans and Designs its current pass selected.
 pub(super) fn selected(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -45,34 +43,32 @@ pub(super) fn selected(
         outputs,
     )?;
     guard_task_projection(write, snapshot.answer.task_barrier.clone());
-    let local = command.kind() == CommandKind::TaskDone;
-    let entries = snapshot
-        .entries
+    let entries = outputs
         .iter()
-        .filter(|entry| {
-            outputs.contains(entry.born())
-                && entry.is_draft()
-                && entry
-                    .statement()
-                    .preparation
-                    .as_ref()
-                    .is_some_and(|preparation| {
-                        preparation.parent == *controller
-                            || !local
-                                && snapshot.entries.iter().any(|parent| {
-                                    parent.born() == &preparation.parent
-                                        && parent.workflow().concluded_positively()
-                                })
-                    })
+        .map(|output| {
+            snapshot
+                .entries
+                .iter()
+                .find(|entry| entry.born() == output)
+                .filter(|entry| {
+                    entry.is_draft()
+                        && entry.workflow().status.is_pending()
+                        && wire::head::is_direct_design_output(
+                            controller,
+                            entry.statement().preparation.as_ref(),
+                            entry.statement().intent,
+                            &entry.workflow().flow,
+                        )
+                })
+                .ok_or_else(|| {
+                    refusal(
+                        "preparation::output-revised",
+                        Some(output.to_string()),
+                        "release only the exact direct Plans and Designs this pass submitted",
+                    )
+                })
         })
-        .collect::<Vec<_>>();
-    if local && entries.len() != outputs.len() {
-        return Err(refusal(
-            "preparation::output-revised",
-            Some(controller.to_string()),
-            "release only the exact filed direct outputs of this Design",
-        ));
-    }
+        .collect::<Result<Vec<_>, _>>()?;
     prepare(bus, command, repository, &snapshot, &entries)
 }
 
@@ -87,7 +83,7 @@ pub(in crate::board_command) fn completed_plan(
     next: &WorkflowHead,
     write: &mut JournalWrite,
 ) -> Result<(), Outcome<CommandAnswer>> {
-    if !board::control::declares_plan(parent.statement().intent, &parent.workflow().flow)
+    if !wire::head::declares_plan(parent.statement().intent, &parent.workflow().flow)
         || !next.concluded_positively()
     {
         return Ok(());
