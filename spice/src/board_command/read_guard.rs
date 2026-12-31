@@ -1030,6 +1030,18 @@ pub(super) fn guard(write: &mut JournalWrite, expected: Vec<Witness>) {
     }));
 }
 
+/// Verify an exact read-only result without opening a mutating transaction.
+pub(super) fn check_witnesses(
+    bus: &Bus,
+    expected: Vec<Witness>,
+) -> Result<(), Outcome<CommandAnswer>> {
+    bus.read(move |read| witnesses_hold(read, &expected))
+        .map_err(|error| match error {
+            bus::BusReadError::Head(GuardError::Refused(refusal)) => guard_refusal(refusal),
+            error => store_fault("board::witness-unreadable", error.to_string()),
+        })
+}
+
 /// Refuse a multi-task mutation if any task statement or workflow changed
 /// after its closure set was classified.
 pub(super) fn guard_task_projection(write: &mut JournalWrite, expected: Digest) {

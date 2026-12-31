@@ -237,6 +237,8 @@ owns each rule summarized here.
   `task file HANDLE`. Parked Drafts stay editable and neither count for a Plan
   nor block its no-work disposition. A filed candidate missing acceptance is
   named rather than silently skipped.
+  Refiling an already-filed candidate reports that it is filed without
+  changing its eligibility.
   `task adopt OUTPUT PREPARATION` binds an eligible Draft without filing it.
 
   `task done --validation "..."` records one participant's arrival. The final

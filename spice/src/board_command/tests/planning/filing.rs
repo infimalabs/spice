@@ -35,6 +35,94 @@ pub(super) fn candidate(
 }
 
 #[test]
+fn repeat_filing_reports_current_eligibility_without_a_second_submission() {
+    let (root, bus, epoch, seats) = fixture("plan-file-repeat", 2);
+    let plan = add_planning(
+        &bus,
+        epoch,
+        "Plan a verified change",
+        wire::TaskIntent::Plan,
+        None,
+    );
+    let draft = candidate(
+        &bus,
+        epoch,
+        &plan,
+        "File a verified change",
+        true,
+        &["The change is verified"],
+    );
+    let holder = Actor::Lane(seats[0].lane);
+    claim_task(&bus, epoch, &seats[0], &holder, &plan);
+    let witnesses = |heads: &BoardTask| {
+        vec![
+            statement_witness(heads),
+            workflow_witness(heads),
+            deferral_witness(heads),
+        ]
+    };
+    let filing = TaskFile {
+        task: draft.clone(),
+        topic: None,
+        claim: false,
+    };
+    let command =
+        |actor, expected| fixture_command(epoch, actor, CommandKind::TaskFile, expected, &filing);
+    let pending = board(&bus, epoch, holder.clone());
+    let parked = witnesses(at(&pending, &draft));
+    let first_command = command(holder.clone(), parked.clone());
+    let first = dispatch(&bus, &first_command).expect("filing dispatches");
+    assert_committed(first.clone());
+    assert_eq!(
+        bus.read(move |read| read.command_replay(&first_command))
+            .unwrap(),
+        Some(journal::CommandReplay::Exact(first))
+    );
+
+    let filed = board(&bus, epoch, holder.clone());
+    let row = at(&filed, &draft);
+    let heads = witnesses(row);
+    assert!(row.workflow.body.is_submitted_draft());
+    let count = fact_count(&bus);
+    for (actor, witnesses, reason) in [
+        (holder.clone(), heads.clone(), "task::already-filed"),
+        (holder.clone(), parked, "task::witness-moved"),
+        (
+            Actor::Lane(seats[1].lane),
+            heads.clone(),
+            "task::file-authority",
+        ),
+    ] {
+        let refused = dispatch(&bus, &command(actor, witnesses)).expect("filing dispatches");
+        assert_eq!(refusal_reason(&refused), reason);
+    }
+    assert_eq!(fact_count(&bus), count);
+    assert_eq!(
+        at(&board(&bus, epoch, holder.clone()), &draft).workflow,
+        row.workflow
+    );
+
+    assert_committed(issue(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskDefer,
+        vec![workflow_witness(row), deferral_witness(row)],
+        &TaskDefer {
+            task: draft.clone(),
+            wait: instant_after(current_instant().unwrap(), 300).unwrap(),
+        },
+    ));
+    let deferred = board(&bus, epoch, holder.clone());
+    let mut stale_deferral = witnesses(at(&deferred, &draft));
+    stale_deferral[2] = heads[2].clone();
+    let refused = dispatch(&bus, &command(holder, stale_deferral)).expect("filing dispatches");
+    assert_eq!(refusal_reason(&refused), "board::witness-moved");
+    assert_committed(complete(&bus, epoch, &seats[0], &plan));
+    clean(&root, bus);
+}
+
+#[test]
 fn parked_work_neither_earns_credit_nor_contradicts_no_work() {
     let (root, bus, epoch, seats) = fixture("plan-parked-no-work", 2);
     let plan = add_planning(
