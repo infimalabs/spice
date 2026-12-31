@@ -9,9 +9,12 @@ use crate::Entry;
 /// The immediate gate for a pending controlled Draft; retained lineage on
 /// activated or terminal work is not an open gate.
 #[must_use]
-pub fn pending_preparation_parent(entry: &Entry) -> Option<&TaskStamp> {
-    let preparation = entry.statement().preparation.as_ref()?;
-    (entry.is_draft() && pending(entry)).then_some(&preparation.parent)
+pub fn pending_preparation_parent<'a>(
+    statement: &'a wire::TaskHead,
+    workflow: &wire::WorkflowHead,
+) -> Option<&'a TaskStamp> {
+    let preparation = statement.preparation.as_ref()?;
+    (workflow.is_draft() && workflow.status.is_pending()).then_some(&preparation.parent)
 }
 
 /// The Design that waits for an output once it is active. Immediate
@@ -77,7 +80,7 @@ pub fn controlled_pending<'a>(entries: &'a [Entry], controller: &TaskStamp) -> V
 fn pending_by_gate(entries: &[Entry]) -> BTreeMap<&TaskStamp, Vec<&TaskStamp>> {
     let mut gated = BTreeMap::<&TaskStamp, Vec<&TaskStamp>>::new();
     for entry in entries {
-        if let Some(parent) = pending_preparation_parent(entry) {
+        if let Some(parent) = pending_preparation_parent(entry.statement(), entry.workflow()) {
             gated.entry(parent).or_default().push(entry.born());
         }
     }

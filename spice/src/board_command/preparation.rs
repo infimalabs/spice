@@ -346,6 +346,15 @@ pub(super) fn adopt_output(
     command: &wire::AdmittedCommand,
     request_body: &OutputAdopt,
 ) -> Outcome<CommandAnswer> {
+    adopt_output_with(bus, command, request_body, || {})
+}
+
+pub(in crate::board_command) fn adopt_output_with(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    request_body: &OutputAdopt,
+    after_validation: impl FnOnce(),
+) -> Outcome<CommandAnswer> {
     let (output, parent) = match adoption_stamps(request_body) {
         Ok(stamps) => stamps,
         Err(outcome) => return outcome,
@@ -401,6 +410,10 @@ pub(super) fn adopt_output(
     ) {
         return outcome;
     }
+    if let Err(outcome) = wait_graph::require_adoption(&snapshot, &output, &parent) {
+        return outcome;
+    }
+    after_validation();
     let mut expected = command.expected().to_vec();
     let controller = planning::preparation_controller(parent_heads, |ancestor| {
         witness_design(&snapshot, ancestor, &mut expected)
@@ -421,6 +434,10 @@ pub(super) fn adopt_output(
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, expected);
+    guard_task_projection(
+        &mut write,
+        read_guard::task_projection_barrier(snapshot.task_projection_cursor()),
+    );
     let fact = match write.fact(
         OutputControlled {
             output: output.clone(),

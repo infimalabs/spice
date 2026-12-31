@@ -1,4 +1,4 @@
-//! Release and dependency edits must not close a cycle through preparation waits.
+//! Changes to release, prerequisites and preparation must not close a wait cycle.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map};
 
@@ -12,10 +12,20 @@ pub(super) fn require_release(
     if releasing.is_empty() {
         return Ok(());
     }
-    let mut graph = WaitGraph::new(entries, settling, releasing);
+    let settling = settling
+        .iter()
+        .map(|handle| handle.born().expect("staged settlement names a task"))
+        .collect::<Vec<_>>();
+    let mut graph = WaitGraph::new(
+        entries.iter().map(entry_heads),
+        &settling,
+        releasing,
+        |_| None,
+    );
     let mut added = Vec::with_capacity(releasing.len());
     for &output in releasing {
-        if let Some(design) = graph.add_output(output) {
+        if let Some(design) = graph.output_owner(output.statement(), |_| None) {
+            graph.outputs.entry(design).or_default().push(output.born());
             added.push((design, output.born()));
         }
     }
@@ -35,7 +45,7 @@ pub(in crate::board_command) fn require_dependency_additions(
     if statement.dependencies.len() <= entry.statement().dependencies.len() {
         return Ok(());
     }
-    let graph = WaitGraph::new(entries, &[], &[]);
+    let graph = WaitGraph::new(entries.iter().map(entry_heads), &[], &[], |_| None);
     for prerequisite in &statement.dependencies {
         if !entry.statement().dependencies.contains(prerequisite) {
             graph.require_acyclic_edge(entry.born(), prerequisite)?;
@@ -44,57 +54,90 @@ pub(in crate::board_command) fn require_dependency_additions(
     Ok(())
 }
 
+pub(super) fn require_adoption(
+    snapshot: &bus::TaskSnapshot,
+    draft: &TaskStamp,
+    parent: &TaskStamp,
+) -> Result<(), Outcome<CommandAnswer>> {
+    WaitGraph::new(
+        snapshot.allocation_frontier().map(snapshot_heads),
+        &[],
+        &[],
+        |stamp| snapshot.task_heads(stamp).map(snapshot_heads),
+    )
+    .require_acyclic_edge(draft, parent)
+}
+
+type Heads<'a> = (&'a TaskHead, &'a WorkflowHead);
+
+fn entry_heads(entry: &Entry) -> Heads<'_> {
+    (entry.statement(), entry.workflow())
+}
+
+fn snapshot_heads(task: &journal::TaskHeads) -> Heads<'_> {
+    (task.statement().body(), task.workflow().body())
+}
+
 struct WaitGraph<'a> {
-    entries: BTreeMap<&'a TaskStamp, &'a Entry>,
-    settling: &'a [TaskHandle],
+    entries: BTreeMap<&'a TaskStamp, Heads<'a>>,
+    settling: &'a [TaskStamp],
     releasing: BTreeSet<&'a TaskStamp>,
     outputs: BTreeMap<&'a TaskStamp, Vec<&'a TaskStamp>>,
 }
 
 impl<'a> WaitGraph<'a> {
-    fn new(entries: &'a [Entry], settling: &'a [TaskHandle], releasing: &[&'a Entry]) -> Self {
+    fn new(
+        entries: impl Iterator<Item = Heads<'a>>,
+        settling: &'a [TaskStamp],
+        releasing: &[&'a Entry],
+        retained: impl Fn(&TaskStamp) -> Option<Heads<'a>>,
+    ) -> Self {
         let mut graph = Self {
-            entries: entries.iter().map(|entry| (entry.born(), entry)).collect(),
+            entries: entries.map(|heads| (&heads.0.born, heads)).collect(),
             settling,
             releasing: releasing.iter().map(|entry| entry.born()).collect(),
             outputs: BTreeMap::new(),
         };
-        for entry in entries {
-            if entry.is_activated() && graph.pending(entry) {
-                graph.add_output(entry);
+        for (&output, &heads) in &graph.entries {
+            if heads.1.is_activated()
+                && graph.pending(heads)
+                && let Some(design) = graph.output_owner(heads.0, &retained)
+            {
+                graph.outputs.entry(design).or_default().push(output);
             }
         }
         graph
     }
 
-    fn pending(&self, entry: &Entry) -> bool {
-        entry.workflow().status.is_pending() && !self.settling.contains(entry.handle())
+    fn pending(&self, (statement, workflow): Heads<'_>) -> bool {
+        workflow.status.is_pending() && !self.settling.contains(&statement.born)
     }
 
-    fn add_output(&mut self, output: &'a Entry) -> Option<&'a TaskStamp> {
-        let preparation = output.statement().preparation.as_ref()?;
+    fn output_owner(
+        &self,
+        output: &'a TaskHead,
+        retained: impl Fn(&TaskStamp) -> Option<Heads<'a>>,
+    ) -> Option<&'a TaskStamp> {
+        let preparation = output.preparation.as_ref()?;
         let design = board::control::released_work_design(preparation, |stamp| {
-            self.entries
-                .get(stamp)
-                .map(|entry| (entry.statement(), entry.workflow()))
+            self.entries.get(stamp).copied().or_else(|| retained(stamp))
         })?;
-        let owner = self.entries.get(design)?;
-        if !self.pending(owner)
-            || !wire::intent::is_open_design(owner.statement().intent, owner.workflow())
-        {
-            return None;
-        }
-        self.outputs.entry(design).or_default().push(output.born());
-        Some(design)
+        let &(statement, workflow) = self.entries.get(design)?;
+        (self.pending((statement, workflow))
+            && wire::intent::is_open_design(statement.intent, workflow))
+        .then_some(design)
     }
 
-    fn waits_for(&self, entry: &'a Entry) -> impl Iterator<Item = &'a TaskStamp> + '_ {
+    fn waits_for(
+        &self,
+        (statement, workflow): Heads<'a>,
+    ) -> impl Iterator<Item = &'a TaskStamp> + '_ {
         // Drafts activated by this transaction no longer wait for preparation.
-        let gate = board::control::pending_preparation_parent(entry)
-            .filter(|_| !self.releasing.contains(entry.born()));
-        entry.statement().dependencies.iter().chain(gate).chain(
+        let gate = board::control::pending_preparation_parent(statement, workflow)
+            .filter(|_| !self.releasing.contains(&statement.born));
+        statement.dependencies.iter().chain(gate).chain(
             self.outputs
-                .get(entry.born())
+                .get(&statement.born)
                 .into_iter()
                 .flatten()
                 .copied(),
@@ -109,7 +152,7 @@ impl<'a> WaitGraph<'a> {
         if !self
             .entries
             .get(from)
-            .is_some_and(|entry| self.pending(entry))
+            .is_some_and(|&heads| self.pending(heads))
         {
             return Ok(());
         }
@@ -117,7 +160,7 @@ impl<'a> WaitGraph<'a> {
             && !self
                 .entries
                 .get(to)
-                .is_some_and(|entry| self.pending(entry) && self.waits_for(entry).next().is_some())
+                .is_some_and(|&heads| self.pending(heads) && self.waits_for(heads).next().is_some())
         {
             return Ok(());
         }
@@ -127,10 +170,15 @@ impl<'a> WaitGraph<'a> {
             if task == from {
                 return Err(self.cycle_refusal(from, to, &previous));
             }
-            let Some(entry) = self.entries.get(task).filter(|entry| self.pending(entry)) else {
+            let Some(heads) = self
+                .entries
+                .get(task)
+                .copied()
+                .filter(|&heads| self.pending(heads))
+            else {
                 continue;
             };
-            for next in self.waits_for(entry) {
+            for next in self.waits_for(heads) {
                 if let btree_map::Entry::Vacant(slot) = previous.entry(next) {
                     slot.insert(task);
                     pending.push_back(next);
@@ -146,7 +194,10 @@ impl<'a> WaitGraph<'a> {
         to: &TaskStamp,
         previous: &BTreeMap<&TaskStamp, &TaskStamp>,
     ) -> Outcome<CommandAnswer> {
-        let handle = |task: &TaskStamp| self.entries[task].handle().to_string();
+        let handle = |task: &TaskStamp| {
+            let (statement, workflow) = self.entries[task];
+            statement.handle(workflow.phase).to_string()
+        };
         let mut cycle = vec![handle(from)];
         let mut task = from;
         while task != to {
