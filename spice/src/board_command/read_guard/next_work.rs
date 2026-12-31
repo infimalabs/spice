@@ -351,7 +351,11 @@ pub(in crate::board_command) fn project_frontier<'a>(
         entries.push(entry);
         frontier_heads.push(heads);
     }
-    satisfied.hold_released_work(&entries);
+    satisfied.hold_released_work(&entries, |stamp| {
+        observed
+            .task_heads(stamp)
+            .map(|heads| (heads.statement().body(), heads.workflow().body()))
+    });
     let work = allocation.work();
     Ok((entries, satisfied, origin_threads, frontier_heads, work))
 }

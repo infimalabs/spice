@@ -39,16 +39,21 @@ impl ResolvedTasks {
             .insert(task, intent.is_some_and(TaskIntent::is_design));
     }
 
-    /// Record each Design controller with activated selected work still pending.
-    pub fn hold_released_work<'a>(&mut self, entries: impl IntoIterator<Item = &'a Entry>) {
-        let working = entries
-            .into_iter()
-            .filter(|entry| entry.is_activated() && entry.workflow().status.is_pending())
-            .filter_map(|entry| entry.statement().preparation.as_ref())
-            .filter(|preparation| self.design(&preparation.controller) == Some(true))
-            .map(|preparation| preparation.controller.clone())
-            .collect::<Vec<_>>();
-        self.working.extend(working);
+    /// Record each Design whose released work is still pending. The lookup
+    /// includes settled preparing Plans, even when `entries` is a live frontier.
+    pub fn hold_released_work<'a>(
+        &mut self,
+        entries: impl IntoIterator<Item = &'a Entry>,
+        task: impl Fn(&TaskStamp) -> Option<(&'a wire::TaskHead, &'a wire::WorkflowHead)>,
+    ) {
+        self.working.extend(
+            entries
+                .into_iter()
+                .filter(|entry| entry.is_activated() && entry.workflow().status.is_pending())
+                .filter_map(|entry| entry.statement().preparation.as_ref())
+                .filter_map(|preparation| crate::control::released_work_design(preparation, &task))
+                .cloned(),
+        );
     }
 
     fn settled(&self, task: &TaskStamp) -> bool {
@@ -1147,6 +1152,17 @@ pub fn resolved_tasks(entries: &[Entry]) -> ResolvedTasks {
         }
         resolved.know(candidate.born().clone(), candidate.statement().intent);
     }
-    resolved.hold_released_work(entries);
+    let by_stamp = std::cell::OnceCell::new();
+    resolved.hold_released_work(entries, |stamp| {
+        by_stamp
+            .get_or_init(|| {
+                entries
+                    .iter()
+                    .map(|entry| (entry.born(), entry))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .get(stamp)
+            .map(|entry| (entry.statement(), entry.workflow()))
+    });
     resolved
 }
