@@ -1,6 +1,6 @@
-//! Release and dependency edits must not deadlock an open Design.
+//! Release and dependency edits must not close a cycle through preparation waits.
 
-use std::collections::{BTreeMap, VecDeque, btree_map};
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map};
 
 use super::*;
 
@@ -12,7 +12,7 @@ pub(super) fn require_release(
     if releasing.is_empty() {
         return Ok(());
     }
-    let mut graph = WaitGraph::new(entries, settling);
+    let mut graph = WaitGraph::new(entries, settling, releasing);
     let mut added = Vec::with_capacity(releasing.len());
     for &output in releasing {
         if let Some(design) = graph.add_output(output) {
@@ -35,10 +35,7 @@ pub(in crate::board_command) fn require_dependency_additions(
     if statement.dependencies.len() <= entry.statement().dependencies.len() {
         return Ok(());
     }
-    let graph = WaitGraph::new(entries, &[]);
-    if graph.outputs.is_empty() {
-        return Ok(()); // The ordinary prerequisite check already proved acyclicity.
-    }
+    let graph = WaitGraph::new(entries, &[], &[]);
     for prerequisite in &statement.dependencies {
         if !entry.statement().dependencies.contains(prerequisite) {
             graph.require_acyclic_edge(entry.born(), prerequisite)?;
@@ -50,14 +47,16 @@ pub(in crate::board_command) fn require_dependency_additions(
 struct WaitGraph<'a> {
     entries: BTreeMap<&'a TaskStamp, &'a Entry>,
     settling: &'a [TaskHandle],
+    releasing: BTreeSet<&'a TaskStamp>,
     outputs: BTreeMap<&'a TaskStamp, Vec<&'a TaskStamp>>,
 }
 
 impl<'a> WaitGraph<'a> {
-    fn new(entries: &'a [Entry], settling: &'a [TaskHandle]) -> Self {
+    fn new(entries: &'a [Entry], settling: &'a [TaskHandle], releasing: &[&'a Entry]) -> Self {
         let mut graph = Self {
             entries: entries.iter().map(|entry| (entry.born(), entry)).collect(),
             settling,
+            releasing: releasing.iter().map(|entry| entry.born()).collect(),
             outputs: BTreeMap::new(),
         };
         for entry in entries {
@@ -89,6 +88,19 @@ impl<'a> WaitGraph<'a> {
         Some(design)
     }
 
+    fn waits_for(&self, entry: &'a Entry) -> impl Iterator<Item = &'a TaskStamp> + '_ {
+        // Drafts activated by this transaction no longer wait for preparation.
+        let gate = board::control::pending_preparation_parent(entry)
+            .filter(|_| !self.releasing.contains(entry.born()));
+        entry.statement().dependencies.iter().chain(gate).chain(
+            self.outputs
+                .get(entry.born())
+                .into_iter()
+                .flatten()
+                .copied(),
+        )
+    }
+
     fn require_acyclic_edge(
         &self,
         from: &'a TaskStamp,
@@ -102,10 +114,10 @@ impl<'a> WaitGraph<'a> {
             return Ok(());
         }
         if from != to
-            && !self.entries.get(to).is_some_and(|entry| {
-                self.pending(entry)
-                    && (!entry.statement().dependencies.is_empty() || self.outputs.contains_key(to))
-            })
+            && !self
+                .entries
+                .get(to)
+                .is_some_and(|entry| self.pending(entry) && self.waits_for(entry).next().is_some())
         {
             return Ok(());
         }
@@ -118,12 +130,7 @@ impl<'a> WaitGraph<'a> {
             let Some(entry) = self.entries.get(task).filter(|entry| self.pending(entry)) else {
                 continue;
             };
-            for next in entry
-                .statement()
-                .dependencies
-                .iter()
-                .chain(self.outputs.get(task).into_iter().flatten().copied())
-            {
+            for next in self.waits_for(entry) {
                 if let btree_map::Entry::Vacant(slot) = previous.entry(next) {
                     slot.insert(task);
                     pending.push_back(next);
@@ -151,7 +158,7 @@ impl<'a> WaitGraph<'a> {
         refusal(
             "preparation::wait-cycle",
             Some(cycle.join(" waits for ")),
-            "remove or redirect a prerequisite on this path; a Design cannot advance until its released work settles",
+            "remove or redirect a prerequisite on this path; a controlled Draft needs release, and a Design waits for its released work to settle",
         )
     }
 }

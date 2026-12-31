@@ -257,3 +257,85 @@ fn remove_dependency(
         },
     )
 }
+
+#[test]
+fn a_parked_draft_cannot_hold_work_its_design_waits_for() {
+    let (root, bus, epoch, seats) = fixture("parked-wait-cycle", 1);
+    let design = add_controller(
+        &bus,
+        epoch,
+        "Waiting Design",
+        wire::TaskIntent::Design,
+        None,
+    );
+    capture_design(&bus, epoch, &seats[0], &design);
+    let plan = add_plan_output(&bus, epoch, &design, "Released Plan");
+    let parked = add_parked_plan(&bus, epoch, &design);
+    let bridge = todo_task(&bus, epoch, "WAIT-bridge05", "Intermediate prerequisite");
+    connect_child(&bus, epoch, &bridge, &parked);
+    connect_child(&bus, epoch, &plan, &bridge);
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+
+    let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_cycle(
+        select_outputs(&bus, epoch, &design, &[&plan], 1),
+        &[&design, &plan, &bridge, &parked],
+    );
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    for task in [&design, &plan, &parked] {
+        assert_eq!(at(&before, task), at(&after, task));
+    }
+    assert_committed(remove_dependency(&bus, epoch, &bridge, &parked, &after));
+    assert_committed(select_outputs(&bus, epoch, &design, &[&plan], 1));
+
+    let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_cycle(
+        issue(
+            &bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            CommandKind::TaskDepends,
+            dependency_witnesses(&released, &plan, &[&parked], None, false),
+            &TaskDepends {
+                task: plan.clone(),
+                after: vec![parked.clone()],
+                remove: false,
+            },
+        ),
+        &[&design, &plan, &parked],
+    );
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(at(&released, &plan), at(&after, &plan));
+    assert_eq!(at(&released, &parked), at(&after, &parked));
+    let independent = todo_task(&bus, epoch, "WAIT-allow005", "Independent prerequisite");
+    connect_child(&bus, epoch, &plan, &independent);
+    clean(&root, bus);
+}
+
+fn add_parked_plan(bus: &Bus, epoch: CanonicalUuid, design: &TaskHandle) -> TaskHandle {
+    let title = "Parked alternative";
+    let before = board(bus, epoch, Actor::TEST_PRINCIPAL);
+    let parent = at(&before, design);
+    let CommandAnswer::Task(saved) = assert_committed(issue(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence { task: stamp(title) },
+            statement_witness(parent),
+            workflow_witness(parent),
+        ],
+        &TaskAdd {
+            preparation: Some(design.clone()),
+            intent: Some(wire::TaskIntent::Plan),
+            draft: true,
+            topic: Some("/board/test".parse().unwrap()),
+            term: vec![QUESTION.to_owned()],
+            ..adding(title, "Keep the alternative for later consideration.")
+        },
+    )) else {
+        panic!("creation returns a Draft");
+    };
+    saved.task
+}
