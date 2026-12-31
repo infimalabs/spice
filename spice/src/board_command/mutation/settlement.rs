@@ -19,7 +19,7 @@ use super::*;
 /// The one settlement a command asks for.
 #[derive(Clone, Copy)]
 enum Settlement<'a> {
-    /// Withdraw a task from the board with a recorded reason.
+    /// Withdraw a task from the board.
     Delete(&'a TaskDelete),
     /// Close a task on the operator's word, whatever phase remains.
     ///
@@ -77,7 +77,7 @@ impl Settlement<'_> {
 
     fn require_text(self, design: bool) -> Result<(), (&'static str, &'static str)> {
         match self {
-            Self::Delete(delete) if delete.reason.trim().is_empty() => Err((
+            Self::Delete(delete) if !design && delete.reason.trim().is_empty() => Err((
                 "task::delete-reason-empty",
                 "state why the task leaves the board",
             )),
@@ -118,7 +118,7 @@ impl Settlement<'_> {
             Self::Delete(delete) => write.fact(
                 body::TaskDeleted {
                     task,
-                    reason: delete.reason.clone(),
+                    reason: optional_settlement_text(&delete.reason),
                     claimed,
                 },
                 cause,
@@ -126,11 +126,7 @@ impl Settlement<'_> {
             Self::Close(close) => write.fact(
                 body::TaskClosed {
                     task,
-                    validation: if close.validation.trim().is_empty() {
-                        String::new()
-                    } else {
-                        close.validation.clone()
-                    },
+                    validation: optional_settlement_text(&close.validation),
                     phase: entry.workflow().phase,
                     claimed,
                 },
@@ -616,9 +612,20 @@ fn require_controlled_unheld(
     ))
 }
 
+fn optional_settlement_text(text: &str) -> String {
+    if text.trim().is_empty() {
+        String::new()
+    } else {
+        text.to_owned()
+    }
+}
+
 fn controlled_validation(controller: &Entry, settlement: Settlement<'_>) -> String {
     let detail = match settlement {
-        Settlement::Delete(delete) => format!("was deleted: {}", delete.reason.trim()),
+        Settlement::Delete(delete) if !delete.reason.trim().is_empty() => {
+            format!("was deleted: {}", delete.reason.trim())
+        }
+        Settlement::Delete(_) => "was deleted".to_owned(),
         Settlement::Close(close) if !close.validation.trim().is_empty() => {
             format!("was closed: {}", close.validation.trim())
         }

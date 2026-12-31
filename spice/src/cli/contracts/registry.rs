@@ -759,7 +759,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "delete"],
-        "task delete HANDLE REASON [--force-claimed]",
+        "task delete HANDLE [REASON] [--force-claimed]",
         PrincipalOrLane,
         Command,
         [TaskDeleted],

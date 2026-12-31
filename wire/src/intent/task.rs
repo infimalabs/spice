@@ -343,14 +343,14 @@ impl TaskRequirementsEdit {
     }
 }
 
-/// Withdraw a task from the board with a recorded reason.
+/// Withdraw a task from the board.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskDelete {
     /// Task the operator withdraws.
     pub task: TaskHandle,
-    /// Why the task leaves the board; required, because a withdrawal that
-    /// records no reason is indistinguishable from one made in error.
+    /// Why the task leaves the board; optional for a Design.
+    #[serde(default)]
     pub reason: String,
     /// Override a live claim rather than refusing the withdrawal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
