@@ -689,6 +689,7 @@ fn ambient_plan_authority_movement_refuses_child_creation() {
         let parent_born = stamp("PLAN-moving001");
         let plan = workflow_handle(&parent_born);
         let mut parent_add = dependent_add(Vec::new(), Some("plan,todo"));
+        parent_add.intent = Some(wire::TaskIntent::Plan);
         parent_add.term = vec!["planning has an explicit execution contract".to_owned()];
         assert_committed(issue(
             &bus,
@@ -699,16 +700,28 @@ fn ambient_plan_authority_movement_refuses_child_creation() {
             &parent_add,
         ));
         claim_task(&bus, epoch, seat, &lane, &plan);
+        let prior = TaskAdd {
+            title: "Define the first construction contract".to_owned(),
+            ..accepted_child()
+        };
+        let held = board(&bus, epoch, lane.clone());
+        assert_committed(issue(
+            &bus,
+            epoch,
+            lane.clone(),
+            CommandKind::TaskAdd,
+            public_task_add_expected(&held, &prior, stamp("previous plan output")),
+            &prior,
+        ));
         let competing = todo_task(&bus, epoch, "PLAN-compete01", "Competing child");
         let held = board(&bus, epoch, lane.clone());
         let child_born = stamp("PLAN-stale0001");
-        let child = workflow_handle(&child_born);
         let add = accepted_child();
         let command = fixture_command(
             epoch,
             lane.clone(),
             CommandKind::TaskAdd,
-            public_task_add_expected(&held, &add, child_born),
+            public_task_add_expected(&held, &add, child_born.clone()),
             &add,
         );
 
@@ -756,7 +769,7 @@ fn ambient_plan_authority_movement_refuses_child_creation() {
             current
                 .tasks
                 .iter()
-                .all(|task| task.statement.body.handle != child),
+                .all(|task| task.statement.body.born != child_born),
             "stale {movement} authority must not publish a child"
         );
         clean(&root, bus);

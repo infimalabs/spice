@@ -412,8 +412,7 @@ pub struct TaskWake {
     pub claim: bool,
 }
 
-/// Advance one uncontrolled draft out of its draft phase through the
-/// phase-zero validator; an incomplete draft is instead marked submitted.
+/// File a controlled candidate, or advance work through the phase-zero validator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskFile {
@@ -430,6 +429,9 @@ pub struct TaskFile {
     /// Advance and atomically claim the resulting ready task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claim: bool,
+    /// Recover a legacy Draft stranded under a positively settled non-controller.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recover: bool,
 }
 
 /// Preview or apply the router's placement of an existing task.

@@ -760,6 +760,7 @@ fn client_file(
             task: task.clone(),
             topic,
             claim,
+            recover: matches.get_flag("recover"),
         };
         Ok((
             CommandKind::TaskFile,

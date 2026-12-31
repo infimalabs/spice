@@ -1,9 +1,10 @@
-//! `task file HANDLE [--into TOPIC] [--claim]`: hand off a saved Draft.
-//! A controlled Draft is filed as a candidate only. An ordinary Draft advances
+//! File a saved Draft, or explicitly recover legacy work with no release gate.
+//! Filing a controlled candidate never activates it. An ordinary Draft advances
 //! if its construction passes validation, optionally taking a claim in the
-//! same write. A construction refusal leaves ordinary work in submitted Draft
-//! with its diagnostic; a drive or other authority refusal writes nothing.
+//! same write. A construction refusal on ordinary filing leaves a diagnostic
+//! on the submitted Draft; authority refusals write nothing.
 
+use super::super::preparation::nesting;
 use super::activation::{AdvanceRefusal, Destination};
 use super::*;
 
@@ -32,9 +33,36 @@ pub(in crate::board_command) fn task_file(
     if let Err(outcome) = admit_file_entry(&snapshot, entry, command, file) {
         return outcome;
     }
-    if let Some(preparation) = &entry.statement().preparation {
+    let recovered_from = if file.recover {
+        match admit_recovery(&snapshot, entry, command) {
+            Ok(parent) => Some(parent),
+            Err(outcome) => return outcome,
+        }
+    } else if let Some(preparation) = &entry.statement().preparation {
         return file_candidate(bus, command, &snapshot, entry, file, preparation);
-    }
+    } else {
+        None
+    };
+    file_work(
+        bus,
+        command,
+        &snapshot,
+        entry,
+        file,
+        repository,
+        recovered_from,
+    )
+}
+
+fn file_work(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    snapshot: &ValidatedSnapshot,
+    entry: &Entry,
+    file: &TaskFile,
+    repository: Option<Host<'_>>,
+    recovered_from: Option<&BoardTask>,
+) -> Outcome<CommandAnswer> {
     let mut statement = entry.statement().clone();
     if let Some(topic) = &file.topic {
         statement.topic = match exact_topic(topic) {
@@ -63,12 +91,12 @@ pub(in crate::board_command) fn task_file(
             "declare at least one phase after draft",
         );
     };
-    let destination = match Destination::resolve(bus, &snapshot, &statement, entering) {
+    let destination = match Destination::resolve(bus, snapshot, &statement, entering) {
         Ok(destination) => destination,
         Err(outcome) => return outcome,
     };
     let activation = match activation::validate(
-        &snapshot,
+        snapshot,
         command,
         repository,
         statement,
@@ -77,20 +105,21 @@ pub(in crate::board_command) fn task_file(
         &[],
     ) {
         Ok(activation) => activation,
-        Err(AdvanceRefusal::Construction(outcome)) => {
-            return submit_draft(bus, command, &snapshot, entry, file, outcome);
+        Err(AdvanceRefusal::Construction(outcome)) if recovered_from.is_none() => {
+            return submit_draft(bus, command, snapshot, entry, file, outcome);
         }
         Err(refused) => return refused.into_outcome(),
     };
     advance_draft(
         bus,
         command,
-        &snapshot,
+        snapshot,
         entry,
         file,
         repository,
         activation,
         &destination,
+        recovered_from,
     )
 }
 
@@ -144,6 +173,40 @@ fn admit_file_entry(
         ));
     }
     Ok(())
+}
+
+/// Only the original standalone ordinary parent's positive settlement
+/// establishes that no Plan or Design approval is being bypassed.
+fn recoverable(entry: &Entry, preparation: &wire::TaskPreparation, parent: &BoardTask) -> bool {
+    preparation.construction == *entry.born()
+        && preparation.parent == preparation.controller
+        && parent.workflow.body.concluded_positively()
+        && !nesting::has_release(parent.statement.body.intent, &parent.workflow.body.flow)
+}
+
+fn admit_recovery<'a>(
+    snapshot: &'a ValidatedSnapshot,
+    entry: &Entry,
+    command: &wire::AdmittedCommand,
+) -> Result<&'a BoardTask, Outcome<CommandAnswer>> {
+    if !command.holds(wire::principal::PrincipalRole::Operator) {
+        return Err(refusal(
+            "task::file-recovery-authority",
+            Some(entry.handle().to_string()),
+            "an operator must explicitly recover a stranded Draft",
+        ));
+    }
+    if let Some(preparation) = &entry.statement().preparation {
+        let parent = visible_task(snapshot, &preparation.parent)?;
+        if recoverable(entry, preparation, parent) {
+            return Ok(parent);
+        }
+    }
+    Err(refusal(
+        "task::file-recovery-ineligible",
+        Some(entry.handle().to_string()),
+        "recover only a Draft stranded under positively settled ordinary work; use normal filing or the controlling Plan or Design for other Drafts",
+    ))
 }
 
 /// Mark the draft submitted and keep it, carrying the construction diagnostic
@@ -200,7 +263,7 @@ fn file_candidate(
 ) -> Outcome<CommandAnswer> {
     let stage = || {
         let parent = visible_task(snapshot, &preparation.parent)?;
-        super::super::preparation::nesting::admit_child(
+        nesting::admit_child(
             &preparation.parent,
             parent.statement.body.intent,
             &parent.workflow.body.flow,
@@ -208,11 +271,21 @@ fn file_candidate(
             &entry.workflow().flow,
         )?;
         let mut expected = vec![statement_witness(parent), workflow_witness(parent)];
-        if !parent.workflow.body.status.is_pending() || parent.workflow.body.is_draft() {
+        if parent.workflow.body.is_draft()
+            || !nesting::accepts_candidates(parent.statement.body.intent, &parent.workflow.body)
+        {
+            let detail = if recoverable(entry, preparation, parent) {
+                format!(
+                    "an operator can recover this Draft with `spice task file {} --recover`",
+                    entry.handle()
+                )
+            } else {
+                "file candidates only under an active Plan or open Design".to_owned()
+            };
             return Err(refusal(
                 "task::file-parent-not-open",
                 Some(parent.statement.body.handle.to_string()),
-                "file candidates only under an active Plan or Design",
+                detail,
             ));
         }
         if !command.holds(wire::principal::PrincipalRole::Operator) {
@@ -287,6 +360,7 @@ fn advance_draft(
     repository: Option<Host<'_>>,
     activation: activation::Activation,
     destination: &Destination,
+    recovered_from: Option<&BoardTask>,
 ) -> Outcome<CommandAnswer> {
     let generation = match oops::activation_generation(bus, &activation.statement) {
         Ok(generation) => generation,
@@ -325,6 +399,12 @@ fn advance_draft(
     };
     activation.guard(&mut write);
     destination.guard(&mut write);
+    if let Some(parent) = recovered_from {
+        guard(
+            &mut write,
+            vec![statement_witness(parent), workflow_witness(parent)],
+        );
+    }
     if let Some((witness, advanced)) = generation {
         guard(&mut write, vec![witness]);
         if let Err(error) = write.fact(advanced, FactCause::Root) {

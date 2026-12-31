@@ -407,6 +407,8 @@ and lineage. For a controlled Draft, edit as the operator or hold the exact
 current claim on its immediate Plan or Design, even if an enclosing Design is
 waiting on that Plan. After activation only the operator or the task's exact
 current holder may edit it; only the suffix after the current phase can change.
+A route or intent change cannot remove the parent's release authority while a
+pending Draft, filed or parked, still depends on it.
 The write guards the statement, workflow, completion head and any authority
 claim together. Staffing targets and asks follow surviving phase names; removed
 names are pruned and new names default to one. The journal records both routes.
@@ -441,6 +443,11 @@ incomplete or unroutable submission lands submitted in draft with its
 diagnostic. A creation that claims (`--claim`, or `task capture --title`) and
 would rest in draft for any reason refuses whole as `task::claim-unadvanced`
 with that diagnostic and writes nothing.
+
+An operator can run `spice task file HANDLE --recover` for a legacy Draft
+stranded under positively settled ordinary work. This runs the usual
+activation checks, preserves the task's identity and preparation history,
+and cannot stand in for Plan release or Design approval.
 
 Crude unplaced intake needs no wrapper or inserted plan phase. Global teams
 whose drain rules name no topic triage the submitted Draft: refine title, pitch,

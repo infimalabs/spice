@@ -84,6 +84,7 @@ pub(super) fn file_as(
             task: task.clone(),
             topic: None,
             claim: false,
+            recover: false,
         },
     )
 }
@@ -1361,6 +1362,7 @@ fn filing_a_draft_can_claim_it_in_the_same_transaction() {
             task: held.clone(),
             topic: None,
             claim: true,
+            recover: false,
         },
     )) else {
         panic!("file-and-claim returned another answer shape");

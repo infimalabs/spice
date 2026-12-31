@@ -113,6 +113,7 @@ fn drive_admission_uses_final_topic_and_phase_but_drafts_confer_no_exemption() {
         task: task.clone(),
         topic: None,
         claim: true,
+        recover: false,
     };
     let command = fixture_command(
         epoch,
@@ -163,6 +164,7 @@ fn drive_denied_creation_advances_after_its_team_policy_changes() {
         task: answer.task.clone(),
         topic: None,
         claim: false,
+        recover: false,
     };
     let command = fixture_command(
         epoch,
