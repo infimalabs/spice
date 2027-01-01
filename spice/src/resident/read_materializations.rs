@@ -66,6 +66,7 @@ struct CurrentCatchUp {
     next: Seq,
     authority: Seq,
     steps: u64,
+    turn: Option<bus::ReplayTurn>,
 }
 
 #[derive(Debug)]
@@ -367,13 +368,10 @@ fn advance_current_generation(
             .ok_or_else(|| "read materializer has no admitted generation".to_owned())?,
     );
     let admitted = generation.cursor;
-    let completed_pages = state.current.map_or(0, |catch_up| catch_up.steps);
-    let (authority, budget) = state
-        .pages
-        .next(reader, admitted, completed_pages)
-        .map_err(|error| format!("authority cursor is unreadable: {error}"))?;
-    let authority =
-        authority.ok_or_else(|| "running resident has no durable fact cursor".to_owned())?;
+    let authority = reader
+        .cursor()
+        .map_err(|error| format!("authority cursor is unreadable: {error}"))?
+        .ok_or_else(|| "running resident has no durable fact cursor".to_owned())?;
     if authority < admitted {
         return Err(format!(
             "authority cursor {authority} precedes admitted read generation {admitted}"
@@ -388,18 +386,17 @@ fn advance_current_generation(
             .ok_or_else(|| "read materialization cursor range is exhausted".to_owned())?,
         authority,
         steps: 0,
+        turn: None,
     });
     if authority > catch_up.authority {
         catch_up.authority = authority;
     }
-    let packed = reader
-        .app_facts(
-            journal::FactPageStart::At(catch_up.next),
-            catch_up.authority,
-            budget,
-        )
+    let (packed, turn) = state
+        .pages
+        .read(reader, admitted, catch_up)
         .map_err(|error| format!("read materialization delta is unreadable: {error}"))?;
     catch_up.steps = catch_up.steps.saturating_add(1);
+    catch_up.turn = turn;
     if packed.rows.first().map(|row| row.seq) != Some(catch_up.next) {
         return Err(format!(
             "read materialization expected page at {}, received {:?}..={:?}",

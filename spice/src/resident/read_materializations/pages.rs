@@ -1,16 +1,21 @@
 //! Live replay gives foreground app reads shorter turns on the journal writer.
 
-use bus::{BusReadError, BusReader};
+use std::time::Duration;
+
+use bus::{BusReadError, BusReader, ReplayTurn};
 use journal::FactReadBudget;
 use kens::decision::{Decision, HoldReason, Sample, Tracker, Transition, Unsettled};
 use kens::evidence::{Criterion, Evidence};
 use wire::Seq;
 
-use super::LivePageMode;
+use super::{CurrentCatchUp, LivePageMode};
 
 const FULL: FactReadBudget = FactReadBudget::RETAINED;
-const FOREGROUND_DIVISOR: usize = 4;
+const WAIT_SHARE: u32 = 4;
+const HEAVY_WAIT_SHARE: u32 = 2;
+const SIGNIFICANT_WAIT: Duration = Duration::from_micros(750);
 const QUIET_TURNS: u8 = 2;
+type FactPage = journal::crossing::Packed<wire::Envelope<wire::AnyFact>>;
 
 pub(super) enum PagePolicy {
     Pinned(FactReadBudget),
@@ -27,30 +32,36 @@ impl From<LivePageMode> for PagePolicy {
 }
 
 impl PagePolicy {
-    pub(super) fn next(
+    pub(super) fn read(
         &mut self,
         reader: &BusReader,
         admitted: Seq,
-        completed_pages: u64,
-    ) -> Result<(Option<Seq>, FactReadBudget), BusReadError> {
+        catch_up: CurrentCatchUp,
+    ) -> Result<(FactPage, Option<ReplayTurn>), BusReadError> {
+        let start = journal::FactPageStart::At(catch_up.next);
+        let horizon = catch_up.authority;
         match self {
-            Self::Pinned(budget) => reader.cursor().map(|cursor| (cursor, *budget)),
+            Self::Pinned(budget) => reader
+                .app_facts(start, horizon, *budget)
+                .map(|page| (page, None)),
             Self::Adaptive(replay) => {
-                let (cursor, reads) = reader.catch_up_cursor()?;
-                // Count arrivals served between successive replay barriers, not
-                // app callers still blocked on the board's independent index.
-                let budget = if cursor.is_some_and(|cursor| cursor > admitted) {
-                    match replay {
-                        Some(replay) => replay.next_budget(admitted, completed_pages, reads),
-                        None => {
-                            *replay = Some(Replay::new(admitted, reads));
-                            FULL
-                        }
+                let budget = match replay {
+                    Some(replay) => replay.next_budget(admitted, catch_up.steps, catch_up.turn),
+                    None => {
+                        // Probe the first large turn before committing to a
+                        // quantum without any foreground evidence.
+                        let large_replay = catch_up.steps == 0
+                            && horizon.get() - admitted.get() > FULL.rows() as u64;
+                        let quantum = if large_replay {
+                            Quantum::Half
+                        } else {
+                            Quantum::Full
+                        };
+                        *replay = Some(Replay::new(admitted, quantum));
+                        quantum.budget()
                     }
-                } else {
-                    FULL
                 };
-                Ok((cursor, budget))
+                reader.observed_replay_page(start, horizon, budget)
             }
         }
     }
@@ -62,39 +73,87 @@ impl PagePolicy {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Quantum {
     Full,
+    Half,
     Short,
+}
+
+impl Quantum {
+    fn narrower(self, turn: ReplayTurn) -> Self {
+        // A long, directly attributed wait need not spend another turn at
+        // half size. A moderate wait only buys one step.
+        if turn.foreground_wait
+            >= (SIGNIFICANT_WAIT * HEAVY_WAIT_SHARE).max(turn.service / HEAVY_WAIT_SHARE)
+        {
+            return Self::Short;
+        }
+        match self {
+            Self::Full => Self::Half,
+            Self::Half | Self::Short => Self::Short,
+        }
+    }
+
+    const fn wider(self) -> Self {
+        match self {
+            Self::Full | Self::Half => Self::Full,
+            Self::Short => Self::Half,
+        }
+    }
+
+    fn budget(self) -> FactReadBudget {
+        let divisor = match self {
+            Self::Full => return FULL,
+            Self::Half => 2,
+            Self::Short => 4,
+        };
+        FactReadBudget::new(FULL.rows() / divisor, FULL.decoded_bytes() / divisor)
+            .expect("a fraction of the admitted page work is valid")
+    }
 }
 
 pub(super) struct Replay {
     tracker: Tracker<Seq>,
-    previous_reads: u64,
     quantum: Quantum,
     quiet_turns: u8,
 }
 
 impl Replay {
-    fn new(admitted: Seq, foreground_reads: u64) -> Self {
+    fn new(admitted: Seq, quantum: Quantum) -> Self {
         Self {
             tracker: Tracker::new(admitted),
-            previous_reads: foreground_reads,
-            quantum: Quantum::Full,
+            quantum,
             quiet_turns: 0,
         }
     }
 
-    fn next_budget(&mut self, admitted: Seq, completed_pages: u64, reads: u64) -> FactReadBudget {
-        let competing = reads != self.previous_reads;
-        let quiet_turns = if competing {
-            0
-        } else {
-            self.quiet_turns.saturating_add(1)
+    fn next_budget(
+        &mut self,
+        admitted: Seq,
+        completed_pages: u64,
+        turn: Option<ReplayTurn>,
+    ) -> FactReadBudget {
+        let Some(turn) = turn else {
+            self.quiet_turns = 0;
+            return self.quantum.budget();
         };
-        let (target, observed, needed) = match self.quantum {
-            Quantum::Full => (Quantum::Short, u8::from(competing), 1),
-            Quantum::Short => (Quantum::Full, quiet_turns, QUIET_TURNS),
+        let (target, observed, needed, quiet_turns) = if turn.foreground_wait.is_zero() {
+            let quiet_turns = self.quiet_turns.saturating_add(1);
+            (
+                self.quantum.wider(),
+                quiet_turns.into(),
+                QUIET_TURNS.into(),
+                quiet_turns,
+            )
+        } else {
+            self.quiet_turns = 0;
+            (
+                self.quantum.narrower(turn),
+                turn.foreground_wait.as_nanos(),
+                SIGNIFICANT_WAIT.max(turn.service / WAIT_SHARE).as_nanos(),
+                0,
+            )
         };
         let decision = self.tracker.decide(
             &self.quantum,
@@ -113,20 +172,14 @@ impl Replay {
         if let Ok(decision) = decision
             && decision != Decision::Hold(HoldReason::Duplicate)
         {
-            self.previous_reads = reads;
-            self.quiet_turns = quiet_turns;
             if let Decision::Propose(quantum) = decision {
                 self.quantum = quantum;
+                self.quiet_turns = 0;
+            } else {
+                self.quiet_turns = quiet_turns;
             }
         }
-        match self.quantum {
-            Quantum::Full => FULL,
-            Quantum::Short => FactReadBudget::new(
-                FULL.rows() / FOREGROUND_DIVISOR,
-                FULL.decoded_bytes() / FOREGROUND_DIVISOR,
-            )
-            .expect("a fraction of the admitted page work is valid"),
-        }
+        self.quantum.budget()
     }
 }
 
@@ -135,15 +188,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retry_does_not_consume_foreground_evidence_for_the_next_completed_page() {
+    fn measured_contention_shrinks_then_quiet_turns_restore_without_counting_retries() {
         let admitted = Seq::new(1).unwrap();
-        let mut replay = Replay::new(admitted, 0);
-        let shortened = replay.next_budget(admitted, 1, 1);
-        assert!(shortened.rows() < FULL.rows());
-        assert_eq!(replay.next_budget(admitted, 2, 1), shortened);
-        assert_eq!(replay.next_budget(admitted, 2, 2), shortened);
-        assert_eq!(replay.next_budget(admitted, 3, 2), shortened);
-        assert_eq!(replay.next_budget(admitted, 4, 2), shortened);
-        assert_eq!(replay.next_budget(admitted, 5, 2), FULL);
+        let mut replay = Replay::new(admitted, Quantum::Full);
+        let busy = Some(ReplayTurn {
+            service: Duration::from_millis(8),
+            foreground_wait: Duration::from_millis(3),
+        });
+        let quiet = Some(ReplayTurn {
+            service: Duration::from_millis(8),
+            foreground_wait: Duration::ZERO,
+        });
+        let half = Quantum::Half.budget();
+        let heavy = Some(ReplayTurn {
+            service: Duration::from_millis(8),
+            foreground_wait: Duration::from_millis(6),
+        });
+        let short = Quantum::Short.budget();
+        assert_eq!(replay.next_budget(admitted, 1, busy), half);
+        assert_eq!(replay.next_budget(admitted, 2, busy), short);
+        assert_eq!(replay.next_budget(admitted, 3, quiet), short);
+        assert_eq!(replay.next_budget(admitted, 3, quiet), short);
+        assert_eq!(replay.next_budget(admitted, 4, None), short);
+        assert_eq!(replay.next_budget(admitted, 5, quiet), short);
+        assert_eq!(replay.next_budget(admitted, 6, quiet), half);
+        assert_eq!(replay.next_budget(admitted, 7, quiet), half);
+        assert_eq!(replay.next_budget(admitted, 8, quiet), FULL);
+        assert_eq!(replay.next_budget(admitted, 9, heavy), short);
     }
 }
