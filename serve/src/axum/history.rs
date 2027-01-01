@@ -8,8 +8,9 @@ use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
-use kens::contention::{Demand, Observer, Report, Service};
+use kens::contention::{Demand, Observer, Report};
 
 mod policy;
 
@@ -298,16 +299,25 @@ struct ScanSlot {
 }
 
 impl ScanSlot {
-    fn run<T>(mut self, read: impl FnOnce() -> T) -> T {
+    fn run<T>(self, read: impl FnOnce() -> T) -> T {
+        self.run_at(read, Instant::now)
+    }
+
+    fn run_at<T>(mut self, read: impl FnOnce() -> T, now: impl FnOnce() -> Instant) -> T {
         let service = self.observer.take().map(Observer::shared);
         let result = read();
-        self.report = service.map(Service::complete);
+        self.report = service.map(|service| service.complete_at(now()));
         result
     }
 
     #[cfg(test)]
+    fn complete_at(self, returned: Instant) {
+        self.run_at(|| (), || returned);
+    }
+
+    #[cfg(test)]
     fn complete(self) {
-        self.run(|| ());
+        self.complete_at(Instant::now());
     }
 }
 

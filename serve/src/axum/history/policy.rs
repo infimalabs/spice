@@ -53,7 +53,7 @@ pub(super) struct Adaptive {
 impl Adaptive {
     pub(super) fn new() -> Self {
         Self {
-            observer: Observer::new(),
+            observer: Observer::new_shared(),
             recovery: 0,
         }
     }

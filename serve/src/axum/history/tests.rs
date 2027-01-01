@@ -22,16 +22,22 @@ fn check_waiting(request: &mut HistoryDemand) {
     );
 }
 
-fn probe(limits: &HistoryLimits) -> (BlockingProbe, Instant) {
-    let queued = Instant::now();
-    let probe = limits
-        .blocking_probe_with(|observer| observer.admit_at(|| queued))
-        .unwrap();
-    (probe, queued)
+fn trace_clock() -> impl Fn(u32) -> Instant {
+    // Let a real cancellation and return after the scripted events use the
+    // same monotonic clock without waiting for the scripted pressure delays.
+    let origin = Instant::now() - Duration::from_secs(1);
+    let step = Duration::from_millis(10);
+    move |event| origin + step * event
 }
 
-fn dispatch((probe, queued): (BlockingProbe, Instant), delay: Duration) {
-    let report = probe.demand.dispatch_at(|| queued + delay);
+fn probe(limits: &HistoryLimits, queued: Instant) -> BlockingProbe {
+    limits
+        .blocking_probe_with(|observer| observer.admit_at(|| queued))
+        .unwrap()
+}
+
+fn dispatch(probe: BlockingProbe, entered: Instant) {
+    let report = probe.demand.dispatch_at(entered);
     BlockingProbe::deliver(&probe.scheduler, report);
 }
 
@@ -44,12 +50,15 @@ fn late_dispatch_delivery_cannot_borrow_a_later_scan_completion() {
         .take(4)
         .map(|request| ready_slot(request.start()))
         .collect();
-    let (probe, queued) = probe(&limits);
-    let dispatch = probe
-        .demand
-        .dispatch_at(|| queued + Duration::from_millis(10));
-    scans.pop().unwrap().complete();
-    BlockingProbe::deliver(&probe.scheduler, dispatch);
+    let at = trace_clock();
+    let probe = probe(&limits, at(0));
+    let mut late = scans.pop().unwrap();
+    let service = late.observer.take().unwrap().shared();
+    // The foreground worker entered first; its report reaches the observer
+    // after the later scan return, but reaches the owner before that scan.
+    late.report = Some(service.complete_at(at(2)));
+    dispatch(probe, at(1));
+    drop(late);
     let fourth = ready_slot(requests[4].start());
     drop((fourth, scans));
 }
@@ -93,14 +102,14 @@ fn only_dispatch_delay_across_a_scan_turn_reduces_width() {
         .take(4)
         .map(|request| ready_slot(request.start()))
         .collect();
-    let slow = Duration::from_millis(10);
-    dispatch(probe(&limits), slow);
-    scans.pop().unwrap().complete();
+    let at = trace_clock();
+    dispatch(probe(&limits, at(0)), at(1));
+    scans.pop().unwrap().complete_at(at(2));
     scans.push(ready_slot(requests[4].start()));
 
-    let scheduled = probe(&limits);
-    scans.pop().unwrap().complete();
-    dispatch(scheduled, slow);
+    let scheduled = probe(&limits, at(3));
+    scans.pop().unwrap().complete_at(at(4));
+    dispatch(scheduled, at(5));
     check_waiting(&mut requests[5]);
     // These scans started at the old width and cannot corroborate recovery.
     for scan in scans {
@@ -111,20 +120,21 @@ fn only_dispatch_delay_across_a_scan_turn_reduces_width() {
     let third = ready_slot(requests[7].start());
     check_waiting(&mut requests[8]);
 
-    let in_flight = probe(&limits);
-    first.complete();
+    let in_flight = probe(&limits, at(6));
+    first.complete_at(at(7));
     let fourth = ready_slot(requests[8].start());
-    second.complete();
+    second.complete_at(at(8));
     let fifth = ready_slot(requests[9].start());
     check_waiting(&mut requests[10]);
-    dispatch(in_flight, Duration::ZERO);
-    third.complete();
+    dispatch(in_flight, at(6));
+    third.complete_at(at(9));
     let sixth = ready_slot(requests[10].start());
     // A prompt dispatch between quiet completions is not renewed pressure.
-    dispatch(probe(&limits), Duration::ZERO);
+    let prompt = Instant::now();
+    dispatch(probe(&limits, prompt), prompt);
     check_waiting(&mut requests[11]);
     // A cancelled probe releases demand without supplying a sample.
-    drop(probe(&limits));
+    drop(probe(&limits, Instant::now()));
     fourth.complete();
     let seventh = ready_slot(requests[11].start());
     assert_eq!(
@@ -140,12 +150,12 @@ fn sustained_dispatch_pressure_at_the_floor_restarts_recovery() {
     let limits = HistoryLimits::pinned_for_test(1, 5);
     limits.policy_control().set(HistoryPolicy::Adaptive);
     let mut requests: Vec<_> = (0..5).map(|_| limits.admit().unwrap()).collect();
-    ready_slot(requests[0].start()).complete();
-
+    let at = trace_clock();
+    ready_slot(requests[0].start()).complete_at(at(0));
     let busy = ready_slot(requests[1].start());
-    let probe = probe(&limits);
-    busy.complete();
-    dispatch(probe, Duration::from_millis(10));
+    let probe = probe(&limits, at(1));
+    busy.complete_at(at(2));
+    dispatch(probe, at(3));
 
     ready_slot(requests[2].start()).complete();
     let last_quiet = ready_slot(requests[3].start());
@@ -166,13 +176,14 @@ fn reentry_rejects_a_probe_submitted_before_pinning() {
         .take(4)
         .map(|request| ready_slot(request.start()))
         .collect();
-    let stale = probe(&limits);
+    let at = trace_clock();
+    let stale = probe(&limits, at(0));
 
     control.set(HistoryPolicy::Pinned(HistoryWidth::MAX));
     assert!(limits.blocking_probe().is_none());
     control.set(HistoryPolicy::Adaptive);
-    scans.pop().unwrap().complete();
-    dispatch(stale, Duration::from_millis(10));
+    scans.pop().unwrap().complete_at(at(1));
+    dispatch(stale, at(2));
     let newest = ready_slot(requests[4].start());
     drop((newest, scans));
 }
