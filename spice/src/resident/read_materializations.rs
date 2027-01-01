@@ -17,6 +17,12 @@ use super::RuntimePaths;
 mod pages;
 use pages::PagePolicy;
 
+/// Resident-owned choice for subsequent live replay pages.
+pub(super) enum LivePageMode {
+    Pinned(journal::FactReadBudget),
+    Adaptive,
+}
+
 #[derive(Debug)]
 pub(super) struct Generation {
     cursor: Seq,
@@ -117,20 +123,11 @@ impl CurrentReads {
         policy: &consent::Policy,
         budget: journal::FactReadBudget,
     ) -> Result<Self, String> {
-        let reader = bus.reader();
-        let (initial, state) = build_initial(bus, policy, budget)?;
-        let state = Arc::new(Mutex::new(state));
-        let published = Arc::new((
-            Mutex::new(Publication {
-                revision: 0,
-                value: initial,
-            }),
-            Condvar::new(),
-        ));
+        let mut reads = Self::initialize(bus, policy, budget)?;
         let (refresh, requests) = mpsc::sync_channel(1);
-        let worker_reader = reader.clone();
-        let worker_published = Arc::clone(&published);
-        let worker_state = Arc::clone(&state);
+        let worker_reader = reads.reader.clone();
+        let worker_published = Arc::clone(&reads.published);
+        let worker_state = Arc::clone(&reads.state);
         let (stopped, stopped_receiver) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("spice-read-materializer".to_owned())
@@ -142,13 +139,28 @@ impl CurrentReads {
         refresh
             .try_send(())
             .map_err(|_| "read materializer initial refresh could not be queued".to_owned())?;
+        reads.refresh = Some(refresh);
+        reads.worker = Some(worker);
+        reads.stopped = Some(stopped_receiver);
+        Ok(reads)
+    }
+
+    fn initialize(
+        bus: &Bus,
+        policy: &consent::Policy,
+        budget: journal::FactReadBudget,
+    ) -> Result<Self, String> {
+        let (value, state) = build_initial(bus, policy, budget)?;
         Ok(Self {
-            reader,
-            state,
-            published,
-            refresh: Some(refresh),
-            worker: Some(worker),
-            stopped: Some(stopped_receiver),
+            reader: bus.reader(),
+            state: Arc::new(Mutex::new(state)),
+            published: Arc::new((
+                Mutex::new(Publication { revision: 0, value }),
+                Condvar::new(),
+            )),
+            refresh: None,
+            worker: None,
+            stopped: None,
         })
     }
 
@@ -165,17 +177,13 @@ impl CurrentReads {
         }
     }
 
-    /// Settle startup reconciliation before app discovery becomes visible.
-    pub(super) fn synchronize_before_publish(&self) -> Result<(), String> {
-        self.current()?;
-        self.set_page_policy(PagePolicy::adaptive())
-    }
-
-    fn set_page_policy(&self, pages: PagePolicy) -> Result<(), String> {
+    /// Select work for later pages without changing the current replay or its
+    /// published generation. The step lock lets an in-flight page finish first.
+    pub(super) fn set_live_page_mode(&self, mode: LivePageMode) -> Result<(), String> {
         self.state
             .lock()
             .map_err(|_| "read materializer state lock is poisoned".to_owned())?
-            .pages = pages;
+            .pages = PagePolicy::from(mode);
         Ok(())
     }
 
@@ -469,7 +477,7 @@ fn build_initial(
                 steps: 0,
             }),
             current: None,
-            pages: PagePolicy::Pinned(budget),
+            pages: PagePolicy::from(LivePageMode::Pinned(budget)),
         },
     ))
 }

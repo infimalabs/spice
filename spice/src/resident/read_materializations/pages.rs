@@ -6,6 +6,8 @@ use kens::decision::{Decision, HoldReason, Sample, Tracker, Transition, Unsettle
 use kens::evidence::{Criterion, Evidence};
 use wire::Seq;
 
+use super::LivePageMode;
+
 const FULL: FactReadBudget = FactReadBudget::RETAINED;
 const FOREGROUND_DIVISOR: usize = 4;
 const QUIET_TURNS: u8 = 2;
@@ -15,11 +17,16 @@ pub(super) enum PagePolicy {
     Adaptive(Option<Replay>),
 }
 
-impl PagePolicy {
-    pub(super) const fn adaptive() -> Self {
-        Self::Adaptive(None)
+impl From<LivePageMode> for PagePolicy {
+    fn from(mode: LivePageMode) -> Self {
+        match mode {
+            LivePageMode::Pinned(budget) => Self::Pinned(budget),
+            LivePageMode::Adaptive => Self::Adaptive(None),
+        }
     }
+}
 
+impl PagePolicy {
     pub(super) fn next(
         &mut self,
         reader: &BusReader,
