@@ -52,9 +52,9 @@ fn dispatch_can_only_cite_completions_acquired_while_the_request_waited() {
     let wait = Duration::from_millis(10);
     let dispatched = entered + wait;
     let first = observer.clone().shared();
-    let demand = observer.admit_at(|| entered);
+    let demand = observer.admit();
     let later = first.complete_at(dispatched + wait);
-    let prompt = demand.dispatch_at(dispatched);
+    let prompt = demand.dispatch_at(Some(entered), dispatched).unwrap();
     assert_eq!(prompt.reading.evidence, Evidence::Unknown);
     assert_eq!(prompt.reading.elapsed, wait);
     assert_eq!(observer.accept(later).unwrap().evidence, Evidence::Unknown);
@@ -65,9 +65,9 @@ fn dispatch_can_only_cite_completions_acquired_while_the_request_waited() {
 
     let second = observer.clone().shared();
     let queued = dispatched + wait * 2;
-    let demand = observer.admit_at(|| queued);
+    let demand = observer.admit();
     let while_waiting = second.complete_at(queued + wait);
-    let dispatch = demand.dispatch_at(queued + wait * 2);
+    let dispatch = demand.dispatch_at(Some(queued), queued + wait * 2).unwrap();
     assert_eq!(while_waiting.reading.evidence, Evidence::Unknown);
     assert_eq!(
         dispatch.reading.evidence,
@@ -82,9 +82,9 @@ fn late_service_report_cannot_claim_quiet_before_demand_retires() {
     let observer = Observer::new_shared();
     let queued = Instant::now();
     let turn = Duration::from_millis(10);
-    let demand = observer.admit_at(|| queued);
+    let demand = observer.admit();
     let service = observer.clone().shared();
-    let dispatch = demand.dispatch_at(queued + turn * 2);
+    let dispatch = demand.dispatch_at(Some(queued), queued + turn * 2).unwrap();
     let completion = service.complete_at(queued + turn);
     assert_eq!(completion.reading.evidence, Evidence::Unknown);
     assert_eq!(
@@ -101,10 +101,12 @@ fn late_service_report_cannot_claim_quiet_before_demand_retires() {
 fn abandoned_work_is_not_a_completion_and_cancelled_demand_does_not_mask_quiet() {
     let observer = Observer::new_shared();
     let unstarted = observer.clone().shared();
+    let submitted = Instant::now();
     let demand = observer.admit();
     drop(unstarted);
+    let dispatch = demand.dispatch_at(Some(submitted), Instant::now()).unwrap();
     assert_eq!(
-        observer.accept(demand.dispatch()).unwrap().evidence,
+        observer.accept(dispatch).unwrap().evidence,
         Evidence::Unknown
     );
 

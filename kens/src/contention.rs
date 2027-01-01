@@ -76,24 +76,21 @@ impl Observer {
         }))
     }
 
-    /// Acquire only once the foreground request has been admitted to this resource.
+    /// Begin tracking a foreground request. A writer calls this on admission;
+    /// a shared executor supplies its submission bound separately at dispatch.
     #[must_use]
     pub fn admit(&self) -> Demand {
         self.admit_at(Instant::now)
     }
 
-    /// Acquire with the resource's clock, read at the observation boundary.
-    #[must_use]
-    pub fn admit_at(&self, now: impl FnOnce() -> Instant) -> Demand {
+    fn admit_at(&self, now: impl FnOnce() -> Instant) -> Demand {
         let mut state = self.0.state.lock().expect("contention observer lock");
-        let queued = now();
         state.pending += 1;
         if let Some(window) = &mut state.exclusive {
-            window.oldest.get_or_insert(queued);
+            window.oldest.get_or_insert_with(now);
         }
         Demand {
             origin: Some(self.clone()),
-            queued,
         }
     }
 
@@ -163,28 +160,28 @@ impl Observer {
 #[derive(Debug)]
 pub struct Demand {
     origin: Option<Observer>,
-    queued: Instant,
 }
 
 impl Demand {
-    /// Capture at dispatch, before any owner/reporting lock.
-    pub fn dispatch(self) -> Report {
-        self.dispatch_at(Instant::now())
-    }
-
-    /// Reduce a worker-entry time captured before entering the observer.
-    pub fn dispatch_at(mut self, dispatched: Instant) -> Report {
+    /// Reduce worker entry and the latest instant by which submission is
+    /// known to have occurred. No bound means no reading, not quiet.
+    pub fn dispatch_at(
+        mut self,
+        submitted_by: Option<Instant>,
+        dispatched: Instant,
+    ) -> Option<Report> {
         let origin = self.origin.take().expect("admitted demand");
         assert!(origin.0.shared, "worker dispatch needs a shared scope");
         let reading = {
             let mut state = origin.0.state.lock().expect("contention observer lock");
             state.retire_shared(dispatched);
-            let elapsed = dispatched.saturating_duration_since(self.queued);
+            let submitted_by = submitted_by?;
+            let elapsed = dispatched.checked_duration_since(submitted_by)?;
             // A completion processed first can have returned after dispatch.
             // If that obscures an earlier completion, hold rather than guess.
             let evidence = if state
                 .shared_completion
-                .is_some_and(|completed| self.queued < completed && completed < dispatched)
+                .is_some_and(|completed| submitted_by < completed && completed < dispatched)
             {
                 Evidence::Contended(elapsed)
             } else {
@@ -192,11 +189,11 @@ impl Demand {
             };
             Reading { elapsed, evidence }
         };
-        Report {
+        Some(Report {
             origin,
             acquisition: Acquisition::Shared(dispatched),
             reading,
-        }
+        })
     }
 }
 
