@@ -6,11 +6,12 @@
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use kens::contention::{Demand, Observer, Report};
+use tokio::task::{JoinHandle, spawn_blocking};
 
 mod policy;
 
@@ -102,23 +103,36 @@ impl HistoryLimits {
         })
     }
 
-    /// Witness an actual blocking dispatch while history is using the service.
-    /// A pin avoids even taking a timestamp or entering the scheduler here.
-    pub(super) fn blocking_probe(&self) -> Option<BlockingProbe> {
-        self.blocking_probe_with(Observer::admit)
+    /// Run in Tokio's existing blocking pool. Only a sampled request needs
+    /// a submission witness.
+    pub(super) fn spawn_foreground<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> JoinHandle<T> {
+        let Some(probe) = self.blocking_probe() else {
+            return spawn_blocking(work);
+        };
+        let submitted = Arc::new(OnceLock::<Instant>::new());
+        let witness = Arc::clone(&submitted);
+        let task = spawn_blocking(move || {
+            let entered = Instant::now();
+            probe.dispatched(witness.get().copied(), entered);
+            work()
+        });
+        // The pool has accepted the job by now. An earlier worker entry
+        // needs no handoff and cannot produce a corroborated wait.
+        let _ = submitted.set(Instant::now());
+        task
     }
 
-    fn blocking_probe_with(
-        &self,
-        admit: impl FnOnce(&Observer) -> Demand,
-    ) -> Option<BlockingProbe> {
+    fn blocking_probe(&self) -> Option<BlockingProbe> {
         let scheduler = &self.scheduler;
         if !scheduler.observing.load(Ordering::Acquire) {
             return None;
         }
         let demand = scheduler.change(|state| {
             let demand = state.adaptive.as_ref().and_then(|adaptive| {
-                (state.running != 0 && !state.waiting.is_empty()).then(|| admit(&adaptive.observer))
+                (state.running != 0 && !state.waiting.is_empty()).then(|| adaptive.observer.admit())
             });
             (demand, None)
         })?;
@@ -333,22 +347,19 @@ impl Drop for ScanSlot {
     }
 }
 
-pub(super) struct BlockingProbe {
+struct BlockingProbe {
     scheduler: Arc<Scheduler>,
     demand: Demand,
 }
 
 impl BlockingProbe {
-    pub(super) fn dispatched(self) {
-        let report = self.demand.dispatch();
-        Self::deliver(&self.scheduler, report);
-    }
-
-    fn deliver(scheduler: &Scheduler, report: Report) {
-        scheduler.change(|state| {
-            state.observe(report);
-            ((), state.wake_front())
-        });
+    fn dispatched(self, submitted_by: Option<Instant>, entered: Instant) {
+        if let Some(report) = self.demand.dispatch_at(submitted_by, entered) {
+            self.scheduler.change(|state| {
+                state.observe(report);
+                ((), state.wake_front())
+            });
+        }
     }
 }
 

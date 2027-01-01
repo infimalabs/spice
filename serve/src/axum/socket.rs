@@ -1140,21 +1140,17 @@ async fn config_probe_off_runtime(
         .map_err(crate::stream::Failure::admission)?;
     let source = source.clone();
     let id = request.id();
-    let probe = state.history.blocking_probe();
-    tokio::task::spawn_blocking(move || {
-        if let Some(probe) = probe {
-            probe.dispatched();
-        }
-        source.capture_pong(id)
-    })
-    .await
-    .unwrap_or_else(|error| {
-        Err(crate::stream::Failure::Fault(wire::Fault {
-            class: wire::FaultClass::Environment,
-            reason: "stream::config-capture-abandoned".to_owned(),
-            detail: error.to_string(),
-        }))
-    })
+    state
+        .history
+        .spawn_foreground(move || source.capture_pong(id))
+        .await
+        .unwrap_or_else(|error| {
+            Err(crate::stream::Failure::Fault(wire::Fault {
+                class: wire::FaultClass::Environment,
+                reason: "stream::config-capture-abandoned".to_owned(),
+                detail: error.to_string(),
+            }))
+        })
 }
 
 /// Answer one history request from the blocking pool, not the runtime thread.
