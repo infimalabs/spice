@@ -25,8 +25,8 @@ mod runtime {
     type ReplayPage = (FactPage, Option<ReplayTurn>);
 
     mod replay_turn;
-    use replay_turn::ReplayObserver;
     pub use replay_turn::ReplayTurn;
+    use replay_turn::{ForegroundWait, ReplayObserver};
 
     mod occupant_address;
     use occupant_address::BirthRecord;
@@ -573,20 +573,31 @@ mod runtime {
 
         /// Capture the app cursor and trust heads at one queued barrier.
         pub fn app_heads(&self) -> Result<AppHeads, BusReadError> {
-            let (answer, receiver) = mpsc::sync_channel(1);
-            self.requests
-                .send(Request::AppHeads { answer })
-                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
-            receiver
-                .recv()
-                .map_err(|_| BusReadError::Bus(BusError::Closed))?
+            self.read_app_heads(false)
         }
 
         /// Capture the same heads for an interactive app request that can
         /// complete independently of the resident's consent replay.
         pub fn foreground_app_heads(&self) -> Result<AppHeads, BusReadError> {
-            self.replay.foreground_arrival();
-            self.app_heads()
+            self.read_app_heads(true)
+        }
+
+        fn read_app_heads(&self, foreground: bool) -> Result<AppHeads, BusReadError> {
+            self.enqueue_app_heads(foreground)?
+                .recv()
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?
+        }
+
+        fn enqueue_app_heads(
+            &self,
+            foreground: bool,
+        ) -> Result<Receiver<Result<AppHeads, BusReadError>>, BusReadError> {
+            let (answer, receiver) = mpsc::sync_channel(1);
+            let wait = foreground.then(|| self.replay.foreground_arrival());
+            self.requests
+                .send(Request::AppHeads { wait, answer })
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
+            Ok(receiver)
         }
 
         /// Read one bounded primary-key fact page through a captured horizon.
@@ -1023,6 +1034,7 @@ mod runtime {
             answer: SyncSender<Result<SteeringSnapshot, BusReadError>>,
         },
         AppHeads {
+            wait: Option<ForegroundWait>,
             answer: SyncSender<Result<AppHeads, BusReadError>>,
         },
         ObservedReplay {
@@ -1178,7 +1190,8 @@ mod runtime {
                 } => {
                     let _ = answer.send(steering_snapshot(&journal, &task_snapshot, lane, start));
                 }
-                Request::AppHeads { answer } => {
+                Request::AppHeads { wait, answer } => {
+                    drop(wait);
                     let _ = answer.send(app_heads(&task_snapshot));
                 }
                 Request::ObservedReplay {
