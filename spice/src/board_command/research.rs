@@ -23,6 +23,11 @@ pub(crate) fn design_research(
     workflow: &wire::WorkflowHead,
     items: Option<&DesignItems>,
 ) -> Option<String> {
+    if super::term::termless_design(statement.intent, &statement.term)
+        && wire::intent::is_open_design(statement.intent, workflow)
+    {
+        return Some("Prepare and file a substantive direct Plan or nested Design before submitting this pass.".to_owned());
+    }
     design_coverage(statement.intent, workflow, &statement.term, items).map(|coverage| {
         let handle = statement.handle(workflow.phase);
         coverage.research_guidance(&statement.term, &handle)

@@ -222,11 +222,10 @@ owns each rule summarized here.
 
 - **Preparation.** `task add --intent plan` declares a Plan with a `plan,review`
   flow and `task add --intent design` a Design with one open `design` phase;
-  every flow opens with the typed `draft` phase before those. A Design's
-  questions are its acceptance, so an unframed Design rests in draft until its
-  holder frames it. `task add --intent design` also admits `plan,design` or
-  `review,design` when a lane must first sharpen or judge the statement under
-  a normal claim; completing
+  every flow opens with the typed `draft` phase before those. An unframed
+  Design can leave Draft to prepare its first candidate. `task add --intent
+  design` also admits `plan,design` or `review,design` when a lane must first
+  sharpen or judge the statement under a normal claim. Completing
   that intake phase releases its claim and enters the open Design. Before the
   `design` phase the row is ordinary claimed work, not a Design room or
   request target. Active Plan and Design claims refuse implementation commits.
@@ -313,6 +312,11 @@ owns each rule summarized here.
      readiness does not imply full question coverage. The final arrival
      completes the pass. Until the last holder leaves, another holder’s
      arrival, free, or lapse does not reset the pass’s research evidence.
+     Without questions, claim the Design by name and prepare a direct
+     Plan or nested Design. A filed candidate with substantive terms
+     supplies pass readiness. The submission witnesses its exact statement
+     and workflow in the offer; filing never releases it. Adding questions
+     restores steeping and coverage; child terms never count as charges.
   3. **Awaiting decision**: `task decide` resolves the exact completed pass.
      An operator-created Design belongs to its creating operator. A team
      Design goes to an independent team peer at normal task intake, without

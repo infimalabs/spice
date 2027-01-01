@@ -20,6 +20,10 @@ pub enum DesignPhase {
     /// Gathering input: `answered` of its `questions` current questions have
     /// been weighed.
     Input { answered: usize, questions: usize },
+    /// No questions: a lane can prepare the first qualifying candidate.
+    Preparing,
+    /// A filed candidate supplies acceptance instead of question maturity.
+    CandidateReady,
     /// The charges steep the current statement; a lane may claim it for a
     /// research pass.
     Steeped,
@@ -48,6 +52,8 @@ impl fmt::Display for WorkPhase<'_> {
                 answered,
                 questions,
             }) => write!(formatter, "input {answered}/{questions}"),
+            Self::Design(DesignPhase::Preparing) => formatter.write_str("prepare"),
+            Self::Design(DesignPhase::CandidateReady) => formatter.write_str("candidate ready"),
             Self::Design(DesignPhase::Steeped) => formatter.write_str("steeped"),
             Self::Design(DesignPhase::Researched) => formatter.write_str("awaiting decision"),
             Self::Design(DesignPhase::Decided) => formatter.write_str("decided"),
@@ -277,11 +283,19 @@ fn track(row: &BoardTask, phase: Option<WorkPhase<'_>>) -> Vec<TrackStep> {
     let step = |label: String, current: bool| TrackStep { label, current };
     match phase {
         WorkPhase::Design(current) => [
-            DesignPhase::Input {
-                answered: 0,
-                questions: 0,
+            if row.statement.body.is_termless_design() {
+                DesignPhase::Preparing
+            } else {
+                DesignPhase::Input {
+                    answered: 0,
+                    questions: 0,
+                }
             },
-            DesignPhase::Steeped,
+            if row.statement.body.is_termless_design() {
+                DesignPhase::CandidateReady
+            } else {
+                DesignPhase::Steeped
+            },
             DesignPhase::Researched,
             DesignPhase::Decided,
             DesignPhase::Concluded,
@@ -464,6 +478,9 @@ pub(super) fn phase<'a>(
         return Some(WorkPhase::Design(DesignPhase::Decided));
     }
     Some(WorkPhase::Design(match cycle {
+        DesignCycle::GatheringInput if row.statement.body.is_termless_design() => {
+            DesignPhase::Preparing
+        }
         DesignCycle::GatheringInput => {
             let (answered, questions) = row.design_coverage.as_ref().map_or_else(
                 || (0, row.statement.body.term.len()),
@@ -479,6 +496,7 @@ pub(super) fn phase<'a>(
                 questions,
             }
         }
+        DesignCycle::ReadyForPass if facts.child_supported => DesignPhase::CandidateReady,
         DesignCycle::ReadyForPass => DesignPhase::Steeped,
         DesignCycle::AwaitingDecision => DesignPhase::Researched,
         DesignCycle::WaitingOnSelectedWork => DesignPhase::Decided,

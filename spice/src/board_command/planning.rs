@@ -5,9 +5,8 @@ use wire::head::declares_plan;
 /// The one open phase a Design walks until the operator concludes it.
 const DESIGN_PHASE: &str = "design";
 
-/// The flow a creation that names none walks. A Design's open questions are
-/// its acceptance, which it must make explicit before leaving draft; a
-/// creation without acceptance prepends no plan bookend.
+/// The flow a creation that names none walks. A Design can open preparation
+/// without questions; that does not admit a pass or release any output.
 pub(super) fn default_flow(intent: Option<wire::TaskIntent>, flow: Option<&str>) -> Option<&str> {
     flow.or(match intent {
         Some(wire::TaskIntent::Plan) => Some("plan,review"),

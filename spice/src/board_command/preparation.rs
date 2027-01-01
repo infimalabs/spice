@@ -246,13 +246,18 @@ pub(super) struct PassCheckout {
 pub(super) fn prepare_pass(
     bus: &Bus,
     controller: &TaskStamp,
-    actor: &Actor,
+    command: &wire::AdmittedCommand,
 ) -> Result<PassCheckout, Outcome<CommandAnswer>> {
     let snapshot = bus
         .task_snapshot()
         .map_err(|error| store_fault("task::heads-unreadable", error.to_string()))?;
-    require_question_coverage(&snapshot, controller)?;
+    let actor = command.actor();
     let heads = task_heads(&snapshot, controller)?;
+    let statement = heads.statement().body();
+    let needs_child = term::termless_design(statement.intent, &statement.term);
+    if !needs_child {
+        require_question_coverage(&snapshot, controller)?;
+    }
     let mut offered = Vec::new();
     for output in snapshot.tasks() {
         let statement = output.statement().body();
@@ -284,6 +289,22 @@ pub(super) fn prepare_pass(
                 "give the filed Design candidate substantive acceptance before ending the pass",
             ));
         }
+    }
+    if needs_child {
+        require_statement_workflow_witnesses(command, heads)?;
+        let term::Term::Child(child) = term::project_term(
+            &statement.term,
+            controller,
+            statement.intent,
+            offered.iter().copied(),
+        ) else {
+            return Err(refusal(
+                "task::term-missing",
+                Some(statement.handle(heads.workflow().body().phase).to_string()),
+                "file a direct Plan or nested Design with substantive acceptance before submitting this pass",
+            ));
+        };
+        require_statement_workflow_witnesses(command, child)?;
     }
     require_pass_outcome(&snapshot, controller, actor, &offered)?;
     let room = controller.clone();

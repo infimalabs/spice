@@ -1,9 +1,8 @@
-//! Ordinary prerequisites and dependents do not supply a Design's acceptance.
+//! Which direct candidates supply acceptance to a Design without questions.
 
 use super::*;
 
-/// A Design without its own terms starts submitted in Draft.
-fn add_unaccepted_design(bus: &Bus, epoch: CanonicalUuid, name: &str) -> TaskHandle {
+fn open_unframed_design(bus: &Bus, epoch: CanonicalUuid, name: &str) -> TaskHandle {
     let born = stamp(name);
     let design = TaskHandle::for_topic(
         &"/board/test".parse::<wire::Topic>().expect("fixture topic"),
@@ -17,46 +16,36 @@ fn add_unaccepted_design(bus: &Bus, epoch: CanonicalUuid, name: &str) -> TaskHan
         vec![Witness::Absence { task: born }],
         &TaskAdd {
             intent: Some(wire::TaskIntent::Design),
+            draft: true,
             topic: Some("/board/test".parse().expect("fixture topic")),
             origin: Some(fixture_origin()),
             flow: Some("design".to_owned()),
             ..adding(name.to_owned(), "This work keeps the fixture honest.")
         },
     ));
-    wake_design(bus, epoch, &design);
+    assert_committed(super::super::draft_filing::file(bus, epoch, &design));
+    assert_eq!(
+        at(&board(bus, epoch, Actor::TEST_PRINCIPAL), &design)
+            .workflow
+            .body
+            .phase,
+        wire::Phase::Design,
+    );
     design
 }
 
-/// Complete `task`'s held phase from `seat`: a draft's holder advances it,
-/// an activated single phase settles.
-fn done(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHandle) -> Outcome<CommandAnswer> {
-    let held = board(bus, epoch, Actor::Lane(seat.lane));
-    issue(
-        bus,
-        epoch,
-        Actor::Lane(seat.lane),
-        CommandKind::TaskDone,
-        progress_witnesses(&held, at(&held, task), seat.lane, seat.occupant, false)
-            .expect("held work has progress witnesses"),
-        &TaskDone {
-            design_outcome: None,
-            operation: Some(completion_operation()),
-            ..finished(task, "the accepted behavior is verified")
-        },
-    )
+fn refused(outcome: Outcome<CommandAnswer>, reason: &str) {
+    assert!(
+        matches!(&outcome, Outcome::Refusal(refusal) if refusal.reason() == reason),
+        "{outcome:?}"
+    );
 }
 
-/// The draft advance refused for want of acceptance leaves the Design in
-/// draft under its holder's live claim.
-fn assert_stays_in_draft(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, design: &TaskHandle) {
-    let refused = done(bus, epoch, seat, design);
-    assert!(
-        matches!(&refused, Outcome::Refusal(refusal) if refusal.reason() == "task::term-missing"),
-        "{refused:?}"
-    );
+/// Refusing to submit leaves the open preparation under its holder.
+fn assert_retains_preparation(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, design: &TaskHandle) {
     let view = board(bus, epoch, Actor::TEST_PRINCIPAL);
     let heads = at(&view, design);
-    assert!(heads.workflow.body.is_draft());
+    assert_eq!(heads.workflow.body.phase, wire::Phase::Design);
     assert!(heads.design_cycle.pass.is_none());
     assert!(
         heads
@@ -82,14 +71,214 @@ fn a_dependency_cannot_supply_a_designs_acceptance_in_either_direction() {
             Some("todo"),
             &["the independent behavior is verified"],
         );
-        let design = add_unaccepted_design(&bus, epoch, "Unspecified Design");
+        let design = open_unframed_design(&bus, epoch, "Unspecified Design");
         capture_for(&bus, epoch, &seats[0], &design);
         if reverse {
             connect_child(&bus, epoch, &other, &design);
         } else {
             connect_child(&bus, epoch, &design, &other);
         }
-        assert_stays_in_draft(&bus, epoch, &seats[0], &design);
+        refused(
+            complete_share(&bus, epoch, &seats[0], &design),
+            "task::term-missing",
+        );
+        assert_retains_preparation(&bus, epoch, &seats[0], &design);
         clean(&root, bus);
     }
+}
+
+fn save_candidate(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    design: &TaskHandle,
+    intent: wire::TaskIntent,
+) -> TaskHandle {
+    authorize_lane_creation(bus, epoch, seat);
+    let lane = Actor::Lane(seat.lane);
+    let view = board(bus, epoch, lane.clone());
+    let parent = at(&view, design);
+    let title = "Prepare the selected route";
+    let born = stamp(title);
+    let CommandAnswer::Task(saved) = assert_committed(issue(
+        bus,
+        epoch,
+        lane,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence { task: born },
+            statement_witness(parent),
+            workflow_witness(parent),
+        ],
+        &TaskAdd {
+            preparation: Some(design.clone()),
+            intent: Some(intent),
+            draft: true,
+            topic: Some("/board/test".parse().unwrap()),
+            term: vec!["The proposed route preserves the original evidence.".to_owned()],
+            ..adding(title, "Prepare a durable route for this Design.")
+        },
+    )) else {
+        panic!("creation returns the controlled Draft");
+    };
+    saved.task
+}
+
+fn cycle(view: &BoardAnswer, design: &TaskHandle) -> wire::rooms::DesignCycle {
+    view.design_cycles[&design.born().unwrap()]
+}
+
+#[test]
+fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() {
+    use super::super::draft_filing::file_as;
+    use wire::rooms::DesignCycle::*;
+    for intent in [wire::TaskIntent::Plan, wire::TaskIntent::Design] {
+        let (root, bus, epoch, seats) = fixture("design-filed-acceptance", 1);
+        let seat = &seats[0];
+        let lane = Actor::Lane(seat.lane);
+        let design = open_unframed_design(&bus, epoch, "Prepare before submitting");
+        capture_for(&bus, epoch, seat, &design);
+        let child = save_candidate(&bus, epoch, seat, &design, intent);
+        let subtree = (intent == wire::TaskIntent::Plan)
+            .then(|| add_output(&bus, epoch, &child, "Prepare the implementation"));
+        let saved = board(&bus, epoch, lane.clone());
+        assert_eq!(cycle(&saved, &design), GatheringInput);
+        refused(
+            complete_share(&bus, epoch, seat, &design),
+            "task::term-missing",
+        );
+
+        assert_committed(file_as(&bus, epoch, &child, lane.clone()));
+        let filed = board(&bus, epoch, lane);
+        let evidence = at(&filed, &child);
+        assert_eq!(cycle(&filed, &design), ReadyForPass);
+        let row = at(&filed, &design);
+        assert_eq!(row.design_acceptance_child.as_ref(), Some(&child));
+        assert!(!row.design_cycle.steeped);
+        assert!(evidence.workflow.body.is_draft());
+
+        assert_committed(complete_share(&bus, epoch, seat, &design));
+        let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_eq!(cycle(&ended, &design), AwaitingDecision);
+        assert!(at(&ended, &child).workflow.body.is_draft());
+        let proposal = at(&ended, &design).design_proposal.as_ref().unwrap();
+        assert_eq!(proposal.outputs, [output_revision(evidence)]);
+
+        assert_committed(select_outputs(&bus, epoch, &design, &[&child], 1));
+        let released = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_eq!(cycle(&released, &design), WaitingOnSelectedWork);
+        assert!(at(&released, &child).workflow.body.is_activated());
+        if let Some(subtree) = subtree {
+            assert!(at(&released, &subtree).workflow.body.is_draft());
+            assert!(
+                at(&released, &child)
+                    .workflow
+                    .body
+                    .flow
+                    .contains(&wire::Phase::Review)
+            );
+        }
+        clean(&root, bus);
+    }
+}
+
+fn revise_terms(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle, terms: &[&str]) {
+    assert_committed(super::super::edit::correct(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        &TaskEdit {
+            term: Some(terms.iter().map(ToString::to_string).collect()),
+            ..only(task)
+        },
+    ));
+}
+
+fn submit(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    design: &TaskHandle,
+    expected: Vec<Witness>,
+) -> Outcome<CommandAnswer> {
+    issue(
+        bus,
+        epoch,
+        Actor::Lane(seat.lane),
+        CommandKind::TaskDone,
+        expected,
+        &TaskDone {
+            operation: Some(completion_operation()),
+            ..finished(design, "Verified the proposed route.")
+        },
+    )
+}
+
+#[test]
+fn readiness_and_completion_follow_the_current_child_and_questions() {
+    use wire::rooms::DesignCycle::*;
+    let (root, bus, epoch, seats) = fixture("design-moved-acceptance", 1);
+    let seat = &seats[0];
+    let lane = Actor::Lane(seat.lane);
+    let design = open_unframed_design(&bus, epoch, "Keep the proposed evidence current");
+    capture_for(&bus, epoch, seat, &design);
+    let child = add_plan_output(&bus, epoch, &design, "Explicit proposed route");
+    let read = board(&bus, epoch, lane.clone());
+    let mut expected =
+        progress_witnesses(&read, at(&read, &design), seat.lane, seat.occupant, false).unwrap();
+    let child_row = at(&read, &child);
+    let workflow = workflow_witness(child_row);
+    expected.retain(|witness| witness != &workflow);
+    refused(
+        submit(&bus, epoch, seat, &design, expected.clone()),
+        "preparation::witness-missing",
+    );
+    expected.push(workflow);
+
+    revise_terms(&bus, epoch, &child, &[]);
+    let no_child = board(&bus, epoch, lane.clone());
+    assert_eq!(cycle(&no_child, &design), GatheringInput);
+    assert!(at(&no_child, &design).design_acceptance_child.is_none());
+    refused(
+        complete_share(&bus, epoch, seat, &design),
+        "preparation::candidate-incomplete",
+    );
+    assert_retains_preparation(&bus, epoch, seat, &design);
+
+    revise_terms(
+        &bus,
+        epoch,
+        &child,
+        &["The current route keeps the evidence intact."],
+    );
+    assert_eq!(
+        cycle(&board(&bus, epoch, lane.clone()), &design),
+        ReadyForPass
+    );
+    assert!(!matches!(
+        submit(&bus, epoch, seat, &design, expected),
+        Outcome::Reply(_)
+    ));
+    assert_retains_preparation(&bus, epoch, seat, &design);
+
+    revise_terms(
+        &bus,
+        epoch,
+        &design,
+        &["Does the selected route preserve the evidence?"],
+    );
+    refresh_held(&bus, epoch, &lane, seat, &design);
+    let questioned = board(&bus, epoch, lane);
+    assert_eq!(cycle(&questioned, &design), GatheringInput);
+    assert!(at(&questioned, &design).design_acceptance_child.is_none());
+    refused(
+        complete_share(&bus, epoch, seat, &design),
+        "preparation::questions-uncovered",
+    );
+    assert_committed(end_pass(&bus, epoch, seat, &design));
+    assert_eq!(
+        cycle(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &design),
+        AwaitingDecision
+    );
+    clean(&root, bus);
 }

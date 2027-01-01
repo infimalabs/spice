@@ -66,6 +66,7 @@ pub(crate) fn task(value: i64, topic: &str) -> BoardTask {
         related: Vec::new(),
         explicit_release: false,
         design_cycle: wire::rooms::DesignCycleFacts::default(),
+        design_acceptance_child: None,
         design_proposal: None,
         design_decision_duty: None,
         nested_acceptance: None,

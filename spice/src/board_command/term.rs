@@ -12,6 +12,12 @@ pub(crate) fn substantive_term(term: &[String]) -> bool {
     term.iter().any(|criterion| !criterion.trim().is_empty())
 }
 
+/// A regular Design can prepare without questions; it cannot submit without
+/// qualifying evidence from the pass it is actually offering.
+pub(super) fn termless_design(intent: Option<wire::TaskIntent>, term: &[String]) -> bool {
+    intent == Some(wire::TaskIntent::Design) && !substantive_term(term)
+}
+
 /// Where one task's acceptance contract stands.
 pub(crate) enum Term<'a, T = BoardTask> {
     /// The task's own statement carries substantive acceptance.
@@ -60,6 +66,62 @@ pub(crate) trait TermRow {
                     .preparation()
                     .is_some_and(|preparation| !preparation.is_parked(workflow)))
     }
+}
+
+/// The direct parent a current, substantive Design candidate can support.
+/// A correction inherits another construction, and released work is no
+/// longer in the offer.
+fn design_candidate_parent(row: &impl TermRow) -> Option<&wire::TaskStamp> {
+    let preparation = row.preparation()?;
+    let workflow = row.workflow();
+    (&preparation.construction == row.born()
+        && preparation.candidate_for(&preparation.parent, workflow)
+        && wire::head::is_direct_design_output(
+            &preparation.parent,
+            Some(preparation),
+            row.intent(),
+            &workflow.flow,
+        )
+        && substantive_term(row.term()))
+    .then_some(&preparation.parent)
+}
+
+pub(super) type DesignChildren<'a> =
+    std::collections::BTreeMap<&'a wire::TaskStamp, &'a journal::TaskHeads>;
+
+/// The first qualifying candidate per parent, in durable task-stamp order.
+pub(super) fn design_children(snapshot: &bus::TaskSnapshot) -> DesignChildren<'_> {
+    let mut children = DesignChildren::new();
+    for heads in snapshot.allocation_frontier() {
+        if let Some(parent) = design_candidate_parent(heads) {
+            children.entry(parent).or_insert(heads);
+        }
+    }
+    children
+}
+
+/// Project readiness from child acceptance without recording or borrowing a
+/// room charge. Asked questions always go through the existing maturity rule.
+pub(super) fn design_readiness<'a>(
+    facts: &bus::TaskFacts,
+    heads: &journal::TaskHeads,
+    children: &DesignChildren<'a>,
+) -> (
+    wire::rooms::DesignCycleFacts,
+    Option<&'a journal::TaskHeads>,
+) {
+    let statement = heads.statement().body();
+    let mut design = facts.design(statement);
+    let child = if termless_design(statement.intent, &statement.term)
+        && wire::intent::is_open_design(statement.intent, heads.workflow().body())
+    {
+        design.steeped = false;
+        children.get(&statement.born).copied()
+    } else {
+        None
+    };
+    design.child_supported = child.is_some();
+    (design, child)
 }
 
 impl TermRow for BoardTask {
@@ -149,7 +211,9 @@ pub(super) fn project_term<'a, T: TermRow + 'a>(
     rows.find(|row| {
         if intent == Some(wire::TaskIntent::Plan) {
             planning::is_plan_output(born, *row)
-        } else if intent.is_some_and(wire::TaskIntent::is_design) {
+        } else if intent == Some(wire::TaskIntent::Design) {
+            design_candidate_parent(*row) == Some(born)
+        } else if intent == Some(wire::TaskIntent::OpportunisticDesign) {
             row.independent_parent().is_none() && row.direct_parent() == Some(born) && row.lends()
         } else {
             row.direct_parent() == Some(born) && row.lends()
@@ -207,7 +271,15 @@ pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
     }
     match project_term(own, born, intent, rows) {
         Term::Own => "Completion contract: own AC.".to_owned(),
+        Term::Child(child) if termless_design(intent, own) => format!(
+            "Completion contract: filed Design candidate {} supplies acceptance. Only the pass's decision can release it.",
+            child.term_handle(),
+        ),
         Term::Child(child) => format!("Completion contract: child AC ({}).", child.term_handle()),
+        Term::Missing if termless_design(intent, own) => {
+            "Completion contract: preparation may proceed. Before submitting a pass, file a direct Plan or nested Design with substantive acceptance."
+                .to_owned()
+        }
         Term::Missing => "Completion contract: unspecified. Work may continue; successful completion needs own AC, a qualifying direct child carrying AC, or an applicable no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.".to_owned(),
     }
 }

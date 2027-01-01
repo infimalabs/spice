@@ -264,6 +264,9 @@ fn draft_acceptance<'a>(
     workflow: &WorkflowHead,
     siblings: &[Sibling],
 ) -> Result<Option<&'a BoardTask>, AdvanceRefusal> {
+    if term::termless_design(statement.intent, &statement.term) {
+        return Ok(None);
+    }
     match term::project_term(
         &statement.term,
         &statement.born,

@@ -64,16 +64,30 @@ pub(in crate::browser) fn render_standing_line(runtime: &AppRuntime, row: &Board
             </p>
         };
     }
-    let action = design_next_action(false, Some(&cycle), target);
+    let preparing_from_children = matches!(
+        cycle.cycle,
+        wire::rooms::DesignCycle::GatheringInput | wire::rooms::DesignCycle::ReadyForPass
+    ) && row.workflow.body.deferral.is_none()
+        && row.statement.body.is_termless_design();
+    let action = if preparing_from_children {
+        row.design_research().unwrap_or_default()
+    } else {
+        design_next_action(false, Some(&cycle), target)
+    };
+    let actor = if preparing_from_children {
+        "lane"
+    } else {
+        cycle.actor.label()
+    };
     html! {
         <p
             class="work-standing-line"
             data-room-standing=""
             data-design-cycle={cycle.cycle.key()}
-            data-cycle-actor={cycle.actor.label()}
+            data-cycle-actor={actor}
         >
             {cycle.cycle.label()}
-            {" · next "}<strong>{cycle.actor.label()}</strong>
+            {" · next "}<strong>{actor}</strong>
             {" · "}{action}
         </p>
     }

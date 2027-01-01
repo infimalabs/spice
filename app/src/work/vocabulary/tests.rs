@@ -116,6 +116,9 @@ fn the_operator_queue_decides_yours_before_any_other_standing() {
 #[test]
 fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
     let mut gathering = design(1, "/phase/design");
+    gathering.statement.body.term = ["Who defines it?", "Who owns it?", "Who checks it?"]
+        .map(str::to_owned)
+        .into();
     gathering.design_cycle.steeped = true;
     gathering.design_coverage = Some(DesignCoverage {
         covered: vec![StatementItem::of("Who defines it?")],
@@ -194,8 +197,26 @@ fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
 }
 
 #[test]
+fn a_termless_design_names_candidate_readiness_without_question_maturity() {
+    let mut row = design(1, "/phase/design");
+    row.statement.body.term.clear();
+    assert_eq!(
+        phase(None, &row, &[]),
+        Some(WorkPhase::Design(DesignPhase::Preparing))
+    );
+    row.design_cycle.child_supported = true;
+    assert_eq!(
+        phase(None, &row, &[]),
+        Some(WorkPhase::Design(DesignPhase::CandidateReady))
+    );
+}
+
+#[test]
 fn a_track_marks_exactly_its_current_step_and_lineage_reads_apart_from_prerequisites() {
     let mut gathering = design(1, "/track/design");
+    gathering.statement.body.term = ["Who defines it?", "Who owns it?"]
+        .map(str::to_owned)
+        .into();
     gathering.design_coverage = Some(DesignCoverage {
         covered: vec![StatementItem::of("Who defines it?")],
         missing: vec![StatementItem::of("Who owns it?")],
@@ -240,8 +261,8 @@ fn a_track_marks_exactly_its_current_step_and_lineage_reads_apart_from_prerequis
             .collect::<Vec<_>>()
     };
     let design_track = [
-        "input",
-        "steeped",
+        "prepare",
+        "candidate ready",
         "awaiting decision",
         "decided",
         "concluded",

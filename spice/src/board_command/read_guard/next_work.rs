@@ -269,6 +269,7 @@ pub(in crate::board_command) fn project_frontier<'a>(
 ) -> Result<FrontierProjection<'a>, Outcome<CommandAnswer>> {
     let allocation = observed.allocation_read();
     let frontier = allocation.frontier();
+    let design_children = term::design_children(observed);
     let mut entries = Vec::with_capacity(frontier.len());
     let mut satisfied = board::ResolvedTasks::new();
     let mut origin_threads = Vec::with_capacity(frontier.len());
@@ -347,7 +348,7 @@ pub(in crate::board_command) fn project_frontier<'a>(
         .with_creator_team(statement.creation.creator_team())
         .with_explicit_release(explicit_release)
         .with_phase_handoff(phase_handoff)
-        .with_design(observed.facts().design(statement))
+        .with_design(term::design_readiness(observed.facts(), heads, &design_children).0)
         .with_topic_origin_at(topic_origin_at(observed.facts(), statement));
         origin_threads.push(task_origin_thread(
             observed,
