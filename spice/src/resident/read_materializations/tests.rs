@@ -61,7 +61,7 @@ fn full_queue(bus: &Bus, policy: &consent::Policy) -> consent::Queue {
 }
 
 #[test]
-fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
+fn noncompeting_live_reads_and_mode_switches_preserve_exact_replay() {
     let policy = consent::Policy::new(consent::Answer::Queue, Vec::new()).expect("fixture policy");
     let budget = journal::FactReadBudget::RETAINED;
     let bus =
@@ -76,16 +76,8 @@ fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
     reads.set_live_page_mode(LivePageMode::Adaptive).unwrap();
 
     let mut delta = write();
-    let first_request = 100;
-    // Two full pages each contain one ask and one queue event per request.
-    let oversized_request = first_request + u32::try_from(budget.rows()).unwrap();
-    for id in first_request..720 {
-        let operation = if id == oversized_request {
-            "x".repeat(budget.decoded_bytes() / 2)
-        } else {
-            "competing replay".to_owned()
-        };
-        ask(&mut delta, id, operation);
+    for id in 100..720 {
+        ask(&mut delta, id, "bounded replay".to_owned());
     }
     let mut authority = append(&bus, delta);
     let mut through = initial.get();
@@ -97,26 +89,18 @@ fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
                 if cursor.get() == through && horizon == authority
         ));
     };
-    page(256, authority);
     reader.app_heads().expect("background publication barrier");
     reader.cursor().expect("consent currency barrier");
+    page(128, authority);
+    page(128, authority);
     page(256, authority);
-    reader
-        .foreground_app_heads()
-        .expect("app subscription barrier");
-    page(1, authority);
-
     let mut extension = write();
     ask(&mut extension, 800, "new authority".to_owned());
     authority = append(&bus, extension);
-    reader.foreground_app_heads().expect("app history barrier");
-    page(64, authority);
-    page(64, authority);
-    page(256, authority);
-
     reader
         .foreground_app_heads()
-        .expect("unconsumed interactive work");
+        .expect("app history between pages");
+    page(256, authority);
     let pin = journal::FactReadBudget::new(7, budget.decoded_bytes()).unwrap();
     reads.set_live_page_mode(LivePageMode::Pinned(pin)).unwrap();
     page(7, authority);
@@ -128,8 +112,7 @@ fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
     page(256, authority);
     reader
         .foreground_app_heads()
-        .expect("fresh interactive work after unpin");
-    page(64, authority);
+        .expect("foreground read without a competing page after unpin");
     finish(reader, state, &policy, &bus, authority);
 }
 

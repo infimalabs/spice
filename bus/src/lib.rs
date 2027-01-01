@@ -22,6 +22,11 @@ mod runtime {
     pub const MAX_STEERING_PRESENTATION_KEYS: usize = 64;
     type FactPage =
         journal::crossing::Packed<journal::crossing::Envelope<journal::crossing::AnyFact>>;
+    type ReplayPage = (FactPage, Option<ReplayTurn>);
+
+    mod replay_turn;
+    use replay_turn::ReplayObserver;
+    pub use replay_turn::ReplayTurn;
 
     mod occupant_address;
     use occupant_address::BirthRecord;
@@ -375,6 +380,7 @@ mod runtime {
     pub struct BusReader {
         requests: SyncSender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
+        replay: Arc<ReplayObserver>,
     }
 
     impl BusReader {
@@ -407,21 +413,6 @@ mod runtime {
             let (answer, receiver) = mpsc::sync_channel(1);
             self.requests
                 .send(Request::Read(JournalRead::Cursor { answer }))
-                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
-            receiver
-                .recv()
-                .map_err(|_| BusReadError::Bus(BusError::Closed))?
-                .map_err(BusReadError::Head)
-        }
-
-        /// Read the current durable cursor and the number of foreground app
-        /// head reads serviced by this writer, at the same queue barrier.
-        pub fn catch_up_cursor(
-            &self,
-        ) -> Result<(Option<journal::crossing::Seq>, u64), BusReadError> {
-            let (answer, receiver) = mpsc::sync_channel(1);
-            self.requests
-                .send(Request::CatchUpCursor { answer })
                 .map_err(|_| BusReadError::Bus(BusError::Closed))?;
             receiver
                 .recv()
@@ -582,23 +573,20 @@ mod runtime {
 
         /// Capture the app cursor and trust heads at one queued barrier.
         pub fn app_heads(&self) -> Result<AppHeads, BusReadError> {
-            self.read_app_heads(false)
+            let (answer, receiver) = mpsc::sync_channel(1);
+            self.requests
+                .send(Request::AppHeads { answer })
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
+            receiver
+                .recv()
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?
         }
 
         /// Capture the same heads for an interactive app request that can
         /// complete independently of the resident's consent replay.
         pub fn foreground_app_heads(&self) -> Result<AppHeads, BusReadError> {
-            self.read_app_heads(true)
-        }
-
-        fn read_app_heads(&self, foreground: bool) -> Result<AppHeads, BusReadError> {
-            let (answer, receiver) = mpsc::sync_channel(1);
-            self.requests
-                .send(Request::AppHeads { foreground, answer })
-                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
-            receiver
-                .recv()
-                .map_err(|_| BusReadError::Bus(BusError::Closed))?
+            self.replay.foreground_arrival();
+            self.app_heads()
         }
 
         /// Read one bounded primary-key fact page through a captured horizon.
@@ -616,6 +604,29 @@ mod runtime {
                     budget,
                     answer,
                 }))
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
+            receiver
+                .recv()
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?
+                .map_err(BusReadError::Head)
+        }
+
+        /// Read a replay page and measure wait caused by that page only when
+        /// foreground heads could otherwise use the writer.
+        pub fn observed_replay_page(
+            &self,
+            start: journal::FactPageStart,
+            horizon: journal::crossing::Seq,
+            budget: journal::FactReadBudget,
+        ) -> Result<ReplayPage, BusReadError> {
+            let (answer, receiver) = mpsc::sync_channel(1);
+            self.requests
+                .send(Request::ObservedReplay {
+                    start,
+                    horizon,
+                    budget,
+                    answer,
+                })
                 .map_err(|_| BusReadError::Bus(BusError::Closed))?;
             receiver
                 .recv()
@@ -684,6 +695,7 @@ mod runtime {
     pub struct Bus {
         requests: SyncSender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
+        replay: Arc<ReplayObserver>,
         writer: Option<JoinHandle<()>>,
     }
 
@@ -698,13 +710,16 @@ mod runtime {
             let (requests, receiver) = mpsc::sync_channel(REQUEST_CAPACITY);
             let (broadcasts, _) = tokio::sync::broadcast::channel(BROADCAST_CAPACITY);
             let writer_broadcasts = broadcasts.clone();
+            let replay = Arc::new(ReplayObserver::default());
+            let writer_replay = Arc::clone(&replay);
             let writer = thread::Builder::new()
                 .name("spice-journal-writer".to_owned())
-                .spawn(move || run_writer(journal, receiver, writer_broadcasts))
+                .spawn(move || run_writer(journal, receiver, writer_broadcasts, writer_replay))
                 .map_err(BusError::Start)?;
             Ok(Self {
                 requests,
                 broadcasts,
+                replay,
                 writer: Some(writer),
             })
         }
@@ -715,6 +730,7 @@ mod runtime {
             BusReader {
                 requests: self.requests.clone(),
                 broadcasts: self.broadcasts.clone(),
+                replay: Arc::clone(&self.replay),
             }
         }
 
@@ -1007,11 +1023,13 @@ mod runtime {
             answer: SyncSender<Result<SteeringSnapshot, BusReadError>>,
         },
         AppHeads {
-            foreground: bool,
             answer: SyncSender<Result<AppHeads, BusReadError>>,
         },
-        CatchUpCursor {
-            answer: SyncSender<Result<(Option<journal::crossing::Seq>, u64), GuardError>>,
+        ObservedReplay {
+            start: journal::FactPageStart,
+            horizon: journal::crossing::Seq,
+            budget: journal::FactReadBudget,
+            answer: SyncSender<Result<ReplayPage, GuardError>>,
         },
         Occupant {
             address: journal::crossing::OccupantAddress,
@@ -1099,13 +1117,13 @@ mod runtime {
         mut journal: Journal,
         requests: Receiver<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
+        replay: Arc<ReplayObserver>,
     ) {
         let mut subscribers = Vec::<mpsc::Sender<JournalCommit>>::new();
         let mut task_snapshot = TaskSnapshotState::default();
         let mut transcript_sessions = TranscriptSessionState::default();
         let mut outbox = OutboxState::default();
         let mut snapshot_waiters = SnapshotWaiters::default();
-        let mut foreground_reads = 0_u64;
         while let Some(request) = next_request(
             &journal,
             &requests,
@@ -1160,16 +1178,23 @@ mod runtime {
                 } => {
                     let _ = answer.send(steering_snapshot(&journal, &task_snapshot, lane, start));
                 }
-                Request::AppHeads { foreground, answer } => {
-                    if foreground {
-                        foreground_reads = foreground_reads.wrapping_add(1);
-                    }
+                Request::AppHeads { answer } => {
                     let _ = answer.send(app_heads(&task_snapshot));
                 }
-                Request::CatchUpCursor { answer } => {
-                    let _ = answer.send(
-                        journal.read(|read| read.cursor().map(|cursor| (cursor, foreground_reads))),
-                    );
+                Request::ObservedReplay {
+                    start,
+                    horizon,
+                    budget,
+                    answer,
+                } => {
+                    let read = || journal.read(|read| read.fact_page(start, horizon, budget));
+                    let (page, turn) = if matches!(task_snapshot, TaskSnapshotState::Ready(_)) {
+                        let (page, turn) = replay.measure(read);
+                        (page, Some(turn))
+                    } else {
+                        (read(), None)
+                    };
+                    let _ = answer.send(page.map(|page| (page, turn)));
                 }
                 Request::Occupant { address, answer } => {
                     let _ =
@@ -1438,7 +1463,7 @@ pub use runtime::{
     AuthorshipFault, BroadcastSubscriber, Bus, BusError, BusReadError, BusReader, BusVerifyError,
     ClaimAuthor, CommitOutcome, CommitSubscriber, DependencyStanding, FindingAuthors,
     JournalCommit, JournalTransaction, LaneCodeRefusal, MAX_STEERING_PRESENTATION_KEYS,
-    OccupantBirth, OutboxQuery, OutboxSubmission, SteeringPresentation, SteeringPublication,
-    SteeringSnapshot, TaskFacts, TaskOrigin, TaskSnapshot, TopicInputs, TranscriptSession,
-    TranscriptSessions, context_opening, journal_seat_addresses,
+    OccupantBirth, OutboxQuery, OutboxSubmission, ReplayTurn, SteeringPresentation,
+    SteeringPublication, SteeringSnapshot, TaskFacts, TaskOrigin, TaskSnapshot, TopicInputs,
+    TranscriptSession, TranscriptSessions, context_opening, journal_seat_addresses,
 };
