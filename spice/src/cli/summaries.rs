@@ -407,7 +407,10 @@ const SUMMARIES: &[(&str, &str)] = &[
         "Show one recorded digest's configuration against the latest grant",
     ),
     ("up", "Start the resident and print its endpoint"),
-    ("version", "Print the appliance and app versions"),
+    (
+        "version",
+        "Print the appliance, app, and repository journal versions",
+    ),
     ("watch", "Snapshot or follow the live transcript"),
 ];
 
