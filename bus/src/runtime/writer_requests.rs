@@ -131,6 +131,17 @@ impl<T> Receiver<T> {
         self.take(self.0.state.lock().expect("writer queue lock"))
     }
 
+    /// Inspect only requests that have already secured an open FIFO slot.
+    pub(super) fn any(&self, predicate: impl FnMut(&T) -> bool) -> bool {
+        self.0
+            .state
+            .lock()
+            .expect("writer queue lock")
+            .requests
+            .iter()
+            .any(predicate)
+    }
+
     fn take(&self, mut state: MutexGuard<'_, State<T>>) -> Result<T, TryRecvError> {
         if let Some(request) = state.requests.pop_front() {
             drop(state);
