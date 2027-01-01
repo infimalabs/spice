@@ -94,11 +94,11 @@ that command accepts. `task adopt` takes two task handles.
   "workflow": POSITION, "dependencies": [STAMP, …]}, …]}`, the Design
   statement head, its room's newest publication (absent for an empty room),
   and every offered output at its exact revision. The offered outputs are
-  every pending, acceptance-bearing Draft the Design controls. Before the
-  pass completes the decision refuses `preparation::pass-open`; a moved
-  statement, room, or offered output refuses `preparation::statement-moved`,
-  `room-moved`, or `output-revised`, so read again and decide again. With
-  offered outputs the outcome is `{"kind": "resolved", "outputs": [{"output":
+  every pending, acceptance-bearing Draft the Design controls at submission.
+  An edit that moves the exact offer retires it; submit a fresh pass before
+  deciding. A later room publication leaves the offer in place but requires a
+  fresh room witness. With offered outputs the outcome is `{"kind":
+  "resolved", "outputs": [{"output":
   STAMP, "verdict": "accepted"|"rejected", "comment": TEXT?}, …], "comment":
   TEXT?}`, naming every offered output exactly once, else
   `preparation::decision-output-mismatch`. Comments are optional but nonblank
@@ -207,7 +207,8 @@ Surfaces that refine the contract:
   citation of a pending task, deleting the payload only when no remaining
   citation shares its digest; it refuses a completed or deleted task, an
   unknown id, and an artifact its room cites. A removed id is never issued
-  again.
+  again. Adds and removals use the resident; image visibility and proposal
+  retirement land together while the bytes stay in the artifact store.
 - Backup and restore share one bundle bound on members and aggregate bytes;
   restore refuses an oversized manifest before reading a member, and an
   oversized current authority before changing anything.

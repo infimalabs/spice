@@ -308,7 +308,8 @@ fn task_show_artifacts(
     let state = repository
         .admit_state()
         .map_err(|error| repository_state_failure(&error))?;
-    let store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
+    let store = artifact::Store::new(state.artifacts(), state.artifacts_lock())
+        .with_journal(state.journal());
     store
         .list(&task.statement.body.born)
         .map_err(artifact_operation_failure)

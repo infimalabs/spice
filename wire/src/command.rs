@@ -98,6 +98,8 @@ pub enum CommandKind {
     TaskPlace,
     /// Replace one editable Draft's image artifacts with an admitted set.
     TaskMedia,
+    /// Publish or remove one artifact citation.
+    TaskArtifactEdit,
     /// Add or remove dependency edges between existing tasks.
     TaskDepends,
     /// Set one flow phase's completion target.

@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) mod activation;
+mod artifact_edit;
 mod claim;
 mod deferral;
 mod duplicate;
@@ -17,6 +18,7 @@ mod review_flow;
 mod settlement;
 mod sweep;
 mod target;
+pub(super) use artifact_edit::task_artifact_edit;
 pub(crate) use deferral::task_defer;
 pub(super) use deferral::task_wake;
 pub(super) use file::append_statement_edit as append_activation_statement;
@@ -1198,14 +1200,13 @@ pub(super) fn task_depends_with(
         Ok(entry) => entry,
         Err(outcome) => return outcome,
     };
-    let at = match current_instant() {
-        Ok(at) => at,
-        Err(outcome) => return outcome,
-    };
     let statement = match dependency_statement(&snapshot.entries, entry, depends) {
         Ok(statement) => statement,
         Err(outcome) => return outcome,
     };
+    if statement.dependencies == entry.statement().dependencies {
+        return edit::unchanged(bus, command, entry, "task::dependency-unchanged");
+    }
     after_validation();
     if let Err(outcome) =
         require_dependency_reachability_witnesses(&snapshot, entry, &statement, command)
@@ -1233,7 +1234,10 @@ pub(super) fn task_depends_with(
         return outcome;
     }
     let next = next_action(&snapshot, &post);
-    commit_dependency_edit(bus, command, depends, &snapshot, statement, next, at)
+    match current_instant() {
+        Ok(at) => commit_dependency_edit(bus, command, depends, &snapshot, statement, next, at),
+        Err(outcome) => outcome,
+    }
 }
 
 fn require_dependency_witness(

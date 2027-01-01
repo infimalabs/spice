@@ -7,6 +7,7 @@ use rooms::{
     admit_rooms, require_contribution_receipt, require_public_decision_receipt, room_refusal,
 };
 
+mod proposals;
 mod rooms;
 
 impl Journal {
@@ -72,7 +73,8 @@ impl Journal {
         let proposed = || write.facts.iter().map(|proposed| &proposed.fact);
         let topic_mutation = apply_topic_moves(&transaction, proposed(), &assigned)?;
         let heads = std::mem::take(&mut write.heads);
-        let task_topic_mutation = apply_heads(&transaction, &write, heads, &assigned)?;
+        let (task_topic_mutation, changed_heads) =
+            apply_heads(&transaction, &write, heads, &assigned)?;
         crate::release_notes::apply(&transaction, proposed(), &assigned).map_err(|error| {
             match error {
                 crate::release_notes::ProjectionWriteError::Sqlite(error) => sqlite_fault(error),
@@ -91,16 +93,16 @@ impl Journal {
                 .zip(write.facts.iter().map(|proposed| &proposed.fact)),
         )
         .map_err(room_refusal)?;
+        let last = proposals::settle(&transaction, &write, &prepared, changed_heads)?;
         if let Some(receipt) = write.receipt {
             insert_receipt(
                 &transaction,
                 &write.actor,
                 receipt,
                 *assigned.first().expect("nonempty fact assignment"),
-                *assigned.last().expect("nonempty fact assignment"),
+                last,
             )?;
         }
-        let last = *assigned.last().expect("nonempty fact assignment");
         transaction
             .execute(
                 "UPDATE cursor_head SET seq = ?1 WHERE singleton = 1",
@@ -844,7 +846,7 @@ fn apply_heads(
     write: &JournalWrite,
     heads: Vec<HeadUpdate>,
     assigned: &[wire::Seq],
-) -> Result<bool, CommitError> {
+) -> Result<(bool, proposals::Changes), CommitError> {
     let (facts, origin, at) = (&write.facts, &write.origin, write.at);
     let mut ledger = super::generation::Ledger::new(&write.actor, facts, assigned);
     let mut task_topic_mutation = false;
@@ -930,16 +932,16 @@ fn apply_heads(
             };
             topic_liveness
                 .entry(stamp.clone())
-                .and_modify(|seq: &mut wire::Seq| *seq = (*seq).max(row.seq))
-                .or_insert(row.seq);
+                .and_modify(|change: &mut (wire::Seq, bool)| change.0 = change.0.max(row.seq))
+                .or_insert((row.seq, false));
         }
         apply_head_row(transaction, &row)?;
     }
     ledger.finish(transaction)?;
-    for (stamp, seq) in topic_liveness {
-        task_topic_mutation |= reconcile_task_liveness(transaction, &stamp, seq)?;
+    for (stamp, (seq, _)) in &topic_liveness {
+        task_topic_mutation |= reconcile_task_liveness(transaction, stamp, *seq)?;
     }
-    Ok(task_topic_mutation)
+    Ok((task_topic_mutation, topic_liveness))
 }
 
 fn apply_head_row(transaction: &Transaction<'_>, row: &HeadRow) -> Result<(), CommitError> {

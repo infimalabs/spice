@@ -1231,7 +1231,7 @@ pub(super) fn committed_with_guard_refusal(
 /// caller may read again and retry. Room authority instead judged the request
 /// itself unsound against current authority; that keeps its own reason and
 /// names the offending subject, because retrying it unchanged cannot succeed.
-fn guard_refusal(refusal: journal::GuardRefusal) -> Outcome<CommandAnswer> {
+pub(super) fn guard_refusal(refusal: journal::GuardRefusal) -> Outcome<CommandAnswer> {
     if refusal.reason() == journal::ROOM_AUTHORITY_REFUSED {
         return Outcome::Refusal(Refusal::bare(refusal.into_diagnostic().0));
     }

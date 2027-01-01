@@ -447,11 +447,8 @@ fn guard_undecided_pass(write: &mut JournalWrite, decision: &wire::rooms::Prepar
     let pass = Seq::new(fact.get()).expect("completed pass position is nonzero");
     let design = decision.decision.controller.clone();
     write.guard(JournalGuard::new(move |read| {
-        let budget =
-            journal::FactReadBudget::new(1, journal::FactReadBudget::RETAINED.decoded_bytes())?;
-        let latest = read.newest_preparation_decisions(&design, None, budget)?;
-        if latest.rows.first().is_some_and(|row| row.seq > pass) {
-            return Err(GuardError::refused("preparation::pass-already-decided"));
+        if read.pending_design_pass(&design)? != Some(pass) {
+            return Err(GuardError::refused("preparation::pass-moved"));
         }
         Ok(())
     }));

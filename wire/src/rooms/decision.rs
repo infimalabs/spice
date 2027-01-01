@@ -146,6 +146,21 @@ pub struct SubmittedPass {
     pub approval: Option<ProposalApproval>,
 }
 
+/// An admitted edit retired this still-undecided, exact Design pass.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignProposalRetired {
+    pub design: TaskStamp,
+    pub pass: Seq,
+}
+
+/// The artifact store staged the next visible image set; this record admits it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskImagesChanged {
+    pub task: TaskStamp,
+    pub publication: CanonicalUuid,
+}
 /// Exact operator disposition of one completed Design pass.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

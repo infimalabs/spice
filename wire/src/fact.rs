@@ -130,6 +130,12 @@ macro_rules! registered_body {
     (PreparationDecided) => {
         crate::rooms::PreparationDecided
     };
+    (DesignProposalRetired) => {
+        crate::rooms::DesignProposalRetired
+    };
+    (TaskImagesChanged) => {
+        crate::rooms::TaskImagesChanged
+    };
     (ExecutionAuthorized) => {
         crate::rooms::ExecutionAuthorized
     };
@@ -414,6 +420,10 @@ vocabulary! {
 
     /// The operator decided one completed Design pass.
     PreparationDecided = "proposal::decided" by CommandDoor;
+    /// A real edit retired one undecided Design pass.
+    DesignProposalRetired = "proposal::retired" by ResidentRecognition;
+    /// An admitted publication changed a task's visible image set.
+    TaskImagesChanged = "media::published" by CommandDoor;
     /// A work decision made its exact accepted outputs eligible.
     ExecutionAuthorized = "proposal::authorized" by CommandDoor;
 
@@ -999,6 +1009,8 @@ impl AnyFact {
             Decoded::ClaimRenewed(body) => Some(&body.task),
             Decoded::CompletionTargeted(body) => Some(&body.task),
             Decoded::TaskArrived(body) => Some(&body.task),
+            Decoded::DesignProposalRetired(body) => Some(&body.design),
+            Decoded::TaskImagesChanged(body) => Some(&body.task),
             _ => self.mutated_tasks().next(),
         }
     }

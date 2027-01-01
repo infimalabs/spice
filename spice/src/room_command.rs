@@ -262,7 +262,8 @@ pub(crate) fn run_at(
 ) -> Outcome<RoomHistory> {
     match open(repository) {
         Ok((state, journal)) => {
-            let artifacts = artifact::Store::new(state.artifacts(), state.artifacts_lock());
+            let artifacts = artifact::Store::new(state.artifacts(), state.artifacts_lock())
+                .with_journal(state.journal());
             let owners = SourceOwners {
                 tape: state.tape(),
                 artifacts: &artifacts,

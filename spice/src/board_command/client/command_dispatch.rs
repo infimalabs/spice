@@ -100,6 +100,9 @@ pub(crate) fn dispatch_with_resources(
             task_join(bus, command, join, repository, resources)
         }
         wire::intent::Intent::TaskMedia(media) => task_media(bus, command, media, repository),
+        wire::intent::Intent::TaskArtifactEdit(edit) => {
+            task_artifact_edit(bus, command, edit, repository)
+        }
         wire::intent::Intent::TaskRef(task) if command.kind() == CommandKind::ClaimRefresh => {
             claim_refresh(bus, command, task, repository)
         }

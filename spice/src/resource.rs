@@ -1160,7 +1160,7 @@ impl Seat {
         let host = Host::new(repository, &self.ambient);
         let document = match contract.path {
             ["task", "artifact", ..] => {
-                let outcome = crate::task_artifact_command::run_at(repository, leaf, contract);
+                let outcome = crate::task_artifact_command::run_at(host, leaf, contract);
                 let mut document = rendered(&outcome, render::render(&outcome, Form::Text))?;
                 if let Outcome::Reply(reply) = &outcome {
                     artifact_trailer(&mut document, &reply.body);

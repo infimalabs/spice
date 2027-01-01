@@ -511,7 +511,8 @@ fn task_media(
         .admit_state()
         .map_err(|error| repository_state_failure(&error))?;
     let mut image_basis = Vec::new();
-    let store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
+    let store = artifact::Store::new(state.artifacts(), state.artifacts_lock())
+        .with_journal(state.journal());
     let mut encoded_bytes = 0_usize;
     let payloads = store
         .show_matching(task, |artifact| {

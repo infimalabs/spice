@@ -53,6 +53,7 @@ impl AnswerShape {
             | Self::Text
             | Self::Task
             | Self::TaskPlace
+            | Self::ArtifactEdit
             | Self::Claim
             | Self::TaskInvite => self.decode_primary(source),
             Self::Directive
@@ -88,6 +89,7 @@ impl AnswerShape {
             Self::Text => CommandAnswer::Text(body.read()?),
             Self::Task => CommandAnswer::Task(body.read()?),
             Self::TaskPlace => CommandAnswer::TaskPlace(Box::new(body.read()?)),
+            Self::ArtifactEdit => CommandAnswer::ArtifactEdit(Box::new(body.read()?)),
             Self::Claim => CommandAnswer::Claim(Box::new(body.read()?)),
             Self::TaskInvite => CommandAnswer::TaskInvite(Box::new(body.read()?)),
             _ => unreachable!("answer-shape decode partition is closed"),

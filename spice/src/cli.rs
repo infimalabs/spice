@@ -197,6 +197,7 @@ pub const fn answer_bound(kind: CommandKind) -> Duration {
         | CommandKind::TaskFile
         | CommandKind::TaskPlace
         | CommandKind::TaskMedia
+        | CommandKind::TaskArtifactEdit
         | CommandKind::TaskDepends
         | CommandKind::TaskTarget
         | CommandKind::TaskJoin

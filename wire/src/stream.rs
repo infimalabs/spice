@@ -1147,13 +1147,16 @@ impl StreamFact {
     pub const fn body(&self) -> &serde_json::Map<String, serde_json::Value> {
         &self.0.fact.body
     }
-    /// Durable task affected by this task- or claim-family fact.
+    /// Durable task directly affected by this fact, when it has a task subject.
     #[must_use]
     pub fn task(&self) -> Option<TaskStamp> {
-        let Some(("task" | "claim", _)) = self.kind().as_str().split_once("::") else {
-            return None;
+        let field = match self.kind() {
+            FactKind::DesignProposalRetired => "design",
+            FactKind::TaskImagesChanged => "task",
+            kind if matches!(kind.as_str().split_once("::"), Some(("task" | "claim", _))) => "task",
+            _ => return None,
         };
-        self.body().get("task")?.as_str()?.parse().ok()
+        self.body().get(field)?.as_str()?.parse().ok()
     }
 
     /// Decode this row through the DTO registered for `F`, when its kind agrees.

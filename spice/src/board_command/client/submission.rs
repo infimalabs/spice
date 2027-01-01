@@ -1,7 +1,6 @@
 //! Task mutation submission and steering-origin artifact attachment.
 
 use super::*;
-use base64::Engine as _;
 
 /// The `--topic` spelling, refused whole when it names no topic.
 pub(super) fn topic_argument(
@@ -689,15 +688,7 @@ fn attach_steering_origin_artifacts(
         Outcome::Reply(Reply {
             body: CommandAnswer::Task(answer),
             ..
-        }) => match answer.task.born() {
-            Ok(task) => task,
-            Err(error) => {
-                return protocol_fault(
-                    "task::answer-handle-invalid",
-                    format!("task add returned an invalid task handle: {error}"),
-                );
-            }
-        },
+        }) => &answer.task,
         _ => return outcome,
     };
     let attachments = match steering_attachments(repository, key) {
@@ -707,30 +698,26 @@ fn attach_steering_origin_artifacts(
     if attachments.is_empty() {
         return outcome;
     }
-    let created_at = match current_instant() {
-        Ok(at) => at,
-        Err(failure) => return failure,
-    };
-    let state = match repository.admit_state() {
-        Ok(state) => state,
-        Err(error) => return repository_state_failure(&error),
-    };
-    let store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
+    let contract =
+        spice::cli::contract(&["task", "artifact", "add"]).expect("artifact add contract");
     for (index, attachment) in attachments.iter().enumerate() {
-        let bytes = match decode_attachment(attachment) {
-            Ok(bytes) => bytes,
+        let base64 = match attachment_payload(attachment) {
+            Ok(payload) => payload.to_owned(),
             Err(failure) => return failure,
         };
-        let name = task_steering_attachment_name(key.as_str(), index, attachment);
-        if let Err(error) = store.add_bytes(artifact::AddBytesRequest {
-            task: &task,
-            bytes: &bytes,
-            name: &name,
-            media_type: Some(&attachment.content_type),
-            retention: artifact::Retention::Permanent,
-            created_at,
-        }) {
-            return artifact_operation_failure(error);
+        let attached = crate::task_artifact_command::submit_edit(
+            repository,
+            contract,
+            task,
+            wire::intent::ArtifactEdit::Add {
+                name: task_steering_attachment_name(key.as_str(), index, attachment),
+                media_type: Some(attachment.content_type.clone()),
+                prunable: false,
+                base64,
+            },
+        );
+        if !matches!(attached, Outcome::Reply(_)) {
+            return attached;
         }
     }
     outcome
@@ -780,7 +767,7 @@ fn steering_attachments(
     Ok(head.map_or_else(Vec::new, |head| head.body().attachments.clone()))
 }
 
-fn decode_attachment(attachment: &wire::Media) -> Result<Vec<u8>, Outcome<CommandAnswer>> {
+fn attachment_payload(attachment: &wire::Media) -> Result<&str, Outcome<CommandAnswer>> {
     let prefix = format!("data:{};base64,", attachment.content_type);
     let Some(payload) = attachment.data_url.strip_prefix(&prefix) else {
         return Err(protocol_fault(
@@ -791,14 +778,7 @@ fn decode_attachment(attachment: &wire::Media) -> Result<Vec<u8>, Outcome<Comman
             ),
         ));
     };
-    base64::engine::general_purpose::STANDARD
-        .decode(payload)
-        .map_err(|error| {
-            protocol_fault(
-                "task::steering-attachment-invalid",
-                format!("{} does not decode as base64: {error}", attachment.name),
-            )
-        })
+    Ok(payload)
 }
 
 pub(in crate::board_command) fn artifact_operation_failure(

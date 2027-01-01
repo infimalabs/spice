@@ -282,6 +282,11 @@ owns each rule summarized here.
   [The pass cycle](invariants/identity.md#work-a-design-schedules-each-pass-from-input-after-its-last-pass)
   governs readiness on every pass, including the first. Charges survive pass
   boundaries and are evaluated against the current questions.
+  An admitted edit to the Design statement or an offered candidate revision,
+  including an actual change to its ordered images, retires the undecided
+  proposal. The Design returns to research readiness under its current
+  questions. Room observations, edits elsewhere, and unchanged saves leave the
+  offer in place. A decision already recorded keeps its effect.
   A Design waits for its accepted nested Designs and the execution its Plans
   release, including adopted work. The wait follows the immediate Plan and
   Design even if older preparation names an outer controller.

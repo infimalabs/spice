@@ -455,13 +455,13 @@ impl Indexes {
                     .fact
                     .read::<journal::crossing::body::TaskRoundCompleted>()
                 && completed.phase == journal::crossing::Phase::Design
-                && completed
-                    .proposal
-                    .as_ref()
-                    .is_none_or(|proposal| proposal.approval.is_none())
-                && let Some(proposal) = read.normalized_design_proposal(row.seq)?
             {
-                cycles.normalize_proposal(&completed.task, row.seq, proposal);
+                if let Some(proposal) = read.normalized_design_proposal(row.seq)? {
+                    cycles.normalize_proposal(&completed.task, row.seq, proposal);
+                }
+                if let Some(at) = read.recovered_proposal_retirement(row.seq)? {
+                    cycles.retire_proposal(&completed.task, row.seq, at);
+                }
             }
         }
         match kind {

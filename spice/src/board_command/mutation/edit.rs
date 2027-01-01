@@ -63,6 +63,15 @@ pub(in crate::board_command) fn task_edit(
             Ok(prepared) => prepared,
             Err(outcome) => return outcome,
         };
+    if statement == *entry.statement()
+        && publication.route.is_none()
+        && publication.requirement_change.lease().is_none()
+    {
+        if !related.is_empty() {
+            return publish_relations(bus, command, edit, entry, related, &snapshot);
+        }
+        return unchanged(bus, command, entry, "task::edit-unchanged");
+    }
     publish_correction(
         bus,
         command,
@@ -71,6 +80,22 @@ pub(in crate::board_command) fn task_edit(
         publication,
         related,
         &snapshot,
+    )
+}
+
+pub(super) fn unchanged(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    entry: &Entry,
+    reason: &'static str,
+) -> Outcome<CommandAnswer> {
+    if let Err(outcome) = read_guard::check_witnesses(bus, command.expected().to_vec()) {
+        return outcome;
+    }
+    refusal(
+        reason,
+        Some(entry.handle().to_string()),
+        "the supplied change already matches the task",
     )
 }
 
@@ -346,7 +371,8 @@ fn corrected_statement(
         .flow
         .as_deref()
         .map(|flow| corrected_flow(entry, flow))
-        .transpose()?;
+        .transpose()?
+        .filter(|flow| *flow != entry.workflow().flow);
     let mut statement = entry.statement().clone();
     if let Some(title) = &edit.title {
         statement.title = title.clone();

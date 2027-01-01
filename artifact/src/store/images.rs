@@ -29,21 +29,26 @@ impl Store {
         &self,
         request: ReplaceImagesRequest<'_>,
     ) -> Result<(Vec<Artifact>, ArtifactBudget), Error> {
-        self.replace_images_with_hook(request, || Ok(()))
+        self.replace_images_inner(request, None)
     }
 
-    pub(super) fn replace_images_with_hook<F>(
+    pub fn replace_images_publishing(
         &self,
         request: ReplaceImagesRequest<'_>,
-        before_manifest: F,
-    ) -> Result<(Vec<Artifact>, ArtifactBudget), Error>
-    where
-        F: FnOnce() -> Result<(), Error>,
-    {
+        publication: ImagePublication<'_>,
+    ) -> Result<(Vec<Artifact>, ArtifactBudget), Error> {
+        self.replace_images_inner(request, Some(publication))
+    }
+
+    fn replace_images_inner(
+        &self,
+        request: ReplaceImagesRequest<'_>,
+        publication: Option<ImagePublication<'_>>,
+    ) -> Result<(Vec<Artifact>, ArtifactBudget), Error> {
         let _possession = self.acquire()?;
         let task_dir = self.task_dir(request.task);
         create_private_directories(&task_dir)?;
-        let current = read_manifest(&task_dir, request.task)?;
+        let current = self.read_for_write(&task_dir, request.task)?;
         validate_manifest(&task_dir, request.task, &current, true)?;
         if !image_artifacts(&current)
             .map(|artifact| &artifact.id)
@@ -54,19 +59,24 @@ impl Store {
                 "the saved images changed; refresh the Draft before replacing them",
             ));
         }
-        if let Some(images) = unchanged_images(&task_dir, &current, request.images) {
+        if let Some(images) = unchanged_images(&current, request.images) {
             return Ok((images, ArtifactBudget::of(current.artifacts.len())));
         }
         refuse_cited_images(request.task, &current, request.cited)?;
+        let publication = self.image_authority(true, publication)?;
         let (replacement, images) = replacement_manifest(&task_dir, &current, &request)?;
-        publish_replacement(
-            &task_dir,
-            &replacement,
-            &images,
-            request.images,
-            before_manifest,
-        )?;
-        reclaim_removed_images(&task_dir, &current, &replacement);
+        let staged = stage_replacement(&task_dir, &images, request.images)?;
+        let recoverable = publication.is_some();
+        match self.publish_change(&task_dir, &replacement, publication) {
+            Ok(true) => reclaim_removed_images(&task_dir, &current, &replacement),
+            Ok(false) => {}
+            Err(error) => {
+                if !recoverable {
+                    cleanup_objects(&task_dir, &staged);
+                }
+                return Err(error);
+            }
+        }
         Ok((images, ArtifactBudget::of(replacement.artifacts.len())))
     }
 }
@@ -78,11 +88,7 @@ fn image_artifacts(manifest: &Manifest) -> impl Iterator<Item = &Artifact> {
         .filter(|artifact| artifact.media_type.is_image())
 }
 
-fn unchanged_images(
-    task_dir: &Path,
-    current: &Manifest,
-    requested: &[ImageBytes<'_>],
-) -> Option<Vec<Artifact>> {
+fn unchanged_images(current: &Manifest, requested: &[ImageBytes<'_>]) -> Option<Vec<Artifact>> {
     if image_artifacts(current).count() != requested.len() {
         return None;
     }
@@ -91,12 +97,7 @@ fn unchanged_images(
         .all(|(artifact, image)| {
             artifact.name == artifact_name(image.name)
                 && artifact.media_type.as_str() == image.media_type
-                && read_cited(
-                    &payload_path(task_dir, &artifact.digest),
-                    &artifact.id,
-                    "payload",
-                )
-                .is_ok_and(|bytes| bytes == image.bytes)
+                && artifact.digest == Digest::compute(Domain::TaskArtifactPayload, image.bytes)
         })
         .then(|| image_artifacts(current).cloned().collect())
 }
@@ -199,16 +200,11 @@ fn replacement_artifact(
     })
 }
 
-fn publish_replacement<F>(
+fn stage_replacement(
     task_dir: &Path,
-    replacement: &Manifest,
     images: &[Artifact],
     requested: &[ImageBytes<'_>],
-    before_manifest: F,
-) -> Result<(), Error>
-where
-    F: FnOnce() -> Result<(), Error>,
-{
+) -> Result<Vec<Digest>, Error> {
     let mut staged = Vec::new();
     for (artifact, image) in images.iter().zip(requested) {
         let object = object_dir(task_dir, &artifact.digest);
@@ -230,11 +226,7 @@ where
             return Err(error);
         }
     }
-    if let Err(error) = before_manifest().and_then(|()| publish_manifest(task_dir, replacement)) {
-        cleanup_objects(task_dir, &staged);
-        return Err(error);
-    }
-    Ok(())
+    Ok(staged)
 }
 
 fn reclaim_removed_images(task_dir: &Path, current: &Manifest, replacement: &Manifest) {
