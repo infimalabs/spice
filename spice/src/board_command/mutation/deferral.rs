@@ -97,20 +97,35 @@ struct DeferralTransition {
 }
 
 fn deferral_transition(
+    bus: &Bus,
     entry: &Entry,
     command: &wire::AdmittedCommand,
-    task: &TaskHandle,
-    deferral: Option<Instant>,
+    request: &DeferralRequest<'_>,
 ) -> Result<DeferralTransition, Outcome<CommandAnswer>> {
     // Settled work never becomes workable again.
     if !entry.workflow().status.is_pending() {
         return Err(refusal(
             "task::settled",
-            Some(task.to_string()),
+            Some(request.task.to_string()),
             "defer or wake only pending work",
         ));
     }
+    let deferral = request.deferral;
     let releases_claim = deferral.is_some() && entry.claim_of(command.actor()).is_some();
+    let may_stop =
+        request.stop.is_some() && entry.is_held() && stops_holder(entry, deferral, releases_claim);
+    if entry.workflow().deferral == deferral
+        && !request.claim_requested
+        && !releases_claim
+        && !may_stop
+    {
+        return Err(edit::unchanged(
+            bus,
+            command,
+            entry,
+            "task::deferral-unchanged",
+        ));
+    }
     let mut workflow = entry.workflow().clone();
     workflow.deferral = deferral;
     let post = if deferral.is_none() {
@@ -276,7 +291,7 @@ fn change_deferral<B: serde::Serialize + Clone>(
         workflow,
         post,
         releases_claim,
-    } = match deferral_transition(entry, command, task, deferral) {
+    } = match deferral_transition(bus, entry, command, &request) {
         Ok(transition) => transition,
         Err(outcome) => return (outcome, None),
     };
