@@ -13,6 +13,7 @@ members = [
     "door",
     "gate",
     "journal",
+    "kens",
     "lane",
     "listen",
     "proof",
