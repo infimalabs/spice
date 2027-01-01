@@ -463,7 +463,7 @@ async fn one_socket_starts_lane_history_reads_concurrently() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn history_reads_hold_their_slot_until_the_scan_returns() {
-    let limits = super::super::history::HistoryLimits::with(1, 2);
+    let limits = super::super::history::HistoryLimits::pinned_for_test(1, 2);
     let first = limits.admit().expect("first request is admitted");
     let second = limits.admit().expect("second request is admitted");
     assert!(

@@ -218,13 +218,12 @@ impl Source {
         }
     }
 
-    /// Capture configuration only for an admitted connection probe.
-    pub(crate) fn pong(&self, request: &StreamRequest) -> Result<StreamFrame, Failure> {
-        request.admit(self.epoch).map_err(Failure::admission)?;
+    /// Capture configuration after the surface has admitted the connection probe.
+    pub(crate) fn capture_pong(&self, id: wire::CanonicalUuid) -> Result<StreamFrame, Failure> {
         let config_revision = (self.config_revision.capture)().map_err(Failure::Fault)?;
         Ok(StreamFrame::Pong {
             v: WireVersion::CURRENT,
-            id: request.id(),
+            id,
             epoch: self.epoch,
             config_revision,
         })

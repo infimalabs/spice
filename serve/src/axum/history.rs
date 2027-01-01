@@ -1,75 +1,237 @@
-//! Resident-wide bounds on durable history reads.
+//! Resident-wide admission for durable history scans.
 //!
-//! Every socket's history requests cross one surface. At most
-//! [`HISTORY_READS`] scans run at once and the rest wait their turn in arrival
-//! order, so a second app queues behind the first rather than multiplying
-//! the work in flight. At most [`HISTORY_DEMAND`] requests are admitted and
-//! unanswered at all; a client pages one cursor per lane at a time, so only a
-//! surface saturated far beyond any team's lanes refuses one.
+//! A policy changes only the number of scans that can start next. Demand and
+//! the FIFO belong to this surface; a started scan owns its slot until it exits.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::future::poll_fn;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+mod policy;
 
-/// Blocking history scans the surface runs at once across every socket.
-const HISTORY_READS: usize = 4;
-/// History requests admitted and not yet answered across every socket.
+use policy::Adaptive;
+pub use policy::{HistoryPolicy, HistoryWidth};
+
 const HISTORY_DEMAND: usize = 256;
+
+/// Select history policy without replacing the live queue or interrupting scans.
+#[derive(Clone, Debug)]
+pub struct HistoryPolicyControl(Arc<Scheduler>);
+
+impl HistoryPolicyControl {
+    /// Apply a policy to future starts. A pin stops collecting pressure samples.
+    pub fn set(&self, policy: HistoryPolicy) {
+        self.0.change(|state| {
+            match policy {
+                HistoryPolicy::Adaptive if state.adaptive.is_none() => {
+                    state.epoch = state.epoch.checked_add(1).expect("history policy epoch");
+                    state.adaptive = Some(Adaptive::new(state.epoch));
+                    self.0.observing.store(true, Ordering::Release);
+                }
+                HistoryPolicy::Adaptive => {}
+                HistoryPolicy::Pinned(target) => {
+                    self.0.observing.store(false, Ordering::Release);
+                    state.adaptive = None;
+                    state.target = target;
+                }
+            }
+            ((), state.wake_front())
+        });
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct HistoryLimits {
-    reads: Arc<Semaphore>,
-    demand: Arc<Semaphore>,
+    scheduler: Arc<Scheduler>,
 }
 
 impl HistoryLimits {
     pub(super) fn new() -> Self {
-        Self::with(HISTORY_READS, HISTORY_DEMAND)
+        Self::with(HistoryPolicy::Adaptive, HISTORY_DEMAND)
     }
 
-    pub(super) fn with(reads: usize, demand: usize) -> Self {
+    fn with(policy: HistoryPolicy, demand_limit: usize) -> Self {
+        let control = HistoryPolicyControl(Arc::new(Scheduler {
+            demand_limit,
+            observing: AtomicBool::new(false),
+            state: Mutex::new(State {
+                demand: 0,
+                running: 0,
+                tickets: 0,
+                epoch: 0,
+                target: HistoryWidth::MAX,
+                adaptive: None,
+                waiting: VecDeque::new(),
+            }),
+        }));
+        control.set(policy);
         Self {
-            reads: Arc::new(Semaphore::new(reads)),
-            demand: Arc::new(Semaphore::new(demand)),
+            scheduler: control.0,
         }
     }
 
-    /// Admit one request's demand, or `None` while the surface is saturated.
+    pub(super) fn policy_control(&self) -> HistoryPolicyControl {
+        HistoryPolicyControl(Arc::clone(&self.scheduler))
+    }
+
+    /// Admit one request's demand, or refuse if outstanding demand is full.
     pub(super) fn admit(&self) -> Option<HistoryDemand> {
-        let demand = Arc::clone(&self.demand).try_acquire_owned().ok()?;
-        Some(HistoryDemand {
-            reads: Arc::clone(&self.reads),
-            _demand: demand,
+        let scheduler = &self.scheduler;
+        scheduler.change(|state| {
+            if state.demand == scheduler.demand_limit {
+                return (None, None);
+            }
+            state.demand += 1;
+            state.tickets = state.tickets.checked_add(1).expect("history ticket");
+            let ticket = state.tickets;
+            state.waiting.push_back(Waiter {
+                ticket,
+                waker: None,
+            });
+            let wake = state.wake_front();
+            (
+                Some(HistoryDemand {
+                    scheduler: Arc::clone(scheduler),
+                    waiting: Some(ticket),
+                }),
+                wake,
+            )
         })
     }
 
-    /// Scan slots no running read holds.
+    /// Observe an admitted foreground operation for exactly its work lifetime.
+    pub(super) fn foreground(&self) -> Option<Foreground> {
+        let scheduler = &self.scheduler;
+        if !scheduler.observing.load(Ordering::Acquire) {
+            return None;
+        }
+        scheduler.change(|state| {
+            let Some(adaptive) = &mut state.adaptive else {
+                return (None, None);
+            };
+            let epoch = adaptive.enter();
+            (
+                Some(Foreground {
+                    scheduler: Arc::clone(scheduler),
+                    epoch,
+                }),
+                state.wake_front(),
+            )
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn pinned_for_test(reads: usize, demand: usize) -> Self {
+        Self::with(
+            HistoryPolicy::Pinned(HistoryWidth::new(reads).expect("legal fixture target")),
+            demand,
+        )
+    }
+
     #[cfg(test)]
     pub(super) fn idle_reads(&self) -> usize {
-        self.reads.available_permits()
+        let state = self.scheduler.state.lock().expect("history scheduler lock");
+        state.target.get().saturating_sub(state.running)
     }
 }
 
-/// One admitted request's claim on the surface's history capacity.
+#[derive(Debug)]
+struct Scheduler {
+    demand_limit: usize,
+    observing: AtomicBool,
+    state: Mutex<State>,
+}
+
+impl Scheduler {
+    fn change<T>(&self, change: impl FnOnce(&mut State) -> (T, Option<Waker>)) -> T {
+        let (result, wake) = change(&mut self.state.lock().expect("history scheduler lock"));
+        if let Some(wake) = wake {
+            wake.wake();
+        }
+        result
+    }
+}
+
+#[derive(Debug)]
+struct State {
+    demand: usize,
+    running: usize,
+    tickets: u64,
+    epoch: u64,
+    target: HistoryWidth,
+    adaptive: Option<Adaptive>,
+    waiting: VecDeque<Waiter>,
+}
+
+impl State {
+    fn wake_front(&mut self) -> Option<Waker> {
+        let front = self.waiting.front_mut()?;
+        if let Some(adaptive) = &mut self.adaptive {
+            self.target = adaptive.target(self.target);
+        }
+        if self.running < self.target.get() {
+            front.waker.take()
+        } else {
+            None
+        }
+    }
+
+    fn start(&mut self, ticket: u64, context: &Context<'_>) -> (Poll<()>, Option<Waker>) {
+        if self.running < self.target.get()
+            && self
+                .waiting
+                .front()
+                .is_some_and(|waiter| waiter.ticket == ticket)
+        {
+            self.waiting.pop_front();
+            self.running += 1;
+            // No observation changed; give another admitted waiter its turn.
+            let wake = (self.running < self.target.get())
+                .then(|| self.waiting.front_mut()?.waker.take())
+                .flatten();
+            return (Poll::Ready(()), wake);
+        }
+        let waiter = self
+            .waiting
+            .iter_mut()
+            .find(|waiter| waiter.ticket == ticket)
+            .expect("a pending request owns its FIFO position");
+        if let Some(waker) = &mut waiter.waker {
+            waker.clone_from(context.waker());
+        } else {
+            waiter.waker = Some(context.waker().clone());
+        }
+        (Poll::Pending, None)
+    }
+}
+
+#[derive(Debug)]
+struct Waiter {
+    ticket: u64,
+    waker: Option<Waker>,
+}
+
+/// One admitted request, which holds demand even while waiting for a slot.
 pub(super) struct HistoryDemand {
-    reads: Arc<Semaphore>,
-    _demand: OwnedSemaphorePermit,
+    scheduler: Arc<Scheduler>,
+    waiting: Option<u64>,
 }
 
 impl HistoryDemand {
-    /// Run `read` on the blocking pool once a read slot frees.
-    ///
-    /// The slot moves into the blocking closure. Dropping this future, as a
-    /// closing socket does, cannot stop a scan already running, so the slot
-    /// frees only when the scan itself returns.
+    async fn start(&mut self) -> ScanSlot {
+        let ticket = self.waiting.expect("the request has not started");
+        poll_fn(|context| self.scheduler.change(|state| state.start(ticket, context))).await;
+        self.waiting = None;
+        ScanSlot(Arc::clone(&self.scheduler))
+    }
+
     pub(super) async fn run<T: Send + 'static>(
-        self,
+        mut self,
         read: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, String> {
-        let slot = Arc::clone(&self.reads)
-            .acquire_owned()
-            .await
-            .map_err(|error| error.to_string())?;
+        let slot = self.start().await;
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
             read()
@@ -78,3 +240,56 @@ impl HistoryDemand {
         .map_err(|error| error.to_string())
     }
 }
+
+impl Drop for HistoryDemand {
+    fn drop(&mut self) {
+        self.scheduler.change(|state| {
+            state.demand -= 1;
+            let wake = self.waiting.and_then(|ticket| {
+                let index = state
+                    .waiting
+                    .iter()
+                    .position(|waiter| waiter.ticket == ticket)
+                    .expect("an unstarted request still owns its queue position");
+                state.waiting.remove(index);
+                if index == 0 { state.wake_front() } else { None }
+            });
+            ((), wake)
+        });
+    }
+}
+
+struct ScanSlot(Arc<Scheduler>);
+
+impl Drop for ScanSlot {
+    fn drop(&mut self) {
+        self.0.change(|state| {
+            state.running -= 1;
+            ((), state.wake_front())
+        });
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Foreground {
+    scheduler: Arc<Scheduler>,
+    epoch: u64,
+}
+
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        self.scheduler.change(|state| {
+            let Some(adaptive) = &mut state.adaptive else {
+                return ((), None);
+            };
+            if adaptive.leave(self.epoch) {
+                ((), state.wake_front())
+            } else {
+                ((), None)
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;
