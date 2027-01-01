@@ -102,7 +102,6 @@ async fn settle(
             command,
             epoch,
         } => {
-            lifecycle.finish_external_launch(lane);
             let outcome = command_surface.complete_command_launch(
                 seats,
                 request.command(),
@@ -113,6 +112,7 @@ async fn settle(
                 Outcome::Reply(reply) => Some(reply.position),
                 Outcome::Refusal(_) | Outcome::Fault(_) => None,
             };
+            lifecycle.finish_external_launch(lane, position.is_some(), diagnostic);
             let witness = lifecycle_released
                 .then(|| lifecycle::ReconciliationWitness::new(command, epoch, position));
             control_dispatch::complete_response(*request, outcome).await;

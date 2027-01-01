@@ -119,9 +119,9 @@ pub(super) fn project_retained_targets<'a>(
     projection: &'a Projection,
     paths: &RuntimePaths,
     now: Instant,
-) -> CommandResult<Vec<Target<'a>>> {
+) -> CommandResult<(Vec<Target<'a>>, bool)> {
     let Some(residency) = snapshot.residency() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let appliance = spice::version::running().map_err(Outcome::Fault)?;
     let environment = snapshot
@@ -130,12 +130,18 @@ pub(super) fn project_retained_targets<'a>(
     let selection = projection.selection();
     let satisfied = selection.resolved();
     let mut targets = Vec::new();
+    let mut executing = false;
     for row in &residency.body().lanes {
         let Some(occupant) = row.occupant else {
             continue;
         };
-        let Some(owner) = super::super::supervisor::idle_claim(paths, row.lane, occupant)? else {
-            continue;
+        let owner = match super::super::supervisor::occupant_activity(paths, row.lane, occupant)? {
+            super::super::supervisor::OccupantActivity::Running => {
+                executing = true;
+                continue;
+            }
+            super::super::supervisor::OccupantActivity::Idle(owner) => owner,
+            super::super::supervisor::OccupantActivity::Inactive => continue,
         };
         let Some(heads) = snapshot.task_heads(owner.task()) else {
             super::super::supervisor::command::claim_activation(paths, row.lane, owner, false);
@@ -176,7 +182,7 @@ pub(super) fn project_retained_targets<'a>(
             park: parked.then_some(wire::body::LanePark::Authority),
         });
     }
-    Ok(targets)
+    Ok((targets, executing))
 }
 
 /// The held-claim trigger, and whether the held work is parked on authority no

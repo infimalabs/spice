@@ -482,7 +482,7 @@ fn the_compaction_threshold_rides_an_overlay_the_lane_must_have_written() {
     assert_eq!(
         omp::config_overlay(170_000, false),
         format!(
-            "compaction:\n  thresholdTokens: 170000\nlsp:\n  enabled: false\neval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\n  crossInstance: false\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\ntools:\n  intentTracing: true\n{PUBLISHING_GATES}"
+            "compaction:\n  thresholdTokens: 170000\nlsp:\n  enabled: false\neval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\n  crossInstance: false\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\ntools:\n  intentTracing: true\n{POWER_POLICY}{PUBLISHING_GATES}"
         )
     );
 
@@ -495,6 +495,12 @@ fn the_compaction_threshold_rides_an_overlay_the_lane_must_have_written() {
         }
     );
 }
+
+const POWER_POLICY: &str = if cfg!(target_os = "macos") {
+    "power:\n  sleepPrevention: \"off\"\n"
+} else {
+    ""
+};
 
 /// The publishing gates omp 18 reads from a `--config` overlay: they outrank a
 /// global config that turns each feature on, and each deny holds under yolo
@@ -522,7 +528,7 @@ fn the_language_server_disposition_names_the_tool_and_keeps_its_servers_in_the_l
     assert_eq!(
         omp::config_overlay(170_000, true),
         format!(
-            "compaction:\n  thresholdTokens: 170000\nlsp:\n  enabled: true\n  shared: false\neval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\n  crossInstance: false\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\ntools:\n  intentTracing: true\n{PUBLISHING_GATES}"
+            "compaction:\n  thresholdTokens: 170000\nlsp:\n  enabled: true\n  shared: false\neval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\n  crossInstance: false\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\ntools:\n  intentTracing: true\n{POWER_POLICY}{PUBLISHING_GATES}"
         )
     );
 

@@ -40,11 +40,15 @@ mod line_arms;
 mod loose;
 mod materialization;
 mod parks;
+mod power;
 use crate::board_command::RetainedMatch;
 use availability::{BoardView, ready_instant, selected_ready};
 use materialization::Projection;
 pub(super) mod generation_notices;
 mod review_feedback;
+mod schedule;
+#[cfg(test)]
+use schedule::{dispatchable, resolve};
 mod targets;
 pub(in crate::resident) use launch::PendingLaunch;
 use launch::{Launching, begin_work, pending_launch, unlaunched_claim};
@@ -167,6 +171,9 @@ pub(super) struct Runtime {
     backoff: Backoff,
     holds: Holds,
     launching: BTreeSet<CanonicalUuid>,
+    power: power::Power,
+    /// Last projected execution and admitted work, excluding in-flight launches.
+    active_work: bool,
     /// The remote Git step an automatic claim consumes or defers.
     remote: crate::board_command::RemoteSteps,
     /// Finished claim steps awaiting their lane's next attempt.
@@ -300,6 +307,8 @@ impl Runtime {
         Self {
             backoff: Backoff::default(),
             launching: BTreeSet::new(),
+            power: power::Power::default(),
+            active_work: false,
             remote: crate::board_command::RemoteSteps::default(),
             finished: BTreeMap::new(),
             holds: Holds::new(config.deaths()),
@@ -396,7 +405,8 @@ impl Runtime {
         )?;
         self.loose
             .project(&mut targets, &snapshot, &config.ambient, diagnostic);
-        let retained = project_retained_targets(&snapshot, &self.projection, paths, now)?;
+        let (retained, executing) =
+            project_retained_targets(&snapshot, &self.projection, paths, now)?;
         let retained_lanes = retained
             .iter()
             .map(|target| target.lane)
@@ -415,21 +425,16 @@ impl Runtime {
             .iter()
             .map(|target| (target.lane, target.park))
             .collect::<BTreeMap<_, _>>();
-        let task = match resolve(&targets, &self.backoff, now) {
-            Resolution::Idle => None,
-            Resolution::Wait { lane, deadline, .. } => {
-                // A wait is unchanged process-local scheduler state, not a
-                // lifecycle event. Durable commits can reconcile the same
-                // deadline thousands of times while a transcript is active;
-                // the timer runtime already coalesces that identical arm.
-                Some(WakeDeadline {
-                    lane,
-                    at: deadline,
-                    kind: WakeKind::Task,
-                })
-            }
-            Resolution::Attempt { trigger, lane } => {
-                let result = self.attempt(
+        let resolution = schedule::resolve(&targets, &self.backoff, now);
+        let other_work =
+            executing || schedule::other_dispatches(resolution, &targets, &self.backoff, now);
+        drop(targets);
+        let task = self.dispatch(
+            resolution,
+            other_work,
+            diagnostic,
+            |runtime, trigger, lane, diagnostic| {
+                let attempt = runtime.attempt(
                     (trigger, lane),
                     retained_lanes.contains(&lane),
                     resident,
@@ -437,9 +442,9 @@ impl Runtime {
                     &snapshot,
                     diagnostic,
                 );
-                self.settle_attempt(now, trigger, lane, result, launches, diagnostic)?
-            }
-        };
+                runtime.settle_attempt(now, trigger, lane, attempt, launches, diagnostic)
+            },
+        )?;
         self.reconcile_job_parks(paths, &snapshot, now, &mut parks);
         self.journal_parks(bus, epoch, &snapshot, &parks, diagnostic);
         line_arms::report(self, paths, &snapshot, &armed_lines);
@@ -449,6 +454,42 @@ impl Runtime {
             kind: WakeKind::Hold,
         });
         Ok(earliest(task, hold))
+    }
+
+    fn dispatch(
+        &mut self,
+        resolution: Resolution,
+        other_work: bool,
+        diagnostic: &mut dyn std::io::Write,
+        attempt: impl FnOnce(
+            &mut Self,
+            Trigger,
+            CanonicalUuid,
+            &mut dyn std::io::Write,
+        ) -> CommandResult<Option<WakeDeadline>>,
+    ) -> CommandResult<Option<WakeDeadline>> {
+        self.active_work = other_work;
+        match resolution {
+            Resolution::Attempt { trigger, lane } => {
+                self.power.reconcile(true, diagnostic);
+                let settled = attempt(self, trigger, lane, diagnostic);
+                if !self.active_work && self.launching.is_empty() {
+                    self.power.reconcile(false, diagnostic);
+                }
+                settled
+            }
+            resolution => {
+                self.reconcile_power(diagnostic);
+                Ok(match resolution {
+                    Resolution::Wait { lane, deadline, .. } => Some(WakeDeadline {
+                        lane,
+                        at: deadline,
+                        kind: WakeKind::Task,
+                    }),
+                    _ => None,
+                })
+            }
+        }
     }
 
     fn settle_attempt(
@@ -465,6 +506,7 @@ impl Runtime {
         }
         match result {
             Ok(Attempted::Started) => {
+                self.active_work = true;
                 self.backoff.release(lane);
                 self.faults.recovered(lane);
                 let _ = writeln!(
@@ -565,12 +607,38 @@ impl Runtime {
         self.launching.contains(&lane)
     }
 
-    pub(super) fn begin_external_launch(&mut self, lane: CanonicalUuid) {
+    pub(super) fn begin_external_launch(
+        &mut self,
+        lane: CanonicalUuid,
+        diagnostic: &mut dyn std::io::Write,
+    ) {
         self.launching.insert(lane);
+        self.power.reconcile(true, diagnostic);
     }
 
-    pub(super) fn finish_external_launch(&mut self, lane: CanonicalUuid) {
+    pub(super) async fn wait_power_idle(&self) {
+        self.power.wait_idle().await;
+    }
+
+    pub(super) fn release_power(&mut self, diagnostic: &mut dyn std::io::Write) {
+        self.power.release(diagnostic);
+    }
+
+    pub(super) fn finish_external_launch(
+        &mut self,
+        lane: CanonicalUuid,
+        started: bool,
+        diagnostic: &mut dyn std::io::Write,
+    ) {
         self.launching.remove(&lane);
+        // A committed launch hands power off to its next activity sweep.
+        self.active_work |= started;
+        self.reconcile_power(diagnostic);
+    }
+
+    fn reconcile_power(&mut self, diagnostic: &mut dyn std::io::Write) {
+        self.power
+            .reconcile(self.active_work || !self.launching.is_empty(), diagnostic);
     }
 
     fn attempt(
@@ -715,7 +783,9 @@ impl Runtime {
                     "a retained continuation target has no occupant",
                 )
             })?;
-        let Some(owner) = supervisor::idle_claim(paths, lane, occupant)? else {
+        let supervisor::OccupantActivity::Idle(owner) =
+            supervisor::occupant_activity(paths, lane, occupant)?
+        else {
             return Ok(Attempted::Retry("lifecycle::retained-seat-unavailable"));
         };
         let actor = Actor::Lane(lane);
@@ -926,98 +996,6 @@ fn drain_from_selected(
     }
 }
 
-/// Wake the highest-precedence due trigger. Among lanes due for the same
-/// trigger, a lane whose work is ordinary wakes before one whose work is its
-/// own last resort, so an idle peer takes a review before its author does;
-/// lanes due for the same work trigger then rank by how well each lane's
-/// retained work matches its selected task, a scored lane above an unscored
-/// one, then by their newest durable claim, and lane id breaks exact ties.
-/// The same rank settles which lane a wait names.
-fn resolve(targets: &[Target], backoff: &Backoff, now: Instant) -> Resolution {
-    let mut candidates = Vec::new();
-    for target in targets {
-        let (trigger, available) = if target.pending_inbox {
-            (Trigger::PendingInbox, Available::Ready)
-        } else if target.held_claim != Available::None {
-            (Trigger::HeldClaim, target.held_claim)
-        } else if target.design_decision {
-            (Trigger::DesignDecision, Available::Ready)
-        } else if target.loose_worktree {
-            (Trigger::LooseWorktree, Available::Ready)
-        } else {
-            (Trigger::DrainQueue, target.drain_queue)
-        };
-        let eligible_at = match available {
-            Available::None => continue,
-            Available::At(deadline) if deadline > now => deadline,
-            Available::At(_) | Available::Ready => now,
-        };
-        let Some(due) = backoff.due(target.lane, trigger, eligible_at) else {
-            continue;
-        };
-        candidates.push((trigger, target, due));
-    }
-    for trigger in [
-        Trigger::PendingInbox,
-        Trigger::HeldClaim,
-        Trigger::DesignDecision,
-        Trigger::LooseWorktree,
-        Trigger::DrainQueue,
-    ] {
-        if let Some((_, target, _)) = candidates
-            .iter()
-            .filter(|(candidate, _, due)| *candidate == trigger && *due <= now)
-            .min_by(|(_, left, _), (_, right, _)| wake_rank((trigger, left), (trigger, right)))
-        {
-            return Resolution::Attempt {
-                trigger,
-                lane: target.lane,
-            };
-        }
-    }
-    candidates
-        .into_iter()
-        .min_by(
-            |(left_trigger, left, left_due), (right_trigger, right, right_due)| {
-                left_due
-                    .cmp(right_due)
-                    .then_with(|| wake_rank((*left_trigger, left), (*right_trigger, right)))
-                    .then_with(|| (*left_trigger as u8).cmp(&(*right_trigger as u8)))
-            },
-        )
-        .map_or(Resolution::Idle, |(trigger, target, deadline)| {
-            Resolution::Wait {
-                trigger,
-                lane: target.lane,
-                deadline,
-            }
-        })
-}
-
-/// Which of two due lanes wakes first: ordinary work before a lane's own last
-/// resort, then the higher match when both are due for the same work trigger,
-/// then the newest durable claim, then lane id. Inbox and held-claim wakes
-/// carry no match, so they rank by claim recency alone.
-fn wake_rank(
-    (left_trigger, left): (Trigger, &Target),
-    (right_trigger, right): (Trigger, &Target),
-) -> std::cmp::Ordering {
-    let work = |trigger| trigger == Trigger::DrainQueue;
-    let last_resort = |trigger, target: &Target| work(trigger) && target.last_resort;
-    let matched = if left_trigger == right_trigger && work(left_trigger) {
-        // Cosines are never negative, so an unscored lane ranks below all.
-        let score = |target: &Target| target.matched.unwrap_or(f64::NEG_INFINITY);
-        score(right).total_cmp(&score(left))
-    } else {
-        std::cmp::Ordering::Equal
-    };
-    last_resort(left_trigger, left)
-        .cmp(&last_resort(right_trigger, right))
-        .then(matched)
-        // Reversed, `None` sorts last: a lane that never claimed is the coldest.
-        .then_with(|| right.last_claim.cmp(&left.last_claim))
-        .then_with(|| left.lane.cmp(&right.lane))
-}
 fn after(at: Instant, seconds: i64) -> CommandResult<Instant> {
     let at = at
         .get()
@@ -1123,6 +1101,7 @@ mod tests {
                 deadline: instant(12),
             }
         );
+        assert!(dispatchable(&[row], &Backoff::default(), instant(10)));
         assert!(matches!(
             resolve(&[row], &Backoff::default(), instant(12)),
             Resolution::Attempt { .. }
@@ -1368,6 +1347,9 @@ mod tests {
             timed: BTreeMap::from([(lane(1), instant(30))]),
             ..Backoff::default()
         };
+        assert!(!dispatchable(&[retrying], &backoff, instant(10)));
+        assert!(dispatchable(&[retrying], &backoff, instant(30)));
+        assert!(dispatchable(&[retrying, sibling], &backoff, instant(10)));
         assert_eq!(
             resolve(&[retrying, sibling], &backoff, instant(10)),
             Resolution::Attempt {
@@ -1386,8 +1368,10 @@ mod tests {
             ..Backoff::default()
         };
         assert_eq!(resolve(&[row], &backoff, instant(10)), Resolution::Idle,);
+        assert!(!dispatchable(&[row], &backoff, instant(10)));
 
         row.held_claim = Available::Ready;
+        assert!(dispatchable(&[row], &backoff, instant(10)));
         assert_eq!(
             resolve(&[row], &backoff, instant(10)),
             Resolution::Attempt {
