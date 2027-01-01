@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use bus::{BusReadError, BusReader, ReplayTurn};
 use journal::FactReadBudget;
+use kens::contention::Evidence as Wait;
 use kens::decision::{Decision, HoldReason, Sample, Tracker, Transition, Unsettled};
 use kens::evidence::{Criterion, Evidence};
 use wire::Seq;
@@ -81,12 +82,10 @@ enum Quantum {
 }
 
 impl Quantum {
-    fn narrower(self, turn: ReplayTurn) -> Self {
+    fn narrower(self, elapsed: Duration, wait: Duration) -> Self {
         // A long, directly attributed wait need not spend another turn at
         // half size. A moderate wait only buys one step.
-        if turn.foreground_wait
-            >= (SIGNIFICANT_WAIT * HEAVY_WAIT_SHARE).max(turn.service / HEAVY_WAIT_SHARE)
-        {
+        if wait >= (SIGNIFICANT_WAIT * HEAVY_WAIT_SHARE).max(elapsed / HEAVY_WAIT_SHARE) {
             return Self::Short;
         }
         match self {
@@ -134,26 +133,36 @@ impl Replay {
         completed_pages: u64,
         turn: Option<ReplayTurn>,
     ) -> FactReadBudget {
-        let Some(turn) = turn else {
-            self.quiet_turns = 0;
-            return self.quantum.budget();
-        };
-        let (target, observed, needed, quiet_turns) = if turn.foreground_wait.is_zero() {
-            let quiet_turns = self.quiet_turns.saturating_add(1);
-            (
-                self.quantum.wider(),
-                quiet_turns.into(),
-                QUIET_TURNS.into(),
-                quiet_turns,
-            )
-        } else {
-            self.quiet_turns = 0;
-            (
-                self.quantum.narrower(turn),
-                turn.foreground_wait.as_nanos(),
-                SIGNIFICANT_WAIT.max(turn.service / WAIT_SHARE).as_nanos(),
+        let (target, observed, needed, quiet_turns) = match turn {
+            Some(ReplayTurn {
+                evidence: Wait::Quiet,
+                ..
+            }) => {
+                let quiet_turns = self.quiet_turns.saturating_add(1);
+                (
+                    self.quantum.wider(),
+                    quiet_turns.into(),
+                    QUIET_TURNS.into(),
+                    quiet_turns,
+                )
+            }
+            Some(ReplayTurn {
+                elapsed,
+                evidence: Wait::Contended(wait),
+            }) => (
+                self.quantum.narrower(elapsed, wait),
+                wait.as_nanos(),
+                SIGNIFICANT_WAIT.max(elapsed / WAIT_SHARE).as_nanos(),
                 0,
-            )
+            ),
+            None
+            | Some(ReplayTurn {
+                evidence: Wait::Unknown,
+                ..
+            }) => {
+                self.quiet_turns = 0;
+                return self.quantum.budget();
+            }
         };
         let decision = self.tracker.decide(
             &self.quantum,
@@ -191,25 +200,21 @@ mod tests {
     fn measured_contention_shrinks_then_quiet_turns_restore_without_counting_retries() {
         let admitted = Seq::new(1).unwrap();
         let mut replay = Replay::new(admitted, Quantum::Full);
-        let busy = Some(ReplayTurn {
-            service: Duration::from_millis(8),
-            foreground_wait: Duration::from_millis(3),
-        });
-        let quiet = Some(ReplayTurn {
-            service: Duration::from_millis(8),
-            foreground_wait: Duration::ZERO,
-        });
+        let elapsed = Duration::from_millis(8);
+        let reading = |evidence| Some(ReplayTurn { elapsed, evidence });
+        let busy = reading(Wait::Contended(Duration::from_millis(3)));
+        let quiet = reading(Wait::Quiet);
         let half = Quantum::Half.budget();
-        let heavy = Some(ReplayTurn {
-            service: Duration::from_millis(8),
-            foreground_wait: Duration::from_millis(6),
-        });
+        let heavy = reading(Wait::Contended(Duration::from_millis(6)));
         let short = Quantum::Short.budget();
         assert_eq!(replay.next_budget(admitted, 1, busy), half);
         assert_eq!(replay.next_budget(admitted, 2, busy), short);
         assert_eq!(replay.next_budget(admitted, 3, quiet), short);
         assert_eq!(replay.next_budget(admitted, 3, quiet), short);
-        assert_eq!(replay.next_budget(admitted, 4, None), short);
+        assert_eq!(
+            replay.next_budget(admitted, 4, reading(Wait::Unknown)),
+            short
+        );
         assert_eq!(replay.next_budget(admitted, 5, quiet), short);
         assert_eq!(replay.next_budget(admitted, 6, quiet), half);
         assert_eq!(replay.next_budget(admitted, 7, quiet), half);
