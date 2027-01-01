@@ -128,7 +128,8 @@ fn prepare_restore(bundle: &Path) -> Result<PreparedRestore, Failure> {
     let destination = state.journal().to_path_buf();
     let capture = journal::capture_restore_bundle(bundle).map_err(bundle_failure)?;
     let artifacts = artifact_generation(&capture)?;
-    let artifact_store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
+    let artifact_store = artifact::Store::new(state.artifacts(), state.artifacts_lock())
+        .with_journal(state.journal());
     let previous_artifacts = artifact_store.capture().map_err(artifact_failure)?;
     let previous_authority = capture_current_authority(&destination)?;
     let previous = previous_authority
@@ -168,7 +169,8 @@ fn apply_restore(
 ) -> Result<(SeqRange, JournalRestore), Failure> {
     let _lock = admit_apply(&prepared, requested)?;
     let artifact_store =
-        artifact::Store::new(prepared.state.artifacts(), prepared.state.artifacts_lock());
+        artifact::Store::new(prepared.state.artifacts(), prepared.state.artifacts_lock())
+            .with_journal(prepared.state.journal());
     let replacement = artifact_store
         .begin_replace(&prepared.artifacts, &prepared.previous_artifacts)
         .map_err(artifact_failure)?;

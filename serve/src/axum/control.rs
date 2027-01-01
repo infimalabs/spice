@@ -59,6 +59,7 @@ pub(super) const fn class(kind: CommandKind) -> Class {
         | CommandKind::TaskFile
         | CommandKind::TaskPlace
         | CommandKind::TaskMedia
+        | CommandKind::TaskArtifactEdit
         | CommandKind::TaskDepends
         | CommandKind::TaskTarget
         | CommandKind::TaskJoin

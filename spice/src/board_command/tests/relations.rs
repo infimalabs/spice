@@ -73,18 +73,13 @@ fn connected_lane_reads_stable_origin_dependency_lifecycle_and_live_claim_nodes(
     claim_task(&bus, epoch, &seats[0], &lane, &parent);
     let task = related_task(&bus, epoch, &parent, "REL-child0001");
 
-    let before_edit = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let heads = at(&before_edit, &task);
-    assert_committed(issue(
+    assert_committed(super::edit::correct(
         &bus,
         epoch,
         Actor::TEST_PRINCIPAL,
-        CommandKind::TaskDepends,
-        transition_witnesses(heads),
-        &TaskDepends {
-            task: task.clone(),
-            after: vec![parent.clone()],
-            remove: false,
+        &TaskEdit {
+            description: Some("Show the task’s lifecycle alongside its relationships.".to_owned()),
+            ..only(&task)
         },
     ));
 

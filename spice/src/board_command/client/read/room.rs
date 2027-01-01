@@ -145,7 +145,7 @@ pub(in crate::board_command) fn claim_room_context(
 }
 
 fn artifact_store(state: &spice::repository::StatePaths) -> artifact::Store {
-    artifact::Store::new(state.artifacts(), state.artifacts_lock())
+    artifact::Store::new(state.artifacts(), state.artifacts_lock()).with_journal(state.journal())
 }
 
 impl TaskShowRoom {

@@ -32,6 +32,8 @@ use crate::head::{ResidentState, TapeLocus, TrustState};
 use crate::ident::{CanonicalUuid, Digest, Instant};
 use crate::witness::{Answer, Disposition, Name, TaskHandle};
 
+mod artifact;
+pub use artifact::{ArtifactEdit, ArtifactEditAnswer, TaskArtifactEdit};
 mod board;
 mod jobs;
 pub use board::{

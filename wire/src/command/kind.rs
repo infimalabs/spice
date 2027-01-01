@@ -45,6 +45,7 @@ impl CommandKind {
         Self::TaskFile,
         Self::TaskPlace,
         Self::TaskMedia,
+        Self::TaskArtifactEdit,
         Self::TaskDepends,
         Self::TaskTarget,
         Self::TaskJoin,
@@ -135,6 +136,7 @@ impl CommandKind {
             | Self::TaskFile
             | Self::TaskPlace
             | Self::TaskMedia
+            | Self::TaskArtifactEdit
             | Self::TaskDepends
             | Self::TaskTarget
             | Self::TaskJoin
@@ -221,6 +223,7 @@ impl CommandKind {
             | Self::TaskFile
             | Self::TaskPlace
             | Self::TaskMedia
+            | Self::TaskArtifactEdit
             | Self::TaskDepends
             | Self::TaskTarget
             | Self::TaskJoin
@@ -245,6 +248,7 @@ impl CommandKind {
             Self::TaskFile => "task::file",
             Self::TaskPlace => "task::place",
             Self::TaskMedia => "task::media",
+            Self::TaskArtifactEdit => "task::artifact-edit",
             Self::TaskDepends => "task::depends",
             Self::TaskTarget => "task::target",
             Self::TaskJoin => "task::join",

@@ -403,7 +403,7 @@ fn a_store_refusal_prints_the_refused_operand_and_its_admitted_values() {
             created_at: "2030-01-01T00:00:00.000Z".parse().expect("fixture instant"),
         })
         .expect_err("an unsupported media type refuses");
-    let outcome = artifact_failure(error).outcome();
+    let outcome = artifact_failure(error).outcome::<ArtifactAnswer>();
     let rendering =
         crate::render::render(&outcome, crate::render::Form::Text).expect("refusal renders");
     let text = String::from_utf8(rendering.document().to_vec()).expect("text output");

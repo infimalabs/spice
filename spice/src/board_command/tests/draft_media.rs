@@ -153,12 +153,63 @@ fn replaced(
     assert!(matches!(outcome, Outcome::Reply(_)), "{outcome:?}");
 }
 
+fn native_edit(
+    bus: &Bus,
+    repository: &Repository,
+    epoch: CanonicalUuid,
+    task: &TaskHandle,
+    change: wire::intent::ArtifactEdit,
+) -> Outcome<CommandAnswer> {
+    dispatch(
+        bus,
+        repository,
+        epoch,
+        CommandKind::TaskArtifactEdit,
+        vec![Witness::Existence {
+            task: task.born().unwrap(),
+        }],
+        &wire::intent::TaskArtifactEdit {
+            task: task.clone(),
+            change,
+        },
+    )
+}
+
+fn add_native_png(
+    bus: &Bus,
+    repository: &Repository,
+    epoch: CanonicalUuid,
+    task: &TaskHandle,
+    name: &str,
+) {
+    assert_committed(native_edit(
+        bus,
+        repository,
+        epoch,
+        task,
+        wire::intent::ArtifactEdit::Add {
+            name: name.to_owned(),
+            media_type: Some("image/png".to_owned()),
+            prunable: false,
+            base64: STANDARD.encode(PNG),
+        },
+    ));
+}
+
 #[test]
 fn task_media_replaces_exactly_the_draft_image_set_and_keeps_other_artifacts() {
-    let (root, bus, epoch, _) = fixture("draft-media-replace", 0);
-    let task = draft(&bus, epoch, "DRAFT-media001");
+    use super::preparation::{
+        add_controller, add_plan_output, end_pass, read_pass, select_outputs,
+    };
+
+    let (root, bus, epoch, seats) = fixture("draft-media-replace", 1);
+    let design = add_controller(&bus, epoch, "Image Design", wire::TaskIntent::Design, None);
+    wake_design(&bus, epoch, &design);
+    let task = add_plan_output(&bus, epoch, &design, "Visual proposal");
     let (repository, store) = resident_store(&root);
     let born = task.born().expect("fixture handle carries a birth stamp");
+    let standing = || board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let retired = || assert!(at(&standing(), &design).design_proposal.is_none());
     store
         .add_bytes(artifact::AddBytesRequest {
             task: &born,
@@ -185,13 +236,35 @@ fn task_media_replaces_exactly_the_draft_image_set_and_keeps_other_artifacts() {
     // Reopening rebuilds the editor from task detail, so detail must return
     // the replaced set itself in presentation order.
     assert_eq!(detail(&bus, &repository, epoch, &task).media, first);
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    let offer = read_pass(&bus, epoch, &design);
+    replaced(&bus, &repository, epoch, &task, first.clone());
+    let refused = replace_from(&bus, &repository, epoch, &task, Vec::new(), Vec::new());
+    assert_eq!(refusal_reason(&refused), "task::media-moved");
+    assert_eq!(detail(&bus, &repository, epoch, &task).media, first);
+    assert_eq!(read_pass(&bus, epoch, &design), offer);
 
     // Reordering is a change: the stored order follows the sent order.
     let reordered = vec![first[1].clone(), first[0].clone()];
     replaced(&bus, &repository, epoch, &task, reordered.clone());
     assert_eq!(detail(&bus, &repository, epoch, &task).media, reordered);
+    retired();
 
-    replaced(&bus, &repository, epoch, &task, vec![first[1].clone()]);
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    let capture = store
+        .list(&born)
+        .unwrap()
+        .into_iter()
+        .find(|artifact| artifact.name == "capture.png")
+        .unwrap();
+    assert_committed(native_edit(
+        &bus,
+        &repository,
+        epoch,
+        &task,
+        wire::intent::ArtifactEdit::Remove { id: capture.id },
+    ));
+    retired();
     assert_eq!(
         images(&store, &task),
         vec![("sketch.gif".to_owned(), GIF.to_vec())]
@@ -202,6 +275,31 @@ fn task_media_replaces_exactly_the_draft_image_set_and_keeps_other_artifacts() {
     let kept = store.list(&born).expect("artifacts list");
     assert_eq!(kept.len(), 1, "the non-image artifact stays");
     assert_eq!(kept[0].name, "diagnostic.txt");
+
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    add_native_png(&bus, &repository, epoch, &task, "offered.png");
+    retired();
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    assert_committed(select_outputs(&bus, epoch, &design, &[&task], 1));
+    let released = standing();
+    let decision = at(&released, &design)
+        .design_cycle
+        .decision
+        .expect("recorded selection");
+    let workflow = &at(&released, &task).workflow;
+    assert!(workflow.body.is_activated());
+
+    add_native_png(&bus, &repository, epoch, &task, "selected.png");
+    let selected = standing();
+    assert_eq!(at(&selected, &design).design_cycle.decision, Some(decision));
+    assert_eq!(&at(&selected, &task).workflow, workflow);
+    assert_eq!(
+        images(&store, &task),
+        vec![
+            ("offered.png".to_owned(), PNG.to_vec()),
+            ("selected.png".to_owned(), PNG.to_vec()),
+        ]
+    );
 
     clean(&root, bus);
 }

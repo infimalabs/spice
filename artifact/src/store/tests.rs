@@ -360,10 +360,12 @@ fn interrupted_image_replacement_keeps_the_complete_preceding_set() {
             retention: Retention::Permanent,
         },
     ];
+    let path = fixture.base.join("journal.db");
+    let _journal = journal::Journal::open(&path).expect("admit journal");
+    let store = fixture.store.clone().with_journal(path);
 
-    let failure = fixture
-        .store
-        .replace_images_with_hook(
+    let failure = store
+        .replace_images_publishing(
             ReplaceImagesRequest {
                 task: &task,
                 expected_images: &[before[0].id.clone()],
@@ -371,26 +373,17 @@ fn interrupted_image_replacement_keeps_the_complete_preceding_set() {
                 cited: &BTreeSet::new(),
                 created_at: instant("2030-01-01T00:00:02.000Z"),
             },
-            || {
-                Err(Error::environment(
-                    "fixture interruption",
-                    "before replacement manifest",
-                ))
+            super::ImagePublication {
+                token: "018f82d4-6f59-7d06-92e3-bce913116321".parse().unwrap(),
+                admit: &mut || Err(Error::publication_refused()),
             },
         )
         .expect_err("injected interruption");
 
-    assert_eq!(failure.class(), ErrorClass::Environment);
+    assert_eq!(failure.class(), ErrorClass::Refusal);
+    assert_eq!(store.list(&task).expect("set after refusal"), before);
     assert_eq!(
-        fixture.store.list(&task).expect("set after refusal"),
-        before
-    );
-    assert_eq!(
-        fixture
-            .store
-            .show(&task, "A1")
-            .expect("preceding image remains")
-            .1,
+        store.show(&task, "A1").expect("preceding image remains").1,
         b"old image"
     );
 }

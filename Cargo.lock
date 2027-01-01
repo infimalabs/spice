@@ -139,6 +139,7 @@ name = "artifact"
 version = "0.0.0"
 dependencies = [
  "atomic",
+ "journal",
  "serde",
  "sill",
  "wire",

@@ -107,6 +107,7 @@ pub(super) fn kind_for(path: &[&str]) -> Option<CommandKind> {
         ["line", "arm"] => CommandKind::LineArm,
         ["principal", verb @ ..] => return principal_kind_for(verb),
         ["task", verb] => return task_kind_for(verb),
+        ["task", "artifact", "add" | "remove"] => CommandKind::TaskArtifactEdit,
         ["taste", "add"] | ["taste", "drop"] => CommandKind::TaskAdd,
         ["doc", "ledger"] => CommandKind::DocLedger,
         ["sweep"] => CommandKind::TaskSweep,

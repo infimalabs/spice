@@ -3,11 +3,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use artifact::{
-    AddRequest, Artifact, ArtifactAnswer, ArtifactContent, ArtifactReader, ErrorClass, Retention,
-    Store,
+    Artifact, ArtifactAnswer, ArtifactBudget, ArtifactContent, ArtifactReader, ErrorClass,
+    Retention, Store,
 };
+use base64::Engine as _;
+use spice::ambient::Ambient;
 use spice::cli::Contract;
 use spice::repository::{Repository, StateError, StatePaths};
+use wire::intent::{ArtifactEdit, CommandAnswer, TaskArtifactEdit};
 use wire::output::Export;
 use wire::rooms::{RoomContributed, RoomPublicationContent, RoomPublished, RoomSource};
 use wire::{
@@ -18,20 +21,34 @@ use wire::{
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn run(matches: &clap::ArgMatches, contract: &Contract) -> Outcome<ArtifactAnswer> {
-    match working_repository().and_then(|repository| run_inner(&repository, matches, contract)) {
-        Ok((position, body)) => Outcome::Reply(Reply { position, body }),
+pub(crate) fn run(
+    matches: &clap::ArgMatches,
+    contract: &Contract,
+    ambient: &Ambient,
+) -> Outcome<ArtifactAnswer> {
+    match working_repository() {
+        Ok(repository) => run_at(
+            crate::command_client::Host::new(&repository, ambient),
+            matches,
+            contract,
+        ),
         Err(failure) => failure.outcome(),
     }
 }
 
 /// Execute one artifact read or change against `repository`.
 pub(crate) fn run_at(
-    repository: &Repository,
+    host: crate::command_client::Host<'_>,
     matches: &clap::ArgMatches,
     contract: &Contract,
 ) -> Outcome<ArtifactAnswer> {
-    match run_inner(repository, matches, contract) {
+    if matches!(contract.path, ["task", "artifact", "add" | "remove"]) {
+        return match edit_from_cli(host, matches, contract) {
+            Ok(outcome) => outcome,
+            Err(failure) => failure.outcome(),
+        };
+    }
+    match run_inner(host.repository, matches, contract) {
         Ok((position, body)) => Outcome::Reply(Reply { position, body }),
         Err(failure) => failure.outcome(),
     }
@@ -60,45 +77,10 @@ fn run_inner(
     contract: &Contract,
 ) -> Result<(ReplyPosition, ArtifactAnswer), Failure> {
     let snapshot = snapshot(repository)?;
-    let store = Store::new(snapshot.state.artifacts(), snapshot.state.artifacts_lock());
+    let store = Store::new(snapshot.state.artifacts(), snapshot.state.artifacts_lock())
+        .with_journal(snapshot.state.journal());
     let position = ReplyPosition::Snapshot(snapshot.cursor);
     match contract.path {
-        ["task", "artifact", "add"] => {
-            let selected = selected_task(matches, &snapshot)?;
-            let source = matches
-                .get_one::<String>("PATH")
-                .expect("generated artifact add parser requires PATH");
-            let retention = matches
-                .get_one::<String>("retention")
-                .map_or(Ok(Retention::Permanent), |value| value.parse())
-                .map_err(|error: artifact::VocabularyError| {
-                    Failure::refusal(
-                        "artifact::retention-invalid",
-                        "permanent or prunable",
-                        error.to_string(),
-                        "choose one named retention policy",
-                    )
-                })?;
-            let created_at = now()?;
-            let (artifact, budget) = store
-                .add(AddRequest {
-                    task: &selected.born,
-                    source: Path::new(source),
-                    name: matches.get_one::<String>("name").map(String::as_str),
-                    media_type: matches.get_one::<String>("type").map(String::as_str),
-                    retention,
-                    created_at,
-                })
-                .map_err(artifact_failure)?;
-            Ok((
-                position,
-                ArtifactAnswer::Added {
-                    task: selected.handle,
-                    artifact,
-                    budget,
-                },
-            ))
-        }
         ["task", "artifact", "list"] => {
             let selected = selected_task(matches, &snapshot)?;
             let request = wire::output::Request {
@@ -123,9 +105,6 @@ fn run_inner(
             let answer = show_answer(&store, &selected.born, selected.handle, artifact_id, window)?;
             Ok((position, answer))
         }
-        ["task", "artifact", "remove"] => {
-            Ok((position, remove_answer(&store, &snapshot, matches)?))
-        }
         ["task", "artifact", "prune"] => {
             let older = matches
                 .get_one::<String>("older-than")
@@ -146,37 +125,150 @@ fn run_inner(
     }
 }
 
-/// Drop one citation of a pending task unless its room cites the payload.
-fn remove_answer(
-    store: &Store,
-    snapshot: &Snapshot,
+fn edit_from_cli(
+    host: crate::command_client::Host<'_>,
     matches: &clap::ArgMatches,
-) -> Result<ArtifactAnswer, Failure> {
-    let selected = selected_task(matches, snapshot)?;
-    let artifact_id = matches
-        .get_one::<String>("ARTIFACT")
-        .expect("generated artifact remove parser requires ARTIFACT");
-    let status = snapshot
-        .statuses
-        .get(&selected.born)
-        .map_or("", |(_, status)| status.as_str());
-    if status != "pending" {
-        return Err(Failure::refusal(
-            "artifact::task-settled",
-            "one pending task",
-            format!("{} is {status}", selected.handle),
-            "settled evidence stays; prune removes expired prunable artifacts",
-        ));
+    contract: &Contract,
+) -> Result<Outcome<ArtifactAnswer>, Failure> {
+    let task = artifact_handle(matches)?;
+    let adding = contract.path == ["task", "artifact", "add"];
+    let change = if adding {
+        add_intent(matches)?
+    } else {
+        ArtifactEdit::Remove {
+            id: matches
+                .get_one::<String>("ARTIFACT")
+                .expect("artifact parser")
+                .clone(),
+        }
+    };
+    match submit_edit(host, contract, &task, change) {
+        Outcome::Reply(Reply {
+            position,
+            body: CommandAnswer::ArtifactEdit(changed),
+        }) => {
+            if let Some(notice) = crate::board_command::rename_notice(&task, &changed.task) {
+                eprintln!("{notice}");
+            }
+            let artifact = Artifact {
+                id: changed.id,
+                name: changed.name,
+                digest: changed.digest,
+                media_type: changed.media_type.parse().map_err(
+                    |error: artifact::VocabularyError| {
+                        Failure::fault(
+                            FaultClass::Protocol,
+                            "artifact::answer-invalid",
+                            error.to_string(),
+                        )
+                    },
+                )?,
+                bytes: changed.bytes,
+                created_at: changed.created_at,
+                source: changed.source,
+                retention: if changed.prunable {
+                    Retention::Prunable
+                } else {
+                    Retention::Permanent
+                },
+            };
+            let budget = ArtifactBudget::of(usize::try_from(changed.count).map_err(|error| {
+                Failure::fault(
+                    FaultClass::Protocol,
+                    "artifact::answer-invalid",
+                    error.to_string(),
+                )
+            })?);
+            let task = changed.task;
+            let body = if adding {
+                ArtifactAnswer::Added {
+                    task,
+                    artifact,
+                    budget,
+                }
+            } else {
+                ArtifactAnswer::Removed {
+                    task,
+                    artifact,
+                    budget,
+                }
+            };
+            Ok(Outcome::Reply(Reply { position, body }))
+        }
+        Outcome::Reply(_) => Err(Failure::fault(
+            FaultClass::Protocol,
+            "artifact::answer-invalid",
+            "expected the changed artifact",
+        )),
+        Outcome::Refusal(refused) => Ok(Outcome::Refusal(refused)),
+        Outcome::Fault(fault) => Ok(Outcome::Fault(fault)),
     }
-    let cited = room_cited(snapshot.state.journal(), &selected.born)?;
-    let (artifact, budget) = store
-        .remove(&selected.born, artifact_id, &cited)
-        .map_err(artifact_failure)?;
-    Ok(ArtifactAnswer::Removed {
-        task: selected.handle,
-        artifact,
-        budget,
+}
+
+fn add_intent(matches: &clap::ArgMatches) -> Result<ArtifactEdit, Failure> {
+    let source = Path::new(
+        matches
+            .get_one::<String>("PATH")
+            .expect("artifact add parser"),
+    );
+    let bytes = artifact::read_source(source).map_err(artifact_failure)?;
+    let name = matches
+        .get_one::<String>("name")
+        .cloned()
+        .unwrap_or_else(|| {
+            source
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or("artifact")
+                .to_owned()
+        });
+    let retention = matches
+        .get_one::<String>("retention")
+        .map_or(Ok(Retention::Permanent), |value| value.parse())
+        .map_err(|error: artifact::VocabularyError| {
+            Failure::refusal(
+                "artifact::retention-invalid",
+                "permanent or prunable",
+                error.to_string(),
+                "choose one named retention policy",
+            )
+        })?;
+    Ok(ArtifactEdit::Add {
+        name,
+        media_type: matches.get_one::<String>("type").cloned(),
+        prunable: retention == Retention::Prunable,
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     })
+}
+
+pub(crate) fn submit_edit(
+    host: crate::command_client::Host<'_>,
+    contract: &Contract,
+    task: &TaskHandle,
+    change: ArtifactEdit,
+) -> Outcome<CommandAnswer> {
+    let born = match task.born() {
+        Ok(born) => born,
+        Err(error) => {
+            return Failure::refusal(
+                "artifact::task-invalid",
+                "one handle carrying a canonical birth stamp",
+                error.to_string(),
+                "read board and pass the task handle",
+            )
+            .outcome();
+        }
+    };
+    crate::command_client::execute_typed(
+        host,
+        contract,
+        wire::CommandKind::TaskArtifactEdit,
+        vec![wire::Witness::Existence { task: born }],
+        &TaskArtifactEdit {
+            task: task.clone(),
+            change,
+        },
+    )
 }
 
 struct Snapshot {
@@ -267,6 +359,7 @@ fn task_heads_failure(error: journal::GuardError) -> Failure {
 /// Every artifact digest the task's room cites: a contribution's sources or a
 /// linked publication. Removing such a citation would leave a published room
 /// source unreadable.
+#[cfg(test)]
 pub(crate) fn room_cited(journal: &Path, room: &TaskStamp) -> Result<BTreeSet<Digest>, Failure> {
     let unreadable =
         |error: String| Failure::fault(FaultClass::Store, "artifact::room-unreadable", error);
@@ -322,18 +415,22 @@ struct SelectedTask {
     born: TaskStamp,
 }
 
-fn selected_task(matches: &clap::ArgMatches, snapshot: &Snapshot) -> Result<SelectedTask, Failure> {
+fn artifact_handle(matches: &clap::ArgMatches) -> Result<TaskHandle, Failure> {
     let text = matches
         .get_one::<String>("HANDLE")
         .expect("generated artifact parser requires HANDLE");
-    let task = text.parse::<TaskHandle>().map_err(|error| {
+    text.parse::<TaskHandle>().map_err(|error| {
         Failure::refusal(
             "artifact::task-invalid",
             "one canonical task handle",
             error.to_string(),
             "read board and pass the task handle",
         )
-    })?;
+    })
+}
+
+fn selected_task(matches: &clap::ArgMatches, snapshot: &Snapshot) -> Result<SelectedTask, Failure> {
+    let task = artifact_handle(matches)?;
     let born = task.born().map_err(|error| {
         Failure::refusal(
             "artifact::task-invalid",
@@ -359,16 +456,6 @@ fn selected_task(matches: &clap::ArgMatches, snapshot: &Snapshot) -> Result<Sele
             "read board and pass an existing task handle",
         )),
     }
-}
-
-fn now() -> Result<Instant, Failure> {
-    Instant::new(jiff::Timestamp::now()).map_err(|error| {
-        Failure::fault(
-            FaultClass::Environment,
-            "artifact::clock-invalid",
-            error.to_string(),
-        )
-    })
 }
 
 fn artifact_age(word: &str) -> Result<Duration, Failure> {
@@ -871,7 +958,7 @@ impl Failure {
         })
     }
 
-    fn outcome(self) -> Outcome<ArtifactAnswer> {
+    fn outcome<T>(self) -> Outcome<T> {
         match self {
             Self::Refusal(refusal) => Outcome::Refusal(refusal),
             Self::Fault(fault) => Outcome::Fault(fault),

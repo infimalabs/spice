@@ -11,5 +11,6 @@ pub use model::{
 };
 pub use store::{
     AddBytesRequest, AddRequest, ArtifactReader, BackupGeneration, BackupMember, BackupSource,
-    Error, ErrorClass, ImageBytes, ReplaceImagesRequest, Replacement, Store,
+    Error, ErrorClass, ImageBytes, ImagePublication, MAX_ARTIFACT_BYTES, ReplaceImagesRequest,
+    Replacement, Store, read_source,
 };

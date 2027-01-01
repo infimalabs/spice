@@ -443,8 +443,7 @@ fn a_shared_pass_ends_when_its_final_participant_records_done() {
     clean(&root, bus);
 }
 
-/// A submitted revision cannot be accepted after an edit even if the
-/// operator reads it again. Return reopens research and admits fresh pins.
+/// A real edit retires the old offer, and cannot be decided in its place.
 #[test]
 fn a_decision_refuses_once_its_witnessed_heads_move() {
     let (root, bus, epoch, seats) = fixture("preparation-stale-decision", 1);
@@ -462,24 +461,17 @@ fn a_decision_refuses_once_its_witnessed_heads_move() {
     };
 
     let read = read_pass(&bus, epoch, &design);
-    assert_committed(super::super::edit::correct(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        &TaskEdit {
-            flow: Some("plan,todo,review".to_owned()),
-            ..only(&output)
-        },
-    ));
     assert_refused(
-        &decide_read(&bus, epoch, &design, 1, read, accept()),
-        "preparation::output-revised",
-    );
-
-    let read = read_pass(&bus, epoch, &design);
-    assert_refused(
-        &decide_read(&bus, epoch, &design, 1, read.clone(), accept()),
-        "preparation::output-revised",
+        &super::super::edit::correct(
+            &bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            &TaskEdit {
+                title: Some("Pinned output".to_owned()),
+                ..only(&output)
+            },
+        ),
+        "task::edit-unchanged",
     );
     contributed(contribute(
         &bus,
@@ -509,27 +501,18 @@ fn a_decision_refuses_once_its_witnessed_heads_move() {
         },
     ));
     assert_refused(
-        &decide_read(&bus, epoch, &design, 1, read, accept()),
-        "preparation::statement-moved",
+        &decide_read(&bus, epoch, &design, 1, read.clone(), accept()),
+        "preparation::pass-open",
     );
 
-    assert_committed(decide(
-        &bus,
-        epoch,
-        &design,
-        1,
-        DecisionOutcome::Returned {
-            reason: "Research the revised scope before selection".to_owned(),
-        },
-    ));
     assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    assert_refused(
+        &decide_read(&bus, epoch, &design, 1, read, accept()),
+        "preparation::pass-moved",
+    );
     assert_committed(select_outputs(&bus, epoch, &design, &[&output], 2));
     let decided = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    assert_eq!(at(&decided, &output).workflow.body.phase, wire::Phase::Plan);
-    assert_eq!(
-        at(&decided, &output).workflow.body.flow[2],
-        wire::Phase::Todo
-    );
+    assert!(at(&decided, &output).workflow.body.is_activated());
     clean(&root, bus);
 }
 

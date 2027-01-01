@@ -91,7 +91,8 @@ pub(crate) fn run_at(
         Ok(paging) => paging,
         Err(refusal) => return Outcome::Refusal(refusal),
     };
-    let artifacts = artifact::Store::new(state.artifacts(), state.artifacts_lock());
+    let artifacts = artifact::Store::new(state.artifacts(), state.artifacts_lock())
+        .with_journal(state.journal());
     let owners = super::SourceOwners {
         tape: state.tape(),
         artifacts: &artifacts,

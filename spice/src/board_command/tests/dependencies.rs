@@ -194,7 +194,7 @@ fn a_design_dependency_is_an_ordinary_editable_edge() {
 }
 
 #[test]
-fn duplicate_claimed_dependencies_advance_the_revision_without_adding_edges() {
+fn duplicate_claimed_dependencies_leave_the_statement_unchanged() {
     let (root, bus, epoch, seats) = fixture("duplicate-claimed-dependencies", 1);
     let lane = Actor::Lane(seats[0].lane);
     let todo = add(
@@ -222,8 +222,7 @@ fn duplicate_claimed_dependencies_advance_the_revision_without_adding_edges() {
     ));
     let after = board(&bus, epoch, lane.clone());
     let after_heads = at(&after, &todo);
-    let duplicate_statement = after_heads.statement.position;
-    let CommandAnswer::Task(deduplicated) = assert_committed(issue(
+    let duplicate = issue(
         &bus,
         epoch,
         lane,
@@ -232,26 +231,17 @@ fn duplicate_claimed_dependencies_advance_the_revision_without_adding_edges() {
             .expect("retained claim witnesses"),
         &TaskDepends {
             task: todo.clone(),
-            after: vec![dependency],
+            after: vec![dependency.clone()],
             remove: false,
         },
-    )) else {
-        panic!("duplicate dependency edit returned another answer")
-    };
-    assert_eq!(deduplicated.status, "edited");
-    assert_ne!(
-        at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &todo)
-            .statement
-            .position,
-        duplicate_statement,
     );
+    assert_eq!(refusal_reason(&duplicate), "task::dependency-unchanged");
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let statement = &at(&current, &todo).statement;
+    assert_eq!(statement.position, after_heads.statement.position);
     assert_eq!(
-        at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &todo)
-            .statement
-            .body
-            .dependencies
-            .len(),
-        1,
+        statement.body.dependencies,
+        vec![dependency.born().unwrap()]
     );
     clean(&root, bus);
 }

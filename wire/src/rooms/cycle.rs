@@ -22,7 +22,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DesignItems, ExecutionAuthorized, OutputControlled, PreparationDecided, RoomContributed,
+    DesignItems, DesignProposalRetired, ExecutionAuthorized, OutputControlled, PreparationDecided,
+    RoomContributed,
 };
 use crate::body::{
     ClaimCarried, ClaimFreed, ClaimLapsed, ClaimRebound, ClaimWon, TaskAdded, TaskArrived,
@@ -477,17 +478,18 @@ impl DesignCycleFold {
     }
 
     fn completed(&mut self, row: &Envelope<AnyFact>, completed: &TaskRoundCompleted) {
+        if self.facts.pass.is_some() {
+            return;
+        }
         let Some(arrival) = self
             .arrival
             .filter(|arrival| row.cause == Some(arrival.fact) && completed.round == arrival.round)
         else {
             return;
         };
-        if self.facts.pass.is_none() {
-            self.facts.opened = arrival.opened;
-            self.facts.pass = Some(row.seq);
-            self.proposal.clone_from(&completed.proposal);
-        }
+        self.facts.opened = arrival.opened;
+        self.facts.pass = Some(row.seq);
+        self.proposal.clone_from(&completed.proposal);
         self.boundary(row.seq);
         self.facts.end = Some(DesignPassEnd::Completed);
     }
@@ -545,6 +547,7 @@ impl DesignCycles {
                 | FactKind::TaskArrived
                 | FactKind::TaskRoundCompleted
                 | FactKind::PreparationDecided
+                | FactKind::DesignProposalRetired
                 | FactKind::ExecutionAuthorized
                 | FactKind::TaskAdded
                 | FactKind::OutputControlled
@@ -589,6 +592,18 @@ impl DesignCycles {
     #[must_use]
     pub fn proposal(&self, design: &TaskStamp) -> Option<&super::SubmittedPass> {
         self.designs.get(design)?.proposal.as_ref()
+    }
+
+    /// Retire an exact pass without recording a decision or clearing research.
+    pub fn retire_proposal(&mut self, design: &TaskStamp, pass: Seq, at: Seq) {
+        if let Some(fold) = self.designs.get_mut(design)
+            && fold.facts.pass == Some(pass)
+        {
+            fold.facts.pass = None;
+            fold.facts.opened = None;
+            fold.proposal = None;
+            fold.boundary(at);
+        }
     }
 
     /// Attach a journal-normalized offer to its exact historical pass.
@@ -660,6 +675,7 @@ impl DesignCycles {
             FactKind::TaskArrived
             | FactKind::TaskRoundCompleted
             | FactKind::PreparationDecided
+            | FactKind::DesignProposalRetired
             | FactKind::ExecutionAuthorized => self.observe_pass(row),
             FactKind::TaskAdded | FactKind::OutputControlled | FactKind::TaskPhased => {
                 self.observe_control(fact)
@@ -706,6 +722,8 @@ impl DesignCycles {
         } else if let Some(decided) = fact.as_body::<PreparationDecided>() {
             self.design(&decided.decision.decision.controller)
                 .decided(row.seq);
+        } else if let Some(retired) = fact.as_body::<DesignProposalRetired>() {
+            self.retire_proposal(&retired.design, retired.pass, row.seq);
         } else if let Some(authorized) = fact.as_body::<ExecutionAuthorized>() {
             let controller = &authorized.authorization.decision.controller;
             for output in &authorized.authorization.selected_outputs {

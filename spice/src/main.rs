@@ -532,7 +532,7 @@ impl NativeInvocation<'_> {
             | ["task", "artifact", "show"]
             | ["task", "artifact", "prune"]
             | ["task", "artifact", "remove"] => {
-                deliver(&task_artifact_command::run(leaf, contract), form)
+                deliver(&task_artifact_command::run(leaf, contract, ambient), form)
             }
             ["room", "history"]
             | ["room", "inbox"]

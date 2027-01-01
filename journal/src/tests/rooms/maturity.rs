@@ -353,6 +353,10 @@ fn crossing_drops_run_only_item_keys_to_the_folded_shape() {
         .connection
         .execute_batch(
             "DROP TABLE normalized_design_proposals;
+             DROP TABLE pending_design_pins;
+             DROP TABLE pending_design_passes;
+             DROP TABLE recovered_proposal_retirements;
+             DROP TABLE task_image_publications;
              UPDATE journal_schema SET version = 3 WHERE singleton = 1;",
         )
         .expect("name schema three");

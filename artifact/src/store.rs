@@ -19,7 +19,8 @@ const OBJECTS: &str = "objects";
 const PAYLOAD: &str = "payload";
 const METADATA: &str = "metadata.json";
 const SOURCE: &str = "spice task artifact add";
-const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum bytes in one task artifact payload.
+pub const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NAME_CHARS: usize = 96;
 const CREATE_ATTEMPTS: usize = 128;
 
@@ -29,6 +30,8 @@ mod capture;
 pub use capture::{BackupGeneration, BackupMember, BackupSource};
 mod images;
 pub use images::{ImageBytes, ReplaceImagesRequest};
+mod publication;
+pub use publication::ImagePublication;
 mod reader;
 pub use reader::ArtifactReader;
 
@@ -57,6 +60,7 @@ pub struct AddBytesRequest<'a> {
 pub struct Store {
     root: PathBuf,
     lock: LockFile,
+    journal: Option<PathBuf>,
 }
 
 impl Store {
@@ -66,6 +70,7 @@ impl Store {
         Self {
             root: root.into(),
             lock: LockFile::new(name, lock),
+            journal: None,
         }
     }
 
@@ -86,7 +91,15 @@ impl Store {
         &self,
         request: AddBytesRequest<'_>,
     ) -> Result<(Artifact, ArtifactBudget), Error> {
-        self.add_bytes_with_hook(request, || Ok(()))
+        self.add_bytes_inner(request, || Ok(()), None)
+    }
+
+    pub fn add_bytes_publishing(
+        &self,
+        request: AddBytesRequest<'_>,
+        publication: ImagePublication<'_>,
+    ) -> Result<(Artifact, ArtifactBudget), Error> {
+        self.add_bytes_inner(request, || Ok(()), Some(publication))
     }
 
     fn add_with_hook<F>(
@@ -106,7 +119,7 @@ impl Store {
                 .unwrap_or("artifact")
                 .to_owned()
         });
-        self.add_bytes_with_hook(
+        self.add_bytes_inner(
             AddBytesRequest {
                 task: request.task,
                 bytes: &bytes,
@@ -116,13 +129,15 @@ impl Store {
                 created_at: request.created_at,
             },
             before_manifest,
+            None,
         )
     }
 
-    fn add_bytes_with_hook<F>(
+    fn add_bytes_inner<F>(
         &self,
         request: AddBytesRequest<'_>,
         before_manifest: F,
+        publication: Option<ImagePublication<'_>>,
     ) -> Result<(Artifact, ArtifactBudget), Error>
     where
         F: FnOnce() -> Result<(), Error>,
@@ -154,7 +169,7 @@ impl Store {
 
         let task_dir = self.task_dir(request.task);
         create_private_directories(&task_dir)?;
-        let mut manifest = read_manifest(&task_dir, request.task)?;
+        let mut manifest = self.read_for_write(&task_dir, request.task)?;
         validate_manifest(&task_dir, request.task, &manifest, true)?;
         if manifest.artifacts.len() >= MAX_ARTIFACTS_PER_TASK {
             return Err(Error::refused(
@@ -171,6 +186,7 @@ impl Store {
             ));
         }
 
+        let publication = self.image_authority(media_type.is_image(), publication)?;
         let digest = Digest::compute(Domain::TaskArtifactPayload, request.bytes);
         let object_dir = object_dir(&task_dir, &digest);
         create_private_directories(&object_dir)?;
@@ -190,7 +206,7 @@ impl Store {
         manifest.artifacts.push(artifact.clone());
         manifest.issued = None;
         let budget = ArtifactBudget::of(manifest.artifacts.len());
-        publish_manifest(&task_dir, &manifest)?;
+        self.publish_change(&task_dir, &manifest, publication)?;
         Ok((artifact, budget))
     }
 
@@ -198,7 +214,7 @@ impl Store {
     pub fn list(&self, task: &TaskStamp) -> Result<Vec<Artifact>, Error> {
         let _possession = self.acquire()?;
         let task_dir = self.task_dir(task);
-        let manifest = read_manifest(&task_dir, task)?;
+        let manifest = self.read_current(&task_dir, task)?;
         validate_manifest(&task_dir, task, &manifest, true)?;
         Ok(manifest.artifacts)
     }
@@ -212,9 +228,29 @@ impl Store {
         artifact_id: &str,
         cited: &BTreeSet<Digest>,
     ) -> Result<(Artifact, ArtifactBudget), Error> {
+        self.remove_inner(task, artifact_id, cited, None)
+    }
+
+    pub fn remove_publishing(
+        &self,
+        task: &TaskStamp,
+        artifact_id: &str,
+        cited: &BTreeSet<Digest>,
+        publication: ImagePublication<'_>,
+    ) -> Result<(Artifact, ArtifactBudget), Error> {
+        self.remove_inner(task, artifact_id, cited, Some(publication))
+    }
+
+    fn remove_inner(
+        &self,
+        task: &TaskStamp,
+        artifact_id: &str,
+        cited: &BTreeSet<Digest>,
+        publication: Option<ImagePublication<'_>>,
+    ) -> Result<(Artifact, ArtifactBudget), Error> {
         let _possession = self.acquire()?;
         let task_dir = self.task_dir(task);
-        let mut manifest = read_manifest(&task_dir, task)?;
+        let mut manifest = self.read_for_write(&task_dir, task)?;
         validate_manifest(&task_dir, task, &manifest, true)?;
         let index = manifest
             .artifacts
@@ -235,22 +271,23 @@ impl Store {
         let high = high_water(&manifest);
         let removed = manifest.artifacts.remove(index);
         manifest.issued = retained_issued(high, &manifest.artifacts);
-        publish_manifest(&task_dir, &manifest)?;
-        if !manifest
+        let publication = self.image_authority(removed.media_type.is_image(), publication)?;
+        let referenced = manifest
             .artifacts
             .iter()
-            .any(|artifact| artifact.digest == removed.digest)
-        {
-            remove_object(&task_dir, &removed.digest)?;
+            .any(|artifact| artifact.digest == removed.digest);
+        let budget = ArtifactBudget::of(manifest.artifacts.len());
+        if self.publish_change(&task_dir, &manifest, publication)? && !referenced {
+            let _ = remove_object(&task_dir, &removed.digest);
         }
-        Ok((removed, ArtifactBudget::of(manifest.artifacts.len())))
+        Ok((removed, budget))
     }
 
     /// Return one cited payload after proving its metadata and content digest.
     pub fn show(&self, task: &TaskStamp, artifact_id: &str) -> Result<(Artifact, Vec<u8>), Error> {
         let _possession = self.acquire()?;
         let task_dir = self.task_dir(task);
-        let manifest = read_manifest(&task_dir, task)?;
+        let manifest = self.read_current(&task_dir, task)?;
         validate_manifest(&task_dir, task, &manifest, true)?;
         let artifact = manifest
             .artifacts
@@ -279,7 +316,7 @@ impl Store {
     ) -> Result<Vec<(Artifact, Vec<u8>)>, Error> {
         let _possession = self.acquire()?;
         let task_dir = self.task_dir(task);
-        let manifest = read_manifest(&task_dir, task)?;
+        let manifest = self.read_current(&task_dir, task)?;
         validate_manifest(&task_dir, task, &manifest, false)?;
         manifest
             .artifacts
@@ -335,7 +372,7 @@ impl Store {
         }
         for task in task_directories(&self.root)? {
             let task_dir = self.task_dir(&task);
-            let manifest = read_manifest(&task_dir, &task)?;
+            let manifest = self.read_current(&task_dir, &task)?;
             validate_manifest(&task_dir, &task, &manifest, true)?;
             if manifest.artifacts.is_empty() {
                 continue;
@@ -396,7 +433,7 @@ impl Store {
         let _possession = self.acquire()?;
         for change in &plan.changes {
             let task_dir = self.task_dir(&change.task);
-            let current = read_manifest(&task_dir, &change.task)?;
+            let current = self.read_for_write(&task_dir, &change.task)?;
             validate_manifest(&task_dir, &change.task, &current, true)?;
             if current.artifacts != change.original {
                 return Err(Error::refused(
@@ -437,6 +474,11 @@ impl Store {
     }
 
     fn capture_locked(&self) -> Result<BackupGeneration, Error> {
+        if admitted_directory(&self.root, true)? {
+            for task in task_directories(&self.root)? {
+                self.read_for_write(&self.task_dir(&task), &task)?;
+            }
+        }
         capture::capture(&self.root)
     }
 
@@ -601,7 +643,8 @@ impl Drop for Replacement {
     }
 }
 
-fn read_source(path: &Path) -> Result<Vec<u8>, Error> {
+/// Read an admitted regular source file under the artifact payload bound.
+pub fn read_source(path: &Path) -> Result<Vec<u8>, Error> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|source| Error::io("inspect artifact source", path, source))?;
     if !metadata.file_type().is_file() {
@@ -1262,6 +1305,14 @@ pub struct Error {
 }
 
 impl Error {
+    /// Represent a journal refusal whose typed detail belongs to the caller.
+    pub fn publication_refused() -> Self {
+        Self::refused(
+            "image publication",
+            "the journal did not admit the prepared manifest",
+        )
+    }
+
     fn refused(subject: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             class: ErrorClass::Refusal,

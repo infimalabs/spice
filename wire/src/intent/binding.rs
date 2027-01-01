@@ -17,6 +17,7 @@ use crate::topic::{TopicAnswer, TopicEdit, TopicRead};
 
 use answer::AnswerSource;
 
+use super::{ArtifactEditAnswer, TaskArtifactEdit};
 use super::{
     BoardAnswer, BoardGraph, BoardHandout, BoardRead, ClaimAnswer, ClaimWin, ConsentAnswer,
     ConsentDecide, ConsentPolicy, ConsentPolicyAnswer, ConsentQueueAnswer, ConsentRead,
@@ -106,6 +107,8 @@ pub enum BodyShape {
     TaskPlace,
     /// [`TaskMedia`]
     TaskMedia,
+    /// [`TaskArtifactEdit`]
+    TaskArtifactEdit,
     /// [`TaskWake`]
     TaskWake,
     /// [`TaskRef`]
@@ -225,6 +228,8 @@ pub enum AnswerShape {
     RoomConversationText,
     /// [`TaskAnswer`]
     Task,
+    /// [`ArtifactEditAnswer`]
+    ArtifactEdit,
     /// [`TaskPlaceAnswer`]
     TaskPlace,
     /// [`ClaimAnswer`]
@@ -321,6 +326,8 @@ pub enum CommandAnswer {
     RoomConversationText(Box<RoomConversationTextAnswer>),
     /// [`AnswerShape::Task`]
     Task(Box<TaskAnswer>),
+    /// [`ArtifactEditAnswer`]
+    ArtifactEdit(Box<ArtifactEditAnswer>),
     /// [`AnswerShape::TaskPlace`]
     TaskPlace(Box<TaskPlaceAnswer>),
     /// [`AnswerShape::Claim`]
@@ -406,6 +413,7 @@ impl CommandAnswer {
             | Self::TaskPlace(_)
             | Self::Claim(_)
             | Self::TaskInvite(_) => self.board_answer_shape(),
+            Self::ArtifactEdit(_) => AnswerShape::ArtifactEdit,
             Self::Directive(_) => AnswerShape::Directive,
             Self::Inbox(_) => AnswerShape::Inbox,
             Self::Consent(_) => AnswerShape::Consent,
@@ -540,6 +548,7 @@ impl CommandKind {
             | Self::TaskFile
             | Self::TaskPlace
             | Self::TaskMedia
+            | Self::TaskArtifactEdit
             | Self::TaskDepends
             | Self::TaskTarget
             | Self::TaskJoin
@@ -609,6 +618,7 @@ impl CommandKind {
             Self::TaskFile => Binding::of(B::TaskFile, A::Task),
             Self::TaskPlace => Binding::of(B::TaskPlace, A::TaskPlace),
             Self::TaskMedia => Binding::of(B::TaskMedia, A::Task),
+            Self::TaskArtifactEdit => Binding::of(B::TaskArtifactEdit, A::ArtifactEdit),
             Self::TaskDepends => Binding::of(B::TaskDepends, A::Task),
             Self::TaskTarget | Self::TaskJoin | Self::TaskInvite => self.staffing_binding(),
             Self::TaskDone => Binding::of(B::TaskDone, A::Task),
@@ -792,6 +802,8 @@ pub enum Intent {
     TaskPlace(TaskPlace),
     /// [`BodyShape::TaskMedia`]
     TaskMedia(TaskMedia),
+    /// [`BodyShape::TaskArtifactEdit`]
+    TaskArtifactEdit(TaskArtifactEdit),
     /// [`BodyShape::TaskRef`]
     TaskRef(TaskRef),
     /// [`BodyShape::TaskDepends`]
@@ -921,6 +933,7 @@ impl Intent {
             | Self::TaskFile(_)
             | Self::TaskPlace(_)
             | Self::TaskMedia(_)
+            | Self::TaskArtifactEdit(_)
             | Self::TaskRef(_)
             | Self::TaskDepends(_)
             | Self::TaskTarget(_)
@@ -980,6 +993,7 @@ impl Intent {
             Self::TaskFile(_) => BodyShape::TaskFile,
             Self::TaskPlace(_) => BodyShape::TaskPlace,
             Self::TaskMedia(_) => BodyShape::TaskMedia,
+            Self::TaskArtifactEdit(_) => BodyShape::TaskArtifactEdit,
             Self::TaskRef(_) => BodyShape::TaskRef,
             Self::TaskDepends(_) => BodyShape::TaskDepends,
             Self::TaskJoin(_) => BodyShape::TaskJoin,
@@ -1106,6 +1120,7 @@ impl BodyShape {
                 | Self::TaskFile
                 | Self::TaskPlace
                 | Self::TaskMedia
+                | Self::TaskArtifactEdit
                 | Self::TaskRef
                 | Self::TaskDepends
                 | Self::TaskTarget
@@ -1201,6 +1216,7 @@ impl BodyShape {
             Self::TaskFile => Intent::TaskFile(crate::decode(bytes)?),
             Self::TaskPlace => Intent::TaskPlace(crate::decode(bytes)?),
             Self::TaskMedia => Intent::TaskMedia(crate::decode(bytes)?),
+            Self::TaskArtifactEdit => Intent::TaskArtifactEdit(crate::decode(bytes)?),
             Self::TaskRef => Intent::TaskRef(crate::decode(bytes)?),
             Self::TaskDepends => Intent::TaskDepends(crate::decode(bytes)?),
             Self::TaskJoin => Intent::TaskJoin(crate::decode(bytes)?),

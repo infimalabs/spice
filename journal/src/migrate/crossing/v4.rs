@@ -64,7 +64,9 @@ pub(super) fn cross(transaction: &Transaction<'_>) -> Result<(), OpenError> {
     Ok(())
 }
 
-fn open_designs(transaction: &Transaction<'_>) -> Result<BTreeSet<TaskStamp>, OpenError> {
+pub(super) fn open_designs(
+    transaction: &Transaction<'_>,
+) -> Result<BTreeSet<TaskStamp>, OpenError> {
     let mut query = transaction
         .prepare("SELECT t.body, w.body FROM task_heads t JOIN workflow_heads w USING(stamp)")
         .map_err(OpenError::Sqlite)?;
@@ -82,7 +84,7 @@ fn open_designs(transaction: &Transaction<'_>) -> Result<BTreeSet<TaskStamp>, Op
     Ok(designs)
 }
 
-fn retained_proposals(
+pub(super) fn retained_proposals(
     transaction: &Transaction<'_>,
     open: &BTreeSet<TaskStamp>,
 ) -> Result<(DesignCycles, BTreeMap<TaskStamp, Actor>), OpenError> {

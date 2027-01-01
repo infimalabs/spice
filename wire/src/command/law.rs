@@ -219,9 +219,8 @@ impl Law {
         optional: &[],
         authority: Authority::Connected,
     };
-    /// Task identity only. Draft images live in the artifact store rather than
-    /// the journal, so the command moves no head a caller could witness; the
-    /// resident refuses any task that is not an unfiled pending Draft.
+    /// Task identity only. Image replacements also prove the ordered image
+    /// citation basis against the artifact store's serialized manifest.
     pub const MEDIA: Self = Self {
         required: &[WitnessKind::Existence],
         optional: &[],
@@ -591,7 +590,7 @@ impl CommandKind {
             Self::TaskWake => Law::WAKE,
             Self::TaskFile => Law::FILE,
             Self::TaskPlace => Law::PLACE,
-            Self::TaskMedia => Law::MEDIA,
+            Self::TaskMedia | Self::TaskArtifactEdit => Law::MEDIA,
             Self::TaskDepends => Law::DEPENDS,
             Self::TaskDone => Law::PROGRESS,
             Self::TaskTarget => Law::TARGET,

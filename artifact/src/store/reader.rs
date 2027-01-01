@@ -10,8 +10,7 @@ use crate::model::{Artifact, ObjectMetadata};
 
 use super::{
     Error, MAX_ARTIFACT_BYTES, METADATA, Store, decode_canonical, object_dir, open_regular_file,
-    payload_path, read_cited, read_manifest, validate_manifest, validate_object,
-    validate_payload_identity,
+    payload_path, read_cited, validate_manifest, validate_object, validate_payload_identity,
 };
 
 /// One opened payload whose citation, object metadata, length, digest, and
@@ -79,7 +78,7 @@ impl Store {
     ) -> Result<ArtifactReader, Error> {
         let _possession = self.acquire()?;
         let task_dir = self.task_dir(task);
-        let manifest = read_manifest(&task_dir, task)?;
+        let manifest = self.read_current(&task_dir, task)?;
         validate_manifest(&task_dir, task, &manifest, false)?;
         let artifact = manifest
             .artifacts

@@ -169,8 +169,10 @@ fn stage_artifact_members(
     state: &StatePaths,
     temporary: &Path,
 ) -> Result<Vec<JournalBackupMember>, Failure> {
-    let store = artifact::Store::new(state.artifacts(), state.artifacts_lock());
-    let generation = store.capture().map_err(artifact_failure)?;
+    let generation = artifact::Store::new(state.artifacts(), state.artifacts_lock())
+        .with_journal(state.journal())
+        .capture()
+        .map_err(artifact_failure)?;
     let mut members = Vec::with_capacity(generation.members().len());
     for artifact in generation.members() {
         let relative = Path::new(ARTIFACT_MEMBERS).join(artifact.path());
