@@ -314,9 +314,11 @@ owns each rule summarized here.
      arrival, free, or lapse does not reset the pass’s research evidence.
      Without questions, claim the Design by name and prepare a direct
      Plan or nested Design. A filed candidate with substantive terms
-     supplies pass readiness. The submission witnesses its exact statement
-     and workflow in the offer; filing never releases it. Adding questions
-     restores steeping and coverage; child terms never count as charges.
+     supplies pass readiness unless another filed candidate lacks acceptance.
+     In that case, edit or withdraw the named candidate before submitting.
+     Submission witnesses exact statement and workflow revisions; filing never
+     releases a candidate. Adding questions restores steeping and coverage;
+     child terms never count as charges.
   3. **Awaiting decision**: `task decide` resolves the exact completed pass.
      An operator-created Design belongs to its creating operator. A team
      Design goes to an independent team peer at normal task intake, without

@@ -716,6 +716,7 @@ mod tests {
             explicit_release: false,
             design_cycle: wire::rooms::DesignCycleFacts::default(),
             design_acceptance_child: None,
+            design_incomplete_candidate: None,
             design_proposal: None,
             design_decision_duty: None,
             nested_acceptance: None,

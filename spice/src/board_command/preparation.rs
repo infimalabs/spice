@@ -275,19 +275,18 @@ pub(super) fn prepare_pass(
             statement.intent,
             &workflow.flow,
         )?;
-        let ready = if preparation.filing_required {
-            term::substantive_term(&statement.term)
-        } else {
-            !statement.term.is_empty()
-        };
-        if ready {
-            offered.push(output);
-        } else if preparation.filing_required {
-            return Err(refusal(
-                "preparation::candidate-incomplete",
-                Some(statement.handle(workflow.phase).to_string()),
-                "give the filed Design candidate substantive acceptance before ending the pass",
-            ));
+        match term::candidate_acceptance(preparation, &statement.term) {
+            term::CandidateAcceptance::Substantive | term::CandidateAcceptance::RetainedOffer => {
+                offered.push(output);
+            }
+            term::CandidateAcceptance::Incomplete => {
+                return Err(refusal(
+                    "preparation::candidate-incomplete",
+                    Some(statement.handle(workflow.phase).to_string()),
+                    "give the filed Design candidate substantive acceptance before ending the pass",
+                ));
+            }
+            term::CandidateAcceptance::Omitted => {}
         }
     }
     if needs_child {

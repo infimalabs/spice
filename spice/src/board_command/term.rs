@@ -68,33 +68,79 @@ pub(crate) trait TermRow {
     }
 }
 
-/// The direct parent a current, substantive Design candidate can support.
-/// A correction inherits another construction, and released work is no
-/// longer in the offer.
-fn design_candidate_parent(row: &impl TermRow) -> Option<&wire::TaskStamp> {
+/// A filed candidate's role in the submitted offer. Retained candidates that
+/// predate explicit filing can be omitted, but cannot lend empty acceptance.
+#[derive(Clone, Copy)]
+pub(super) enum CandidateAcceptance {
+    Substantive,
+    Incomplete,
+    RetainedOffer,
+    Omitted,
+}
+
+pub(super) fn candidate_acceptance(
+    preparation: &wire::TaskPreparation,
+    terms: &[String],
+) -> CandidateAcceptance {
+    if substantive_term(terms) {
+        CandidateAcceptance::Substantive
+    } else if preparation.filing_required {
+        CandidateAcceptance::Incomplete
+    } else if terms.is_empty() {
+        CandidateAcceptance::Omitted
+    } else {
+        CandidateAcceptance::RetainedOffer
+    }
+}
+
+fn design_candidate(row: &impl TermRow) -> Option<(&wire::TaskPreparation, CandidateAcceptance)> {
     let preparation = row.preparation()?;
     let workflow = row.workflow();
-    (&preparation.construction == row.born()
-        && preparation.candidate_for(&preparation.parent, workflow)
+    (preparation.candidate_for(&preparation.parent, workflow)
         && wire::head::is_direct_design_output(
             &preparation.parent,
             Some(preparation),
             row.intent(),
             &workflow.flow,
-        )
-        && substantive_term(row.term()))
-    .then_some(&preparation.parent)
+        ))
+    .then(|| (preparation, candidate_acceptance(preparation, row.term())))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DesignChild<'a> {
+    Supporting(&'a journal::TaskHeads),
+    Blocking(&'a journal::TaskHeads),
 }
 
 pub(super) type DesignChildren<'a> =
-    std::collections::BTreeMap<&'a wire::TaskStamp, &'a journal::TaskHeads>;
+    std::collections::BTreeMap<&'a wire::TaskStamp, DesignChild<'a>>;
 
-/// The first qualifying candidate per parent, in durable task-stamp order.
+/// The first blocking candidate per parent, or the first supporting candidate
+/// when nothing blocks. The frontier visits candidates in task-stamp order.
 pub(super) fn design_children(snapshot: &bus::TaskSnapshot) -> DesignChildren<'_> {
     let mut children = DesignChildren::new();
     for heads in snapshot.allocation_frontier() {
-        if let Some(parent) = design_candidate_parent(heads) {
-            children.entry(parent).or_insert(heads);
+        let Some((preparation, acceptance)) = design_candidate(heads) else {
+            continue;
+        };
+        let parent = &preparation.parent;
+        match acceptance {
+            CandidateAcceptance::Incomplete => {
+                let child = children
+                    .entry(parent)
+                    .or_insert(DesignChild::Blocking(heads));
+                if matches!(child, DesignChild::Supporting(_)) {
+                    *child = DesignChild::Blocking(heads);
+                }
+            }
+            CandidateAcceptance::Substantive
+                if preparation.construction == heads.statement().body().born =>
+            {
+                children
+                    .entry(parent)
+                    .or_insert(DesignChild::Supporting(heads));
+            }
+            _ => {}
         }
     }
     children
@@ -106,10 +152,7 @@ pub(super) fn design_readiness<'a>(
     facts: &bus::TaskFacts,
     heads: &journal::TaskHeads,
     children: &DesignChildren<'a>,
-) -> (
-    wire::rooms::DesignCycleFacts,
-    Option<&'a journal::TaskHeads>,
-) {
+) -> (wire::rooms::DesignCycleFacts, Option<DesignChild<'a>>) {
     let statement = heads.statement().body();
     let mut design = facts.design(statement);
     let child = if termless_design(statement.intent, &statement.term)
@@ -120,7 +163,7 @@ pub(super) fn design_readiness<'a>(
     } else {
         None
     };
-    design.child_supported = child.is_some();
+    design.child_supported = matches!(child, Some(DesignChild::Supporting(_)));
     (design, child)
 }
 
@@ -212,7 +255,11 @@ pub(super) fn project_term<'a, T: TermRow + 'a>(
         if intent == Some(wire::TaskIntent::Plan) {
             planning::is_plan_output(born, *row)
         } else if intent == Some(wire::TaskIntent::Design) {
-            design_candidate_parent(*row) == Some(born)
+            design_candidate(*row).is_some_and(|(preparation, acceptance)| {
+                preparation.parent == *born
+                    && preparation.construction == *row.born()
+                    && matches!(acceptance, CandidateAcceptance::Substantive)
+            })
         } else if intent == Some(wire::TaskIntent::OpportunisticDesign) {
             row.independent_parent().is_none() && row.direct_parent() == Some(born) && row.lends()
         } else {

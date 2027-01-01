@@ -235,10 +235,23 @@ fn readiness_and_completion_follow_the_current_child_and_questions() {
     );
     expected.push(workflow);
 
+    let sibling = add_plan_output(&bus, epoch, &design, "Independent proposed route");
+
     revise_terms(&bus, epoch, &child, &[]);
-    let no_child = board(&bus, epoch, lane.clone());
-    assert_eq!(cycle(&no_child, &design), GatheringInput);
-    assert!(at(&no_child, &design).design_acceptance_child.is_none());
+    let blocked = board(&bus, epoch, lane.clone());
+    assert_eq!(cycle(&blocked, &design), GatheringInput);
+    let blocked_design = at(&blocked, &design);
+    let blocked_handle = &at(&blocked, &child).statement.body.handle;
+    assert_eq!(
+        blocked_design.design_incomplete_candidate.as_ref(),
+        Some(blocked_handle)
+    );
+    assert!(
+        blocked_design
+            .design_research()
+            .unwrap()
+            .contains(blocked_handle.as_str())
+    );
     refused(
         complete_share(&bus, epoch, seat, &design),
         "preparation::candidate-incomplete",
@@ -260,6 +273,16 @@ fn readiness_and_completion_follow_the_current_child_and_questions() {
         Outcome::Reply(_)
     ));
     assert_retains_preparation(&bus, epoch, seat, &design);
+
+    revise_terms(&bus, epoch, &child, &[]);
+    super::pass::withdraw(&bus, epoch, &child);
+    let remaining = board(&bus, epoch, lane.clone());
+    assert_eq!(cycle(&remaining, &design), ReadyForPass);
+    assert_eq!(
+        at(&remaining, &design).design_acceptance_child.as_ref(),
+        Some(&at(&remaining, &sibling).statement.body.handle)
+    );
+    assert!(at(&remaining, &sibling).workflow.body.is_draft());
 
     revise_terms(
         &bus,
