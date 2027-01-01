@@ -33,6 +33,7 @@ mod listener;
 mod socket;
 
 pub use capabilities::{Capabilities, CapabilityError};
+pub use history::{HistoryPolicy, HistoryPolicyControl, HistoryWidth};
 use listener::ClosingListener;
 use socket::{admit_headers, is_dark, reachable_as, socket};
 
@@ -281,6 +282,7 @@ impl SurfaceState {
                 command,
                 answer,
                 response_sent,
+                _foreground: self.stream.as_ref().and_then(|_| self.history.foreground()),
             },
             dark,
         );
@@ -347,6 +349,7 @@ pub struct ControlRequest {
     command: wire::AdmittedCommand,
     answer: oneshot::Sender<wire::Outcome<wire::intent::CommandAnswer>>,
     response_sent: oneshot::Receiver<()>,
+    _foreground: Option<history::Foreground>,
 }
 
 #[derive(Debug)]
@@ -595,6 +598,13 @@ impl Server {
     /// Bound address, which is what was asked for with the port resolved.
     pub fn local_addr(&self) -> Result<SocketAddr, std::io::Error> {
         self.listener.bound_address()
+    }
+
+    /// Select adaptive or pinned history admission on this bound surface.
+    /// The handle remains usable while the listener is serving.
+    #[must_use]
+    pub fn history_policy_control(&self) -> HistoryPolicyControl {
+        self.state.history.policy_control()
     }
 
     /// Writer for agent prose on a streaming surface.

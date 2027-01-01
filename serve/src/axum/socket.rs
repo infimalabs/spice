@@ -1124,7 +1124,7 @@ async fn route_stream(
         wire::StreamRequest::MessageHistory { .. } => {
             unreachable!("history requests are scheduled before synchronous routing")
         }
-        wire::StreamRequest::Ping { .. } => config_probe_off_runtime(source, &request).await,
+        wire::StreamRequest::Ping { .. } => config_probe_off_runtime(source, &request, state).await,
     };
     start_live_fault_subscription(source, subscription.as_ref(), faults);
     route_stream_result(socket, state, accepted, capability, request.id(), result).await
@@ -1133,18 +1133,26 @@ async fn route_stream(
 async fn config_probe_off_runtime(
     source: &crate::stream::Source,
     request: &wire::StreamRequest,
+    state: &SurfaceState,
 ) -> Result<wire::StreamFrame, crate::stream::Failure> {
+    request
+        .admit(state.epoch)
+        .map_err(crate::stream::Failure::admission)?;
     let source = source.clone();
-    let request = request.clone();
-    tokio::task::spawn_blocking(move || source.pong(&request))
-        .await
-        .unwrap_or_else(|error| {
-            Err(crate::stream::Failure::Fault(wire::Fault {
-                class: wire::FaultClass::Environment,
-                reason: "stream::config-capture-abandoned".to_owned(),
-                detail: error.to_string(),
-            }))
-        })
+    let id = request.id();
+    let foreground = state.history.foreground();
+    tokio::task::spawn_blocking(move || {
+        let _foreground = foreground;
+        source.capture_pong(id)
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(crate::stream::Failure::Fault(wire::Fault {
+            class: wire::FaultClass::Environment,
+            reason: "stream::config-capture-abandoned".to_owned(),
+            detail: error.to_string(),
+        }))
+    })
 }
 
 /// Answer one history request from the blocking pool, not the runtime thread.

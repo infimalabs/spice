@@ -154,6 +154,12 @@ demand refuses as `stream::message-history-busy`. Scans run off the async
 control path; a slow history read must not block a heartbeat, send, or sibling
 lane's control operation.
 
+When history is waiting, overlapping admitted commands and stream probes
+reduce the cap on new scans. Capacity returns after that foreground work
+drains. A lower cap never interrupts a scan or changes the order of requests.
+A queued disconnect releases its demand; a disconnected running scan keeps
+its slot until it returns.
+
 ### Stream ordering guarantees
 
 The [stream contract](../invariants/identity.md#identity-a-resume-cursor-belongs-to-one-exact-stream)
