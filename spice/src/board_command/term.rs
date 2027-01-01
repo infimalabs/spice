@@ -1,14 +1,9 @@
 //! The one acceptance admission every successful completion shares.
 //!
-//! A phase advance, a final completion, a clean review verdict, and the
-//! arrival that ends a Design pass each need an acceptance contract: substantive acceptance on
-//! the task's own statement, or on activated work directly linked to it by a
-//! dependency in either direction. Linked work lends its acceptance while it
-//! is pending, whatever its intent. Drafts assert no completion authority. The
-//! rule reads current statements and links when the task completes; no
-//! statement, acceptance, phase, or link change rewrites a flow.
-//! A task whose intent is Plan is the one exception: it completes only through
-//! linked executable output (`planning::require_output`), never its own AC.
+//! Phase advancement, completion, clean review, and the close of a Design
+//! pass read substantive acceptance from the task or a qualifying immediate
+//! construction child. Dependencies never confer acceptance. A Plan's
+//! completion additionally requires executable output, never its own terms.
 
 use super::*;
 
@@ -21,49 +16,47 @@ pub(crate) fn substantive_term(term: &[String]) -> bool {
 pub(crate) enum Term<'a, T = BoardTask> {
     /// The task's own statement carries substantive acceptance.
     Own,
-    /// Only directly linked work does: the task's own prerequisites in
-    /// statement order, then the tasks that depend on it in board order.
-    Linked(Vec<&'a T>),
-    /// Neither the task nor any directly linked work does.
+    /// One admitted direct child carries the task's acceptance.
+    Child(&'a T),
+    /// Neither the task nor a qualifying child carries acceptance.
     Missing,
 }
 
-/// Project where `statement`'s acceptance contract stands on `board`.
-pub(super) fn term<'a>(
-    board: &'a BoardAnswer,
-    statement: &wire::intent::BoardStatement,
-) -> Result<Term<'a>, Outcome<CommandAnswer>> {
-    if !substantive_term(&statement.term) {
-        for dependency in &statement.dependencies {
-            if !board
-                .tasks
-                .iter()
-                .any(|task| task.statement.body.born == *dependency)
-            {
-                return Err(protocol_fault(
-                    "task::board-incoherent",
-                    "a stored dependency has no visible board task",
-                ));
-            }
-        }
-    }
-    Ok(project_term(
+fn term<'a>(board: &'a BoardAnswer, statement: &wire::intent::BoardStatement) -> Term<'a> {
+    project_term(
         &statement.term,
         &statement.born,
-        &statement.dependencies,
+        statement.intent,
         board.tasks.iter(),
-    ))
+    )
 }
 
 /// Borrowed current authority shared by completion and claimant disclosure.
 pub(crate) trait TermRow {
     fn term(&self) -> &[String];
     fn born(&self) -> &wire::TaskStamp;
-    fn dependencies(&self) -> &[wire::TaskStamp];
+    fn independent_parent(&self) -> Option<&wire::TaskStamp>;
     fn preparation(&self) -> Option<&wire::TaskPreparation>;
     fn intent(&self) -> Option<wire::TaskIntent>;
     fn workflow(&self) -> &wire::WorkflowHead;
     fn term_handle(&self) -> String;
+
+    fn direct_parent(&self) -> Option<&wire::TaskStamp> {
+        self.preparation()
+            .filter(|preparation| &preparation.construction == self.born())
+            .map(|preparation| &preparation.parent)
+            .or_else(|| self.independent_parent())
+    }
+
+    fn lends(&self) -> bool {
+        let workflow = self.workflow();
+        workflow.status.is_pending()
+            && substantive_term(self.term())
+            && (workflow.is_activated()
+                || self
+                    .preparation()
+                    .is_some_and(|preparation| !preparation.is_parked(workflow)))
+    }
 }
 
 impl TermRow for BoardTask {
@@ -73,8 +66,8 @@ impl TermRow for BoardTask {
     fn born(&self) -> &wire::TaskStamp {
         &self.statement.body.born
     }
-    fn dependencies(&self) -> &[wire::TaskStamp] {
-        &self.statement.body.dependencies
+    fn independent_parent(&self) -> Option<&wire::TaskStamp> {
+        self.statement.body.construction_parent.as_ref()
     }
     fn preparation(&self) -> Option<&wire::TaskPreparation> {
         self.statement.body.preparation.as_ref()
@@ -97,8 +90,8 @@ impl TermRow for Entry {
     fn born(&self) -> &wire::TaskStamp {
         self.born()
     }
-    fn dependencies(&self) -> &[wire::TaskStamp] {
-        &self.statement().dependencies
+    fn independent_parent(&self) -> Option<&wire::TaskStamp> {
+        self.statement().construction_parent.as_ref()
     }
     fn preparation(&self) -> Option<&wire::TaskPreparation> {
         self.statement().preparation.as_ref()
@@ -121,8 +114,8 @@ impl TermRow for journal::TaskHeads {
     fn born(&self) -> &wire::TaskStamp {
         &self.statement().body().born
     }
-    fn dependencies(&self) -> &[wire::TaskStamp] {
-        &self.statement().body().dependencies
+    fn independent_parent(&self) -> Option<&wire::TaskStamp> {
+        self.statement().body().construction_parent.as_ref()
     }
     fn preparation(&self) -> Option<&wire::TaskPreparation> {
         self.statement().body().preparation.as_ref()
@@ -144,28 +137,22 @@ impl TermRow for journal::TaskHeads {
 pub(super) fn project_term<'a, T: TermRow + 'a>(
     own: &[String],
     born: &wire::TaskStamp,
-    dependencies: &[wire::TaskStamp],
-    rows: impl Iterator<Item = &'a T> + Clone,
+    intent: Option<wire::TaskIntent>,
+    mut rows: impl Iterator<Item = &'a T>,
 ) -> Term<'a, T> {
     if substantive_term(own) {
         return Term::Own;
     }
-    let mut linked = Vec::new();
-    for dependency in dependencies {
-        if let Some(row) = rows.clone().find(|row| row.born() == dependency)
-            && lends(row.term(), row.workflow())
-        {
-            linked.push(row);
+    rows.find(|row| {
+        if intent == Some(wire::TaskIntent::Plan) {
+            planning::is_plan_output(born, *row)
+        } else if intent.is_some_and(wire::TaskIntent::is_design) {
+            row.independent_parent().is_none() && row.direct_parent() == Some(born) && row.lends()
+        } else {
+            row.direct_parent() == Some(born) && row.lends()
         }
-    }
-    linked.extend(
-        rows.filter(|row| row.dependencies().contains(born) && lends(row.term(), row.workflow())),
-    );
-    if linked.is_empty() {
-        Term::Missing
-    } else {
-        Term::Linked(linked)
-    }
+    })
+    .map_or(Term::Missing, Term::Child)
 }
 
 /// Current completion contract, independent of taste, possession and flow.
@@ -175,7 +162,6 @@ pub(super) fn project_term<'a, T: TermRow + 'a>(
 pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
     own: &[String],
     born: &wire::TaskStamp,
-    dependencies: &[wire::TaskStamp],
     intent: Option<wire::TaskIntent>,
     rows: impl Iterator<Item = &'a T> + Clone,
 ) -> String {
@@ -216,13 +202,10 @@ pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
                 .join(", "),
         );
     }
-    match project_term(own, born, dependencies, rows) {
+    match project_term(own, born, intent, rows) {
         Term::Own => "Completion contract: own AC.".to_owned(),
-        Term::Linked(rows) => format!(
-            "Completion contract: linked AC ({}).",
-            rows.iter().map(|row| row.term_handle()).collect::<Vec<_>>().join(", "),
-        ),
-        Term::Missing => "Completion contract: unspecified. Work may continue; successful completion needs own AC, directly linked pending AC-bearing work in either direction, or an applicable no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.".to_owned(),
+        Term::Child(child) => format!("Completion contract: child AC ({}).", child.term_handle()),
+        Term::Missing => "Completion contract: unspecified. Work may continue; successful completion needs own AC, a qualifying direct child carrying AC, or an applicable no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.".to_owned(),
     }
 }
 
@@ -239,7 +222,7 @@ pub(crate) struct ClaimContract {
 /// The current completion and research guidance of every active claim whose
 /// holder has acknowledged its task's current generation.
 ///
-/// Linked work settling, being filed, or newly linking moves such a contract
+/// A child being filed, settling, or changing its terms moves such a contract
 /// without moving the borrower's generation. A resident-minted claim hears
 /// the initial value through its one assignment notice, then this projection
 /// carries later changes just as it does for a hand-taken claim. A claim
@@ -282,7 +265,6 @@ pub(crate) fn claim_contracts(snapshot: &bus::TaskSnapshot) -> Vec<ClaimContract
                     completion_contract(
                         &statement.term,
                         &statement.born,
-                        &statement.dependencies,
                         statement.intent,
                         snapshot.tasks().iter(),
                     )
@@ -290,7 +272,6 @@ pub(crate) fn claim_contracts(snapshot: &bus::TaskSnapshot) -> Vec<ClaimContract
                     completion_contract(
                         &statement.term,
                         &statement.born,
-                        &statement.dependencies,
                         statement.intent,
                         rows.iter().copied(),
                     )
@@ -300,46 +281,18 @@ pub(crate) fn claim_contracts(snapshot: &bus::TaskSnapshot) -> Vec<ClaimContract
         .collect()
 }
 
-/// Whether linked activated work in this state lends its acceptance to its
-/// neighbors; a draft asserts no completion authority.
-pub(super) fn lends(term: &[String], workflow: &wire::WorkflowHead) -> bool {
-    workflow.is_activated() && workflow.status.is_pending() && substantive_term(term)
-}
-
-/// Whether a task with this statement and workflow lends its acceptance to a
-/// member of `borrowers` by depending on it. Reads that project a borrower's
-/// acceptance carry these pending lenders regardless of edge direction.
-pub(super) fn lends_across(
-    term: &[String],
-    workflow: &wire::WorkflowHead,
-    dependencies: &[wire::TaskStamp],
-    borrowers: &std::collections::BTreeSet<wire::TaskStamp>,
-) -> bool {
-    lends(term, workflow)
-        && dependencies
-            .iter()
-            .any(|dependency| borrowers.contains(dependency))
-}
-
-/// Push the witnesses guarding the linked work `task`'s acceptance rests on;
-/// a task carrying its own acceptance is guarded by its own statement witness.
-pub(super) fn term_witnesses(
-    board: &BoardAnswer,
-    task: &BoardTask,
-    expected: &mut Vec<Witness>,
-) -> Result<(), Outcome<CommandAnswer>> {
-    if let Term::Linked(linked) = term(board, &task.statement.body)? {
-        for work in linked {
-            expected.push(statement_witness(work));
-            expected.push(workflow_witness(work));
-        }
+/// Witness the exact child supplying acceptance; the task's own statement is
+/// already witnessed by the caller.
+pub(super) fn term_witnesses(board: &BoardAnswer, task: &BoardTask, expected: &mut Vec<Witness>) {
+    if let Term::Child(child) = term(board, &task.statement.body) {
+        expected.push(statement_witness(child));
+        expected.push(workflow_witness(child));
     }
-    Ok(())
 }
 
 /// Admit a successful completion of `task` only on an acceptance contract:
-/// its own statement, which every completion witnesses, or one directly linked
-/// task lending acceptance whose statement and workflow the command witnessed.
+/// its own statement, or a qualifying direct child whose statement and
+/// workflow the command witnessed.
 /// A refusal moves no flow, phase, or claim.
 pub(super) fn require_term(
     snapshot: &ValidatedSnapshot,
@@ -352,21 +305,21 @@ pub(super) fn require_term(
         expected.contains(&statement_witness(work)) && expected.contains(&workflow_witness(work))
     };
     let handle = row.statement.body.handle.to_string();
-    match term(&snapshot.answer, &row.statement.body)? {
+    match term(&snapshot.answer, &row.statement.body) {
         Term::Own => Ok(()),
-        Term::Linked(linked) if linked.iter().any(|work| witnessed(work)) => Ok(()),
-        Term::Linked(_) => Err(refusal(
+        Term::Child(child) if witnessed(child) => Ok(()),
+        Term::Child(_) => Err(refusal(
             "task::term-witness-missing",
             Some(handle),
-            "read the current task and the linked work carrying its acceptance, then retry",
+            "read the current task and the child carrying its acceptance, then retry",
         )),
         Term::Missing => Err(refusal(
             "task::term-missing",
             Some(handle.clone()),
             format!(
                 "a task completes only on an acceptance contract: add one with `spice task \
-                 modify {handle} --term TEXT`, or link pending work carrying acceptance with \
-                 `spice task depends`; a Plan whose need warrants no work records why with \
+                 modify {handle} --term TEXT`, or file a direct child with substantive acceptance; \
+                 a Plan whose need warrants no work records why with \
                  `spice task done --disposition no-work|duplicate|covered|deferred [--cover \
                  HANDLE|COMMIT]`"
             ),

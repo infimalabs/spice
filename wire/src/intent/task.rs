@@ -75,7 +75,7 @@ pub struct TaskAdd {
         deserialize_with = "crate::optional::present"
     )]
     pub intent: Option<crate::TaskIntent>,
-    /// Existing Plan or Design context this Plan prepares within.
+    /// Existing task under which to construct the new work.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

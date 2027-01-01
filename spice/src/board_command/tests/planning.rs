@@ -711,7 +711,7 @@ fn a_plan_phase_of_ordinary_work_completes_on_its_own_acceptance() {
 }
 
 #[test]
-fn ordinary_work_completes_on_its_own_or_a_prerequisites_acceptance() {
+fn ordinary_work_completes_on_substantive_child_acceptance() {
     let (root, bus, epoch, seats) = fixture("ordinary-acceptance", 1);
     let lane = Actor::Lane(seats[0].lane);
     let task = add_task_with_term(
@@ -739,18 +739,20 @@ fn ordinary_work_completes_on_its_own_or_a_prerequisites_acceptance() {
             })
     );
 
-    let prerequisite = add_task_with_term(
+    let child = construct(
         &bus,
         epoch,
-        "ORDINARY-prereq",
-        "Accepted prerequisite",
-        "/board/test",
-        Some("todo"),
-        &["the prerequisite behavior is verified"],
+        &task,
+        "Accepted implementation",
+        false,
+        &["The implementation is verified"],
     );
-    connect_child(&bus, epoch, &task, &prerequisite);
-    // The prerequisite's acceptance lets the draft leave for todo, and the
-    // same linked contract then completes that phase.
+    assert!(
+        at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &child)
+            .workflow
+            .body
+            .is_activated()
+    );
     assert_committed(complete(&bus, epoch, &seats[0], &task));
     let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert_eq!(at(&view, &task).workflow.body.phase.as_str(), "todo");

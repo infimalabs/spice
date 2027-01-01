@@ -271,16 +271,14 @@ fn file_candidate(
             &entry.workflow().flow,
         )?;
         let mut expected = vec![statement_witness(parent), workflow_witness(parent)];
-        if parent.workflow.body.is_draft()
-            || !nesting::accepts_candidates(parent.statement.body.intent, &parent.workflow.body)
-        {
+        if !nesting::accepts_candidates(parent.statement.body.intent, &parent.workflow.body) {
             let detail = if recoverable(entry, preparation, parent) {
                 format!(
                     "an operator can recover this Draft with `spice task file {} --recover`",
                     entry.handle()
                 )
             } else {
-                "file candidates only under an active Plan or open Design".to_owned()
+                "file candidates only under a pending Plan or open Design".to_owned()
             };
             return Err(refusal(
                 "task::file-parent-not-open",
@@ -288,7 +286,10 @@ fn file_candidate(
                 detail,
             ));
         }
-        if !command.holds(wire::principal::PrincipalRole::Operator) {
+        let author = planning::owns_unclaimed_draft(parent, command.actor());
+        if author {
+            expected.push(claim_witness(parent));
+        } else if !command.holds(wire::principal::PrincipalRole::Operator) {
             let parent_entry = snapshot
                 .entries
                 .iter()
@@ -506,7 +507,6 @@ fn file_answer(
             completion_contract(
                 &post.statement().term,
                 post.born(),
-                &post.statement().dependencies,
                 post.statement().intent,
                 snapshot.entries.iter(),
             )

@@ -456,6 +456,7 @@ fn seed_task_added(
         .fact(
             wire::body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: "Native trust fixture".into(),
@@ -565,6 +566,7 @@ fn seed_authority_heads(write: &mut JournalWrite, seed: AuthoritySeed<'_>) {
     let requirement_digest = digest.clone();
     write.task_head(added, move |position| wire::TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: position,

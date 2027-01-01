@@ -148,7 +148,6 @@ fn taste_holds(
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
                         &statement.born,
-                        &statement.dependencies,
                         statement.intent,
                         snapshot.tasks().iter(),
                     ),
@@ -186,7 +185,6 @@ fn assignment_notices(snapshot: &bus::TaskSnapshot) -> Vec<(CanonicalUuid, TaskA
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
                         &statement.born,
-                        &statement.dependencies,
                         statement.intent,
                         snapshot.tasks().iter(),
                     ),
@@ -544,7 +542,6 @@ fn task_notices(
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
                         &statement.born,
-                        &statement.dependencies,
                         statement.intent,
                         snapshot.tasks().iter(),
                     ),

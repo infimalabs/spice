@@ -55,6 +55,7 @@ fn newcomer() -> Actor {
 fn review_row(disposition: ClaimDisposition, target: u32) -> Entry {
     let statement = TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: stamp("BOARD-r1"),
         topic_origin: seq(1),

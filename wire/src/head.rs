@@ -467,6 +467,14 @@ pub struct TaskHead {
         deserialize_with = "crate::optional::present"
     )]
     pub preparation: Option<TaskPreparation>,
+    /// Immediate construction parent of independently filed work. Unlike
+    /// preparation, this birth association confers no release authority.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub construction_parent: Option<TaskStamp>,
     /// Creation provenance, immutable across statement revisions.
     pub provenance: crate::TaskProvenance,
     /// Creation-time transcript authority, immutable across statement revisions.

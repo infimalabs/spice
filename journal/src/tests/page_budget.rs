@@ -57,7 +57,7 @@ fn assert_page_probe_metrics(budget: FactReadBudget) {
 }
 
 #[test]
-fn direct_task_neighbors_follow_both_current_edge_directions_across_pages() {
+fn construction_pages_include_both_child_kinds_but_not_dependency_neighbors() {
     let journal = authority_fixture();
     let original: TaskStamp = "1kKRRsDPx".parse().expect("fixture stamp");
     let heads = journal
@@ -65,17 +65,23 @@ fn direct_task_neighbors_follow_both_current_edge_directions_across_pages() {
         .expect("fixture reads")
         .expect("fixture task exists");
     let root = TaskStamp::for_micros(10).expect("root stamp");
-    let prerequisite = TaskStamp::for_micros(11).expect("prerequisite stamp");
-    let dependent = TaskStamp::for_micros(12).expect("dependent stamp");
-    let unrelated = TaskStamp::for_micros(13).expect("unrelated stamp");
-    for stamp in [&root, &prerequisite, &dependent, &unrelated] {
+    let independent = TaskStamp::for_micros(11).expect("independent child stamp");
+    let controlled = TaskStamp::for_micros(12).expect("controlled child stamp");
+    let unrelated = TaskStamp::for_micros(13).expect("dependency stamp");
+    for stamp in [&root, &independent, &controlled, &unrelated] {
         let mut statement = heads.statement().body().clone();
         statement.born = stamp.clone();
-        statement.dependencies = if stamp == &dependent {
-            vec![root.clone()]
-        } else {
-            Vec::new()
-        };
+        statement.construction_parent = (stamp == &independent).then(|| root.clone());
+        statement.preparation = (stamp == &controlled).then(|| wire::TaskPreparation {
+            parent: root.clone(),
+            controller: root.clone(),
+            construction: controlled.clone(),
+            filing_required: false,
+        });
+        statement.dependencies = (stamp == &unrelated)
+            .then(|| root.clone())
+            .into_iter()
+            .collect();
         insert_task_head(
             &journal.connection,
             stamp.as_str(),
@@ -107,9 +113,7 @@ fn direct_task_neighbors_follow_both_current_edge_directions_across_pages() {
     }
     let budget = FactReadBudget::new(1, MAX_RETAINED_FACT_PAGE_BYTES).expect("one-row budget");
     let first = journal
-        .read(|read| {
-            read.task_neighbor_head_page(&root, std::slice::from_ref(&prerequisite), None, budget)
-        })
+        .read(|read| read.task_construction_head_page(&root, false, None, budget))
         .expect("first neighbor page");
     assert_eq!(
         first
@@ -117,16 +121,11 @@ fn direct_task_neighbors_follow_both_current_edge_directions_across_pages() {
             .iter()
             .map(|row| &row.statement().body().born)
             .collect::<Vec<_>>(),
-        [&prerequisite]
+        [&independent]
     );
     let second = journal
         .read(|read| {
-            read.task_neighbor_head_page(
-                &root,
-                std::slice::from_ref(&prerequisite),
-                first.continuation.as_ref(),
-                budget,
-            )
+            read.task_construction_head_page(&root, false, first.continuation.as_ref(), budget)
         })
         .expect("second neighbor page");
     assert_eq!(
@@ -135,15 +134,7 @@ fn direct_task_neighbors_follow_both_current_edge_directions_across_pages() {
             .iter()
             .map(|row| &row.statement().body().born)
             .collect::<Vec<_>>(),
-        [&dependent]
+        [&controlled]
     );
     assert!(second.continuation.is_none());
-    journal.connection.execute(
-        "UPDATE task_heads SET body = CAST(json_set(CAST(body AS TEXT), '$.dependencies', json('[]')) AS BLOB) WHERE stamp = ?1",
-        params![dependent.as_str()],
-    ).expect("unlink dependent");
-    let removed = journal
-        .read(|read| read.task_neighbor_head_page(&root, &[], None, budget))
-        .expect("unlinked neighbor page");
-    assert!(removed.rows.is_empty());
 }

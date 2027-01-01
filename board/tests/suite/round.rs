@@ -40,6 +40,7 @@ fn task() -> TaskStamp {
 fn statement() -> TaskHead {
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: task(),
         topic_origin: seq(1),

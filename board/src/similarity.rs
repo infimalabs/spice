@@ -696,6 +696,7 @@ mod tests {
         let seq = wire::Seq::new(revision).expect("fixture position");
         TaskHead {
             preparation: None,
+            construction_parent: None,
             intent: None,
             born: born.clone(),
             topic_origin: seq,

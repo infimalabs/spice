@@ -106,6 +106,7 @@ pub(in crate::board_command) fn expand_task_selection(
         }
         if let Some(heads) = observed.task_heads(&task) {
             pending.extend(heads.statement().body().dependencies.iter().cloned());
+            pending.extend(heads.statement().body().construction_parent.iter().cloned());
             if let Some(preparation) = &heads.statement().body().preparation {
                 pending.extend([
                     preparation.parent.clone(),

@@ -61,21 +61,20 @@ impl JournalRead<'_> {
         )
     }
 
-    /// Current direct neighbors in either dependency direction, including settled work.
-    pub fn task_neighbor_head_page(
+    /// Current construction children and, for Plan completion, rows carrying
+    /// the Plan's retained construction authority.
+    pub fn task_construction_head_page(
         &self,
         task: &wire::TaskStamp,
-        dependencies: &[wire::TaskStamp],
+        include_construction_owner: bool,
         after: Option<&wire::TaskStamp>,
         budget: FactReadBudget,
     ) -> Result<TaskHeadPage, GuardError> {
-        let dependencies = serde_json::to_string(dependencies)
-            .map_err(|error| GuardError::Invalid(error.to_string()))?;
         self.task_head_page_with(
-            TASK_NEIGHBOR_PAGE_SQL,
+            TASK_CONSTRUCTION_PAGE_SQL,
             params![
                 task.as_str(),
-                dependencies,
+                include_construction_owner,
                 after.map(wire::TaskStamp::as_str),
                 query_limit(budget)?
             ],
@@ -412,11 +411,12 @@ const TASK_PAGE_SQL: &str = "WITH task_stamps(stamp) AS (\
   LEFT JOIN completion_heads AS completion ON completion.stamp = keys.stamp \
  ORDER BY keys.stamp LIMIT ?2";
 
-const TASK_NEIGHBOR_PAGE_SQL: &str = "WITH task_stamps(stamp) AS (\
+const TASK_CONSTRUCTION_PAGE_SQL: &str = "WITH task_stamps(stamp) AS (\
     SELECT stamp FROM task_heads \
      WHERE stamp > COALESCE(?3, '') AND (\
-       stamp IN (SELECT value FROM json_each(?2)) OR \
-       EXISTS (SELECT 1 FROM json_each(CAST(body AS TEXT), '$.dependencies') WHERE value = ?1)) \
+       json_extract(CAST(body AS TEXT), '$.construction_parent') = ?1 OR \
+       json_extract(CAST(body AS TEXT), '$.preparation.parent') = ?1 OR \
+       (?2 AND json_extract(CAST(body AS TEXT), '$.preparation.construction') = ?1)) \
      ORDER BY stamp LIMIT ?4\
 ) SELECT keys.stamp, statement.head_seq, length(statement.body), statement.body, \
          workflow.head_seq, length(workflow.body), workflow.body, \

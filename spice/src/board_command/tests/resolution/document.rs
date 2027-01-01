@@ -290,7 +290,7 @@ fn a_submitted_draft_holder_advances_it_only_once_acceptance_exists() {
 }
 
 #[test]
-fn a_submitted_draft_holder_advances_on_connected_child_acceptance() {
+fn a_submitted_draft_holder_advances_on_constructed_child_acceptance() {
     let (root, bus, epoch, seats) = fixture("plan-child-proof", 1);
     let lane = Actor::Lane(seats[0].lane);
     let parent = add_raw_task(
@@ -301,16 +301,15 @@ fn a_submitted_draft_holder_advances_on_connected_child_acceptance() {
         &[],
         None,
     );
-    let child = add_raw_task(
+    construct(
         &bus,
         epoch,
-        "PLAN-1kLGp008x",
-        "WK-28 accepted child",
-        &["child carries acceptance"],
-        None,
+        &parent,
+        "Accepted child",
+        false,
+        &["The child carries acceptance"],
     );
     claim_task(&bus, epoch, &seats[0], &lane, &parent);
-    connect_child(&bus, epoch, &parent, &child);
 
     let held = board(&bus, epoch, lane.clone());
     assert_committed(issue(
@@ -342,7 +341,7 @@ fn a_submitted_draft_holder_advances_on_connected_child_acceptance() {
 }
 
 #[test]
-fn a_plan_only_flow_completes_with_a_connected_accepted_child() {
+fn a_plan_only_route_completes_with_a_constructed_accepted_child() {
     let (root, bus, epoch, seats) = fixture("plan-only-child-completes", 1);
     let lane = Actor::Lane(seats[0].lane);
     let parent = add_raw_task(
@@ -353,16 +352,15 @@ fn a_plan_only_flow_completes_with_a_connected_accepted_child() {
         &[],
         Some("plan"),
     );
-    let child = add_raw_task(
+    construct(
         &bus,
         epoch,
-        "PLAN-1kLGp00Cx",
-        "WK-30 accepted child",
-        &["child owns implementation acceptance"],
-        None,
+        &parent,
+        "Accepted implementation",
+        false,
+        &["The child owns acceptance"],
     );
     claim_task(&bus, epoch, &seats[0], &lane, &parent);
-    connect_child(&bus, epoch, &parent, &child);
     let held = board(&bus, epoch, lane.clone());
     assert_committed(issue(
         &bus,

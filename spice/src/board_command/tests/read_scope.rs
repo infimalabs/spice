@@ -124,6 +124,7 @@ fn push_task(
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent,
                 task: task.clone(),
                 title: fixture.title.clone(),
@@ -149,6 +150,7 @@ fn push_task(
     let statement_creation = creation.clone();
     write.task_head(added, move |position| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent,
         born: statement_task,
         topic_origin: position,

@@ -352,7 +352,7 @@ fn assert_plan_carry_and_replay(
 }
 
 #[test]
-fn selected_plan_reads_gate_completion_with_current_reverse_child_heads() {
+fn scoped_progress_requires_current_constructed_child_heads() {
     let (root, bus, epoch, seats) = fixture("gated-plan-child", 1);
     let lane = Actor::Lane(seats[0].lane);
     let plan = add_raw_task(
@@ -363,17 +363,14 @@ fn selected_plan_reads_gate_completion_with_current_reverse_child_heads() {
         &[],
         Some("plan"),
     );
-    let child = add_raw_task(
+    let child = construct(
         &bus,
         epoch,
-        "PLAN-1kRKw9Qpx",
+        &plan,
         "Accepted implementation",
-        &["the implementation behavior is verified"],
-        Some("todo"),
+        false,
+        &["The output is verified"],
     );
-    connect_child(&bus, epoch, &child, &plan);
-    // The child's acceptance lets the holder advance the plan out of draft;
-    // the claim carries into the plan phase.
     super::super::capture_for(&bus, epoch, &seats[0], &plan);
     complete_plan_phase(&bus, epoch, &seats[0], &lane, &plan);
     let unrelated = todo_task(&bus, epoch, "unrelated", "Unrelated work");
@@ -406,7 +403,7 @@ fn selected_plan_reads_gate_completion_with_current_reverse_child_heads() {
         seats[0].occupant,
         false,
     )
-    .expect("ambient plan completion carries reverse child witnesses");
+    .expect("progress carries constructed child witnesses");
     assert!(stale_expected.contains(&statement_witness(child_heads)));
     assert!(stale_expected.contains(&workflow_witness(child_heads)));
 

@@ -375,6 +375,7 @@ fn seeded_at(path: Option<&Path>, residency: bool, current: &str) -> Journal {
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: born(),
                 title: "Lapse possession".to_owned(),
@@ -400,6 +401,7 @@ fn seeded_at(path: Option<&Path>, residency: bool, current: &str) -> Journal {
     let statement_origin = wire::TaskProvenance::Task(born());
     write.task_head(fact, move |position| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: born(),
         topic_origin: position,

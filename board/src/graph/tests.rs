@@ -25,6 +25,7 @@ fn entry(task: TaskStamp) -> Entry {
     let origin = wire::TaskProvenance::Task(task.clone());
     let statement = TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: task,
         topic_origin: Seq::new(1).expect("nonzero sequence"),
@@ -87,6 +88,7 @@ fn added_with_flow(position: u64, task: TaskStamp, flow: &[&str]) -> Envelope<An
         Actor::Spice,
         body::TaskAdded {
             preparation: None,
+            construction_parent: None,
             intent: None,
             task,
             title: "Review history fixture".to_owned(),

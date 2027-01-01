@@ -365,8 +365,8 @@ carries implementation commits. Every flow begins with `draft` at index zero
 and the first substantive phase follows it; `--flow` names only the
 substantive route, and Plan and Design admit only their typed routes with
 draft prepended. No plan phase is prepended for a creation without
-acceptance: the draft holder's contract is to make acceptance explicit or link
-accepted work.
+acceptance: the draft holder's contract is to state its own criteria or
+construct a direct child that supplies them.
 
 A row in draft has one of three standings, none a lifecycle dimension.
 *Controlled*: its preparation names an open controller; it is never allocated
@@ -385,6 +385,14 @@ thread. An operator's saved Draft without `--origin` has `operator:draft`
 provenance; a lane still names its directive or held parent. Drafts stay out of
 team strips and execution summaries. A dependency on a Draft holds execution
 until the Draft advances and completes.
+
+`task add --preparation HANDLE` under ordinary work records a construction
+parent, not a release controller or prerequisite. The operator, a saved
+Draft's author, or the current holder can construct work under that task.
+File the child independently. Its own substantive terms can supply acceptance
+while it is active and pending; a dependency, an unfiled child or a grandchild
+cannot. A Draft Plan can file its first qualifying executable child before
+the Plan itself advances; that child still waits for the Plan's release.
 
 Controlled Draft construction is separate from execution dependencies. A held
 Plan or Design creates Draft outputs with preparation lineage by default;
@@ -421,8 +429,8 @@ write, in this order: current statement and workflow witnesses; at least one
 substantive phase after draft (`task::flow-invalid`); drive admission for
 (destination topic, first substantive phase, creator team) against the
 advancing actor, operator exempt; intent-admitted typed flow, well-formed pitch
-and substantive acceptance, own or lent by activated pending work linked in
-either direction (`task::term-missing`); every dependency exists
+and substantive acceptance, own or supplied by a qualifying direct child
+(`task::term-missing`); every dependency exists
 (`task::dependency-missing`) and has left draft (`task::dependency-draft`),
 completion not required; placement from the saved exact topic, else the router
 judging the entered phase, else the creator team's `unmatched` destination,

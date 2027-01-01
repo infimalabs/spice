@@ -242,8 +242,9 @@ fn read_design_research(
     ))
 }
 
-/// Every current direct neighbor of `statement` in either dependency direction.
-fn read_neighbors(
+/// Read current construction evidence for the held task without decoding
+/// unrelated heads or traversing execution dependencies.
+fn read_construction(
     read: &JournalRead<'_>,
     statement: &wire::TaskHead,
 ) -> Result<Vec<journal::TaskHeads>, AuthorityReadError> {
@@ -251,9 +252,9 @@ fn read_neighbors(
     let mut after = None;
     loop {
         let page = read
-            .task_neighbor_head_page(
+            .task_construction_head_page(
                 &statement.born,
-                &statement.dependencies,
+                statement.intent == Some(wire::TaskIntent::Plan),
                 after.as_ref(),
                 journal::FactReadBudget::RETAINED,
             )
@@ -343,17 +344,18 @@ fn read_authorities(
         .and_then(|heads| {
             heads.map_or(Ok(None), |heads| {
                 let statement = heads.statement().body();
-                let neighbors = if crate::board_command::substantive_term(&statement.term) {
-                    Vec::new()
+                let construction = if statement.intent == Some(wire::TaskIntent::Plan)
+                    || !crate::board_command::substantive_term(&statement.term)
+                {
+                    read_construction(read, statement)?
                 } else {
-                    read_neighbors(read, statement)?
+                    Vec::new()
                 };
                 let contract = crate::board_command::completion_contract(
                     &statement.term,
                     &statement.born,
-                    &statement.dependencies,
                     statement.intent,
-                    neighbors.iter(),
+                    std::iter::once(&heads).chain(&construction),
                 );
                 let research = read_design_research(read, statement, heads.workflow().body())?;
                 let bodies = heads.into_bodies();

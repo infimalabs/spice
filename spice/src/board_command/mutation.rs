@@ -420,7 +420,8 @@ fn admit_add_topic(
     )?;
     let (flow, dependency_witnesses) =
         task_flow_for_dependencies(command, add, &snapshot, &origin)?;
-    let controlled = planning::preparation_parent(&snapshot.answer, add)?.is_some();
+    let controlled = planning::preparation_parent(&snapshot.answer, add)?
+        .is_some_and(|parent| !planning::ordinary_parent(parent));
     let mut placement = place_creation(
         bus,
         &snapshot,
@@ -502,14 +503,15 @@ fn create_task(
             );
         }
     }
-    if let Err(outcome) = planning::admit_preparation(
+    match planning::admit_preparation(
         &snapshot,
         command,
         add,
         &mut prepared.statement,
         &mut prepared.workflow,
     ) {
-        return outcome;
+        Ok(witnesses) => dependency_witnesses.extend(witnesses),
+        Err(outcome) => return outcome,
     }
     let duplicates = match duplicate::screen(bus, command, &prepared.statement, &add.related) {
         Ok(screen) => screen,
@@ -747,7 +749,6 @@ where
             completion_contract(
                 &post.statement().term,
                 post.born(),
-                &post.statement().dependencies,
                 post.statement().intent,
                 snapshot.entries.iter(),
             )
@@ -785,6 +786,7 @@ pub(super) fn append_prepared_task(
         .fact(
             body::TaskAdded {
                 preparation: prepared.statement.preparation.clone(),
+                construction_parent: prepared.statement.construction_parent.clone(),
                 intent: prepared.statement.intent,
                 task: prepared.born.clone(),
                 title: prepared.statement.title.clone(),
@@ -900,6 +902,7 @@ pub(super) fn prepare_task_for(
     }
     let statement = TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: add.intent,
         born: born.clone(),
         topic_origin: Seq::new(1).expect("placeholder topic origin is non-zero"),
@@ -1313,7 +1316,6 @@ fn commit_dependency_edit(
         completion_contract(
             &statement.term,
             &statement.born,
-            &statement.dependencies,
             statement.intent,
             snapshot.entries.iter(),
         )

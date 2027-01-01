@@ -773,8 +773,8 @@ fn verify_claim_index(
 
 /// Each statement head's declared intent is exactly the fold of its creation
 /// intent and the explicit intent changes its edits admitted, so no other
-/// statement publication can move it. Preparation likewise equals the facts
-/// that admitted it.
+/// statement publication can move it. Preparation and independent
+/// construction likewise equal the facts that admitted them.
 fn verify_task_intents(
     connection: &Connection,
     facts: &BTreeMap<u64, FactRecord>,
@@ -782,12 +782,16 @@ fn verify_task_intents(
 ) -> Result<(), VerifyError> {
     let mut declared = BTreeMap::new();
     let mut preparations = BTreeMap::new();
+    let mut construction = BTreeMap::new();
     for envelope in facts.values().filter_map(|record| record.envelope.as_ref()) {
         if let Some((task, intent)) = envelope.fact.declared_intent() {
             declared.insert(task.as_str(), intent);
         }
         if let Some((task, preparation)) = envelope.fact.task_preparation() {
             preparations.insert(task.as_str(), preparation);
+        }
+        if let Some((task, parent)) = envelope.fact.task_construction_parent() {
+            construction.insert(task.as_str(), parent);
         }
     }
     let mut statement = connection
@@ -838,6 +842,20 @@ fn verify_task_intents(
                 ViolationClass::Head,
                 format!("task_heads:{stamp}"),
                 "preparation references an absent task or itself as parent".to_owned(),
+            ));
+        }
+        let parent = construction.get(stamp.as_str()).copied();
+        if head.construction_parent.as_ref() != parent
+            || parent.is_some_and(|parent| {
+                preparation.is_some()
+                    || parent == &head.born
+                    || !declared.contains_key(parent.as_str())
+            })
+        {
+            violations.push(Violation::new(
+                ViolationClass::Head,
+                format!("task_heads:{stamp}"),
+                "independent construction disagrees with task birth or has an invalid parent",
             ));
         }
     }

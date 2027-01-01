@@ -547,7 +547,6 @@ fn task_header_lines(board: &BoardAnswer, task: &BoardTask) -> Vec<String> {
         completion_contract(
             &statement.term,
             &statement.born,
-            &statement.dependencies,
             statement.intent,
             board.tasks.iter(),
         ),
@@ -596,6 +595,9 @@ pub(in crate::board_command) fn task_show_bounded(
                 stamp_name(board, &preparation.construction)
             ),
         ]);
+    }
+    if let Some(parent) = &statement.construction_parent {
+        lines.push(format!("construction parent {}", stamp_name(board, parent)));
     }
     if let Some(hold) = &statement.taste {
         // Settlement admits no rewording, so a settled statement's match is
@@ -1202,7 +1204,7 @@ pub(in crate::board_command) fn task_status(
                 project_term(
                     &entry.statement().term,
                     entry.born(),
-                    &entry.statement().dependencies,
+                    entry.statement().intent,
                     entries.iter(),
                 ),
                 Term::Missing

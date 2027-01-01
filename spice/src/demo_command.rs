@@ -762,6 +762,7 @@ fn seed_task(journal: &mut journal::Journal, task: &wire::TaskHandle) -> DemoRes
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: born.clone(),
                 title: DEMO_TITLE.to_owned(),
@@ -792,6 +793,7 @@ fn seed_task(journal: &mut journal::Journal, task: &wire::TaskHandle) -> DemoRes
     let workflow_phase = phase;
     write.task_head(added, move |revision| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: revision,
@@ -1129,6 +1131,7 @@ fn seed_board_task(
         .fact(
             body::TaskAdded {
                 preparation: preparation.clone(),
+                construction_parent: None,
                 intent,
                 task: born.clone(),
                 title: title.to_owned(),
@@ -1157,6 +1160,7 @@ fn seed_board_task(
     let statement_title = title.to_owned();
     write.task_head(added, move |revision| TaskHead {
         preparation,
+        construction_parent: None,
         intent,
         born: statement_task,
         topic_origin: revision,

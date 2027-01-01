@@ -175,6 +175,7 @@ fn statement() -> TaskHead {
     let born = TaskStamp::for_micros(1).expect("fixture task stamp");
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born,
         topic_origin: seq(1),

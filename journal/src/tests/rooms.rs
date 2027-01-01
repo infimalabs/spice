@@ -111,6 +111,7 @@ fn task_with_term(
         .fact(
             wire::body::TaskAdded {
                 preparation: preparation.clone(),
+                construction_parent: None,
                 intent,
                 task: task.clone(),
                 title: format!("Room task {offset}"),
@@ -136,6 +137,7 @@ fn task_with_term(
     let born = task.clone();
     write.task_head(fact, move |revision| TaskHead {
         preparation,
+        construction_parent: None,
         intent,
         born,
         topic_origin: revision,

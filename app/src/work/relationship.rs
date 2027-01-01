@@ -668,6 +668,7 @@ mod tests {
                 position: seq(1),
                 body: BoardStatement {
                     preparation: None,
+                    construction_parent: None,
                     intent: None,
                     handle: wire::TaskHandle::for_topic(
                         &"/canvas/work"

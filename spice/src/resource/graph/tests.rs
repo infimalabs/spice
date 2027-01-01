@@ -27,6 +27,7 @@ fn entries() -> Vec<board::Entry> {
             let phase = "todo".parse::<wire::Phase>().expect("phase");
             let statement = wire::TaskHead {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 born: born.clone(),
                 topic_origin: Seq::new(1).expect("sequence"),

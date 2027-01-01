@@ -1374,88 +1374,100 @@ fn filing_a_draft_can_claim_it_in_the_same_transaction() {
     clean(&root, bus);
 }
 
-/// A draft lends no acceptance: an activated task may wait on a draft, but
-/// the edge carries the borrower's contract only once the draft advances.
 #[test]
-fn a_draft_lends_acceptance_only_after_it_advances() {
-    let (root, bus, epoch, seats) = fixture("draft-acceptance-lender", 1);
-    let seat = &seats[0];
-    let lane = Actor::Lane(seat.lane);
-    let borrower = add(
+fn only_a_filed_direct_child_can_advance_a_termless_ordinary_draft() {
+    let (root, bus, epoch, _) = fixture("direct-draft-acceptance", 1);
+    let parent = add_draft(
         &bus,
         epoch,
         Actor::TEST_PRINCIPAL,
-        "DRAFT-borrower",
-        "Borrower",
-        Some("todo"),
-    );
-    let lender = add_draft(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        "DRAFT-lender",
+        "Empty parent",
         None,
-        &["The borrower's output is verified"],
+        &[],
     );
-    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    assert_eq!(
-        completion_contract(
-            &[],
-            &at(&current, &borrower).statement.body.born,
-            &[lender.born().expect("lender handle carries a birth stamp")],
-            None,
-            current.tasks.iter(),
-        ),
-        "Completion contract: unspecified. Work may continue; successful completion needs own AC, directly linked pending AC-bearing work in either direction, or an applicable no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.",
-        "a draft lent its acceptance"
-    );
-    assert_committed(issue(
+    let sibling = construct(&bus, epoch, &parent, "Incomplete branch", false, &[]);
+    let grandchild = construct(
         &bus,
         epoch,
-        Actor::TEST_PRINCIPAL,
-        CommandKind::TaskDepends,
-        dependency_witnesses(&current, &borrower, &[&lender], None, false),
-        &TaskDepends {
-            task: borrower.clone(),
-            after: vec![lender.clone()],
-            remove: false,
-        },
-    ));
-    let linked = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let borrower_heads = at(&linked, &borrower);
-    assert_eq!(
-        completion_contract(
-            &[],
-            &borrower_heads.statement.body.born,
-            &borrower_heads.statement.body.dependencies,
-            None,
-            linked.tasks.iter(),
-        ),
-        "Completion contract: unspecified. Work may continue; successful completion needs own AC, directly linked pending AC-bearing work in either direction, or an applicable no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.",
-        "a linked draft lends nothing until it advances"
+        &sibling,
+        "Accepted grandchild",
+        false,
+        &["A leaf result is verified"],
+    );
+    let child = construct(
+        &bus,
+        epoch,
+        &parent,
+        "Accepted direct child",
+        true,
+        &["The parent behavior is verified"],
+    );
+    super::resolution::connect_child(&bus, epoch, &parent, &grandchild);
+    let CommandAnswer::Task(answer) = assert_committed(file(&bus, epoch, &parent)) else {
+        panic!("filing returns a task");
+    };
+    assert!(
+        answer
+            .diagnostic
+            .is_some_and(|detail| detail.contains("task::term-missing"))
+    );
+    assert!(
+        at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &parent)
+            .workflow
+            .body
+            .is_draft()
     );
 
-    assert_committed(file(&bus, epoch, &lender));
-    let advanced = TaskHandle::for_topic(
-        &"/board/test".parse::<wire::Topic>().expect("fixture topic"),
-        &lender.born().expect("lender handle carries a birth stamp"),
-    );
+    let CommandAnswer::Task(filed) = assert_committed(file(&bus, epoch, &child)) else {
+        panic!("filing returns a task");
+    };
+    assert_committed(file(&bus, epoch, &parent));
     let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let borrower_heads = at(&current, &borrower);
+    let child_heads = at(&current, &filed.task);
+    let borrower = at(&current, &parent);
+    assert!(borrower.workflow.body.is_activated());
+    assert!(at(&current, &sibling).workflow.body.is_draft());
+    assert!(child_heads.workflow.body.is_activated());
+    assert!(child_heads.statement.body.dependencies.is_empty());
+    assert!(child_heads.statement.body.preparation.is_none());
     assert_eq!(
-        completion_contract(
-            &[],
-            &borrower_heads.statement.body.born,
-            &borrower_heads.statement.body.dependencies,
-            None,
-            current.tasks.iter(),
-        ),
-        format!("Completion contract: linked AC ({advanced})."),
+        completion_contract(&[], borrower.born(), None, current.tasks.iter()),
+        format!("Completion contract: child AC ({}).", filed.task),
     );
-    assert_eq!(
-        allocated(&bus, epoch, &lane).map(|(handle, _)| handle),
-        Some(advanced.to_string()),
-        "the advanced lender is ordinary offered work",
+    clean(&root, bus);
+}
+
+#[test]
+fn a_termless_plan_can_file_its_first_output_before_activating() {
+    let (root, bus, epoch, _) = fixture("termless-plan-filing", 1);
+    let plan = add_draft(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "Empty plan",
+        Some(wire::TaskIntent::Plan),
+        &[],
     );
+    let child = construct(
+        &bus,
+        epoch,
+        &plan,
+        "First Plan output",
+        true,
+        &["The resulting change is verified"],
+    );
+    let CommandAnswer::Task(answer) = assert_committed(file(&bus, epoch, &plan)) else {
+        panic!("filing returns a task");
+    };
+    assert!(
+        answer
+            .diagnostic
+            .is_some_and(|detail| detail.contains("task::term-missing"))
+    );
+    assert_committed(file(&bus, epoch, &child));
+    assert_committed(file(&bus, epoch, &plan));
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(at(&current, &plan).workflow.body.phase, wire::Phase::Plan);
+    assert!(at(&current, &child).workflow.body.is_draft());
     clean(&root, bus);
 }

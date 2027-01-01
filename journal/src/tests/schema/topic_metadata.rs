@@ -125,6 +125,7 @@ fn add_pending_task(journal: &mut Journal, micros: i64, path: &str) -> TaskStamp
         .fact(
             wire::body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: "Retained pending neighbor".to_owned(),
@@ -148,6 +149,7 @@ fn add_pending_task(journal: &mut Journal, micros: i64, path: &str) -> TaskStamp
     let statement_task = task.clone();
     write.task_head(added, move |revision| wire::TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: revision,

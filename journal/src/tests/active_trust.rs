@@ -194,6 +194,7 @@ fn add_trusting_task(journal: &mut Journal, offset: u64, trust: &Digest) -> Task
             .fact(
                 TaskAdded {
                     preparation: None,
+                    construction_parent: None,
                     intent: None,
                     task: task.clone(),
                     title: format!("Trusting task {offset}"),
@@ -219,6 +220,7 @@ fn add_trusting_task(journal: &mut Journal, offset: u64, trust: &Digest) -> Task
         let born = task.clone();
         write.task_head(fact, move |revision| TaskHead {
             preparation: None,
+            construction_parent: None,
             intent: None,
             born,
             topic_origin: revision,

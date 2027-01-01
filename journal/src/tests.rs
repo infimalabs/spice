@@ -576,6 +576,25 @@ fn refused_violations(journal: &Journal) -> Vec<crate::Violation> {
         .to_vec()
 }
 
+#[test]
+fn verification_refuses_construction_authority_not_admitted_at_birth() {
+    let journal = authority_fixture();
+    let mut head = task_head();
+    head.construction_parent = Some("1kKRRsDQx".parse().expect("fixture parent stamp"));
+    journal
+        .connection
+        .execute(
+            "UPDATE task_heads SET body = ?1 WHERE stamp = '1kKRRsDPx'",
+            params![stored_task_head(&journal.connection, seq(2), &head)],
+        )
+        .expect("plant unadmitted construction authority");
+    assert!(refused_violations(&journal).iter().any(|violation| {
+        violation.class == ViolationClass::Head
+            && violation.subject == "task_heads:1kKRRsDPx"
+            && violation.detail.contains("independent construction")
+    }));
+}
+
 /// An authority whose rows decode but disagree with what they are stored under.
 fn content_defect_fixture() -> Journal {
     let journal = authority_fixture();
@@ -1006,6 +1025,7 @@ fn insert_receipt(journal: &Journal) {
 fn task_head() -> TaskHead {
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: "1kKRRsDPx".parse().expect("task stamp"),
         topic_origin: seq(1),

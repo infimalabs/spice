@@ -88,7 +88,6 @@ pub(super) fn claim_refresh_with_clock(
                 completion_contract(
                     &entry.statement().term,
                     entry.born(),
-                    &entry.statement().dependencies,
                     entry.statement().intent,
                     snapshot.entries.iter(),
                 )

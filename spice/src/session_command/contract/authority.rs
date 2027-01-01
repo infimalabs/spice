@@ -88,6 +88,7 @@ fn task_added(
         .fact(
             body::TaskAdded {
                 preparation: preparation.clone(),
+                construction_parent: None,
                 intent,
                 task: task.clone(),
                 title: title.clone(),
@@ -113,6 +114,7 @@ fn task_added(
     let statement_task = task.clone();
     write.task_head(fact, move |position| wire::TaskHead {
         preparation,
+        construction_parent: None,
         intent,
         born: statement_task,
         topic_origin: position,

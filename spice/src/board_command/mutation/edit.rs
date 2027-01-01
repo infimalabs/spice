@@ -595,7 +595,6 @@ fn publish_correction(
         completion_contract(
             &statement.term,
             &statement.born,
-            &statement.dependencies,
             statement.intent,
             snapshot.entries.iter(),
         )

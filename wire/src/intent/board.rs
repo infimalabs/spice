@@ -352,6 +352,13 @@ pub struct BoardStatement {
         deserialize_with = "crate::optional::present"
     )]
     pub preparation: Option<crate::TaskPreparation>,
+    /// Immediate construction parent of independently filed work.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub construction_parent: Option<crate::TaskStamp>,
     /// Creation provenance, immutable across statement revisions.
     pub provenance: crate::TaskProvenance,
     /// Creation-time transcript authority, immutable across statement revisions.
@@ -380,6 +387,7 @@ impl BoardStatement {
             dependencies: statement.dependencies.clone(),
             intent: statement.intent,
             preparation: statement.preparation.clone(),
+            construction_parent: statement.construction_parent.clone(),
             provenance: statement.provenance.clone(),
             creation: statement.creation.clone(),
             revision: statement.revision,
@@ -408,6 +416,7 @@ impl BoardStatement {
             dependencies: self.dependencies.clone(),
             intent: self.intent,
             preparation: self.preparation.clone(),
+            construction_parent: self.construction_parent.clone(),
             provenance: self.provenance.clone(),
             creation: self.creation.clone(),
             revision: self.revision,

@@ -157,6 +157,13 @@ pub struct TaskAdded {
         deserialize_with = "crate::optional::present"
     )]
     pub preparation: Option<crate::TaskPreparation>,
+    /// Independent construction parent admitted at birth.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub construction_parent: Option<TaskStamp>,
     /// Ordered phases the workflow head will walk.
     pub flow: Vec<Phase>,
     /// Phase the initial workflow head sits in.

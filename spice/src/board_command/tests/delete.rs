@@ -401,6 +401,7 @@ fn a_withdrawn_prerequisite_releases_the_task_that_waited_on_it() {
             topic: Some("/board/test".parse().expect("fixture topic")),
             origin: Some(fixture_origin()),
             flow: Some("todo".to_owned()),
+            term: vec!["The dependent work meets its own criteria".to_owned()],
             depends: vec![blocker.clone()],
             ..adding(
                 "Work waiting on the mistake",
@@ -465,6 +466,7 @@ fn a_released_dependent_moves_from_waiting_to_ready_in_status() {
             topic: Some("/board/test".parse().expect("fixture topic")),
             origin: Some(fixture_origin()),
             flow: Some("todo".to_owned()),
+            term: vec!["The dependent work meets its own criteria".to_owned()],
             depends: vec![blocker.clone()],
             ..adding(
                 "Work waiting on the mistake",

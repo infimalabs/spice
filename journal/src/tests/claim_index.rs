@@ -229,6 +229,7 @@ fn add_unclaimed_task(write: &mut JournalWrite, offset: u64) -> TaskStamp {
         .fact(
             TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: title.clone(),
@@ -254,6 +255,7 @@ fn add_unclaimed_task(write: &mut JournalWrite, offset: u64) -> TaskStamp {
     let statement_task = task.clone();
     write.task_head(fact, move |revision| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: revision,

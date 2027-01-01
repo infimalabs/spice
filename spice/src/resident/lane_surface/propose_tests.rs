@@ -553,6 +553,7 @@ pub(in crate::resident) fn seed_task_claim_in_topic(
     let statement_topic = topic.clone();
     write.task_head(added, move |position| wire::TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: position,
@@ -628,6 +629,7 @@ fn append_seed_claim_facts(
         .fact(
             wire::body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: "Restore claimed work".to_owned(),
