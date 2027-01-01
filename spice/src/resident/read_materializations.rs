@@ -14,6 +14,9 @@ use wire::Seq;
 
 use super::RuntimePaths;
 
+mod pages;
+use pages::PagePolicy;
+
 #[derive(Debug)]
 pub(super) struct Generation {
     cursor: Seq,
@@ -41,7 +44,7 @@ struct ReadState {
     consent: Arc<consent::Queue>,
     initial: Option<InitialCatchUp>,
     current: Option<CurrentCatchUp>,
-    budget: journal::FactReadBudget,
+    pages: PagePolicy,
 }
 
 #[derive(Clone, Copy)]
@@ -85,6 +88,7 @@ const STOP_WAIT: Duration = Duration::from_millis(250);
 pub(super) struct CurrentReads {
     reader: BusReader,
     published: Arc<(Mutex<Publication>, Condvar)>,
+    state: Arc<Mutex<ReadState>>,
     refresh: Option<SyncSender<()>>,
     worker: Option<JoinHandle<()>>,
     stopped: Option<Receiver<()>>,
@@ -140,6 +144,7 @@ impl CurrentReads {
             .map_err(|_| "read materializer initial refresh could not be queued".to_owned())?;
         Ok(Self {
             reader,
+            state,
             published,
             refresh: Some(refresh),
             worker: Some(worker),
@@ -162,7 +167,16 @@ impl CurrentReads {
 
     /// Settle startup reconciliation before app discovery becomes visible.
     pub(super) fn synchronize_before_publish(&self) -> Result<(), String> {
-        self.current().map(drop)
+        self.current()?;
+        self.set_page_policy(PagePolicy::adaptive())
+    }
+
+    fn set_page_policy(&self, pages: PagePolicy) -> Result<(), String> {
+        self.state
+            .lock()
+            .map_err(|_| "read materializer state lock is poisoned".to_owned())?
+            .pages = pages;
+        Ok(())
     }
 
     /// Capture the current immutable generation after a bounded stale-cache join.
@@ -338,10 +352,6 @@ fn advance_current_generation(
     reader: &BusReader,
     state: &mut ReadState,
 ) -> Result<Published, String> {
-    let authority = reader
-        .cursor()
-        .map_err(|error| format!("authority cursor is unreadable: {error}"))?
-        .ok_or_else(|| "running resident has no durable fact cursor".to_owned())?;
     let generation = Arc::clone(
         state
             .generation
@@ -349,6 +359,13 @@ fn advance_current_generation(
             .ok_or_else(|| "read materializer has no admitted generation".to_owned())?,
     );
     let admitted = generation.cursor;
+    let completed_pages = state.current.map_or(0, |catch_up| catch_up.steps);
+    let (authority, budget) = state
+        .pages
+        .next(reader, admitted, completed_pages)
+        .map_err(|error| format!("authority cursor is unreadable: {error}"))?;
+    let authority =
+        authority.ok_or_else(|| "running resident has no durable fact cursor".to_owned())?;
     if authority < admitted {
         return Err(format!(
             "authority cursor {authority} precedes admitted read generation {admitted}"
@@ -371,7 +388,7 @@ fn advance_current_generation(
         .app_facts(
             journal::FactPageStart::At(catch_up.next),
             catch_up.authority,
-            state.budget,
+            budget,
         )
         .map_err(|error| format!("read materialization delta is unreadable: {error}"))?;
     catch_up.steps = catch_up.steps.saturating_add(1);
@@ -420,6 +437,7 @@ fn advance_current_generation(
     });
     state.generation = Some(Arc::clone(&generation));
     state.current = None;
+    state.pages.finish();
     Ok(Published::Ready(generation))
 }
 
@@ -451,7 +469,7 @@ fn build_initial(
                 steps: 0,
             }),
             current: None,
-            budget,
+            pages: PagePolicy::Pinned(budget),
         },
     ))
 }

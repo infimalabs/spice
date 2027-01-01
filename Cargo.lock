@@ -4685,6 +4685,7 @@ dependencies = [
  "gix-config",
  "jiff",
  "journal",
+ "kens",
  "lane",
  "libc",
  "listen",

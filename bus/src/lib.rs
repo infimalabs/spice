@@ -414,6 +414,21 @@ mod runtime {
                 .map_err(BusReadError::Head)
         }
 
+        /// Read the current durable cursor and the number of foreground app
+        /// head reads serviced by this writer, at the same queue barrier.
+        pub fn catch_up_cursor(
+            &self,
+        ) -> Result<(Option<journal::crossing::Seq>, u64), BusReadError> {
+            let (answer, receiver) = mpsc::sync_channel(1);
+            self.requests
+                .send(Request::CatchUpCursor { answer })
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?;
+            receiver
+                .recv()
+                .map_err(|_| BusReadError::Bus(BusError::Closed))?
+                .map_err(BusReadError::Head)
+        }
+
         /// Read the writer-owned incremental task snapshot at one queued barrier.
         pub fn task_snapshot(&self) -> Result<TaskSnapshot, BusReadError> {
             let (answer, receiver) = mpsc::sync_channel(1);
@@ -567,9 +582,19 @@ mod runtime {
 
         /// Capture the app cursor and trust heads at one queued barrier.
         pub fn app_heads(&self) -> Result<AppHeads, BusReadError> {
+            self.read_app_heads(false)
+        }
+
+        /// Capture the same heads for an interactive app request that can
+        /// complete independently of the resident's consent replay.
+        pub fn foreground_app_heads(&self) -> Result<AppHeads, BusReadError> {
+            self.read_app_heads(true)
+        }
+
+        fn read_app_heads(&self, foreground: bool) -> Result<AppHeads, BusReadError> {
             let (answer, receiver) = mpsc::sync_channel(1);
             self.requests
-                .send(Request::AppHeads { answer })
+                .send(Request::AppHeads { foreground, answer })
                 .map_err(|_| BusReadError::Bus(BusError::Closed))?;
             receiver
                 .recv()
@@ -982,7 +1007,11 @@ mod runtime {
             answer: SyncSender<Result<SteeringSnapshot, BusReadError>>,
         },
         AppHeads {
+            foreground: bool,
             answer: SyncSender<Result<AppHeads, BusReadError>>,
+        },
+        CatchUpCursor {
+            answer: SyncSender<Result<(Option<journal::crossing::Seq>, u64), GuardError>>,
         },
         Occupant {
             address: journal::crossing::OccupantAddress,
@@ -1076,6 +1105,7 @@ mod runtime {
         let mut transcript_sessions = TranscriptSessionState::default();
         let mut outbox = OutboxState::default();
         let mut snapshot_waiters = SnapshotWaiters::default();
+        let mut foreground_reads = 0_u64;
         while let Some(request) = next_request(
             &journal,
             &requests,
@@ -1130,8 +1160,16 @@ mod runtime {
                 } => {
                     let _ = answer.send(steering_snapshot(&journal, &task_snapshot, lane, start));
                 }
-                Request::AppHeads { answer } => {
+                Request::AppHeads { foreground, answer } => {
+                    if foreground {
+                        foreground_reads = foreground_reads.wrapping_add(1);
+                    }
                     let _ = answer.send(app_heads(&task_snapshot));
+                }
+                Request::CatchUpCursor { answer } => {
+                    let _ = answer.send(
+                        journal.read(|read| read.cursor().map(|cursor| (cursor, foreground_reads))),
+                    );
                 }
                 Request::Occupant { address, answer } => {
                     let _ =

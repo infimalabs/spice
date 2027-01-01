@@ -36,6 +36,7 @@ flate2.workspace = true
 gate = { path = "../gate" }
 jiff = "0.2.35"
 journal = { path = "../journal" }
+kens = { path = "../kens" }
 lane = { path = "../lane" }
 listen = { path = "../listen" }
 proof = { path = "../proof" }
