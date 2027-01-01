@@ -876,15 +876,6 @@ fn version_outcome() -> Outcome<wire::Version> {
         Ok(state) => state,
         Err(error) => return state_failure(&error).outcome(),
     };
-    let app = match spice::version::app_generation(
-        repository.worktree_root(),
-        spice::version::canvas(),
-    ) {
-        Ok(generation) => generation,
-        Err(detail) => {
-            return environment_fault("version::app-unavailable", detail);
-        }
-    };
     let reader = match journal::JournalReader::open(state.journal()) {
         Ok(reader) => reader,
         Err(error) => match state.journal().try_exists() {
@@ -901,6 +892,15 @@ fn version_outcome() -> Outcome<wire::Version> {
     let journal = match reader.schema_version() {
         Ok(version) => version,
         Err(error) => return journal_version_failure(error),
+    };
+    let app = match spice::version::app_generation(
+        repository.worktree_root(),
+        spice::version::canvas(),
+    ) {
+        Ok(generation) => generation,
+        Err(detail) => {
+            return environment_fault("version::app-unavailable", detail);
+        }
     };
 
     Outcome::Reply(wire::Reply {
@@ -927,6 +927,23 @@ fn version_identity(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn journal_version_failure(error: journal::OpenError) -> Outcome<wire::Version> {
+    if let journal::OpenError::Migration(migration) = &error
+        && let Some((observed, target)) = migration.pending_crossing()
+    {
+        return Outcome::Refusal(Refusal::bare(
+            wire::RefusalDiagnostic::new(
+                "version::journal-migration-pending".to_owned(),
+                None,
+                Some(format!("finalized journal schema {target}")),
+                Some(format!("finalized journal schema {observed}")),
+            )
+            .with_detail(concat!(
+                "a migration path is registered; start the installed resident with `spice up` ",
+                "(restart it if already running) to attempt the crossing. ",
+                "Use `spice --version` for executable identity alone."
+            )),
+        ));
+    }
     match error {
         journal::OpenError::Migration(migration) => Outcome::Refusal(Refusal::bare(
             wire::RefusalDiagnostic::new(

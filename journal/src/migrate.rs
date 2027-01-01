@@ -448,6 +448,23 @@ pub enum MigrationError {
     },
 }
 
+impl MigrationError {
+    /// The registered crossing from a finalized older schema to this build's schema.
+    ///
+    /// This classifies a read refusal; it does not validate the journal's
+    /// contents or predict whether the resident can migrate them.
+    #[must_use]
+    pub fn pending_crossing(&self) -> Option<(u32, u32)> {
+        match *self {
+            // Zero is the empty baseline, not a finalized stored schema.
+            Self::UnknownVersion { found } if found != 0 && crossing::crosses(found) => {
+                Some((found, SCHEMA_VERSION))
+            }
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for MigrationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -447,8 +447,14 @@ and committer second. The executable reads its version from that member; a
 linked rack whose record is absent or invalid refuses admission. A seat reads
 it as `spice://build.json` and a browser as `/build.json`. The version never
 carries the executable digest; that digest is the native-binary identity.
-`spice --version` ends with `app G` when the executable links generation G's
-archive, and `spice version` reports that same G without reading the worktree.
+`spice --version` reports the executable's identity without opening a
+repository; it ends with `app G` when the executable links generation G.
+Repository-scoped `spice version` reports the same linked app generation and
+checks the repository journal without migrating it. If the journal names a
+finalized older schema with a registered crossing, the command reports both
+schemas as a pending migration. Start the installed resident with `spice up`
+(restart it if already running) to attempt the crossing; the version check
+does not establish that the journal's contents can be migrated.
 
 `spice dev xtask -- source-archive [OUT]` writes a Git archive rooted at
 `spice/` and injects HEAD's canonical record as `spice/dist/build.json`; it

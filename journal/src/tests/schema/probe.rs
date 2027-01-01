@@ -48,41 +48,39 @@ fn read_only_handle_reports_schema_and_cursor_without_mutation() {
 #[test]
 fn read_only_admission_refuses_schema_states_without_mutation() {
     let scratch = Scratch::new();
+    let older = SCHEMA_VERSION - 1;
+    let newer = SCHEMA_VERSION + 1;
     let cases = [
+        ("prepared", older, "prepared", older, None),
+        ("newer", newer, "finalized", newer, None),
+        ("disagreement", older, "finalized", newer, None),
+        ("unsupported", 0, "finalized", 0, None),
         (
-            "prepared.sqlite3",
-            1,
-            "prepared",
-            Some(0),
-            Some(1),
-            Some("plan:baseline"),
-        ),
-        (
-            "newer.sqlite3",
-            SCHEMA_VERSION + 1,
+            "older",
+            older,
             "finalized",
-            None,
-            None,
-            None,
-        ),
-        (
-            "older.sqlite3",
-            SCHEMA_VERSION - 1,
-            "finalized",
-            None,
-            None,
-            None,
+            older,
+            Some((older, SCHEMA_VERSION)),
         ),
     ];
 
-    for (name, version, state, from, to, digest) in cases {
-        let path = scratch.path().join(name);
-        drop(schema_file_fixture(&path, version, state, from, to, digest));
+    for (name, version, state, pragma, pending) in cases {
+        let path = scratch.path().join(format!("{name}.sqlite3"));
+        let connection = schema_file_fixture(&path, version, state, None, None, None);
+        if pragma != version {
+            connection
+                .pragma_update(None, "user_version", pragma)
+                .expect("make the schema identities disagree");
+        }
+        drop(connection);
         let before = FileState::read(&path);
 
         let error = JournalReader::open(&path).expect_err("schema state refuses read-only open");
+        let OpenError::Migration(refusal) = error else {
+            panic!("{name} did not produce a schema refusal: {error}");
+        };
 
-        assert!(matches!(error, OpenError::Migration(_)));
+        assert_eq!(refusal.pending_crossing(), pending, "{name}");
         assert_eq!(FileState::read(&path), before, "{name} changed on refusal");
     }
 }
