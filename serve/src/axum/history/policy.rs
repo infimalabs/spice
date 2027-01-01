@@ -69,7 +69,6 @@ impl Adaptive {
 
     pub(super) fn queued(&mut self) {
         self.pending += 1;
-        self.recovery = 0;
     }
 
     pub(super) fn dispatched(
@@ -82,7 +81,13 @@ impl Adaptive {
         if self.completed == completed_at_submission {
             return None;
         }
-        let target = width.narrower()?;
+        let Some(target) = width.narrower() else {
+            // At the floor there is no proposal to reset the recovery state.
+            if delay >= DISPATCH_PRESSURE {
+                self.recovery = 0;
+            }
+            return None;
+        };
         self.propose(width, target, delay, Criterion::AtLeast(DISPATCH_PRESSURE))
     }
 
