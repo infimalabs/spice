@@ -32,6 +32,11 @@ use policy::{
 };
 pub use subscription::{LiveDelivery, Subscription};
 
+enum HeadsCause {
+    ClientRequest,
+    DurableUpdate,
+}
+
 /// The authoritative presentation of one message's quote links.
 type Present = dyn Fn(&str) -> Vec<wire::QuotePresentation> + Send + Sync;
 
@@ -322,7 +327,7 @@ impl Source {
         let wants_messages = subjects.contains(&ViewSubject::Messages);
         let (heads, mut message_generation) = loop {
             let observed_generation = self.messages.current_generation();
-            let heads = self.heads()?;
+            let heads = self.heads(HeadsCause::ClientRequest)?;
             if !wants_messages {
                 break (heads, None);
             }
@@ -482,7 +487,7 @@ impl Source {
             self.operator(accepted)?,
             ViewSubject::Messages,
         )?;
-        let heads = self.heads()?;
+        let heads = self.heads(HeadsCause::ClientRequest)?;
         let horizon = required_horizon(&heads)?;
         let generation =
             self.messages
@@ -582,10 +587,14 @@ impl Source {
         })
     }
 
-    fn heads(&self) -> Result<AppHeads, Failure> {
+    fn heads(&self, cause: HeadsCause) -> Result<AppHeads, Failure> {
         #[cfg(test)]
         self.reads.heads.fetch_add(1, Ordering::Relaxed);
-        self.bus.foreground_app_heads().map_err(|error| {
+        let heads = match cause {
+            HeadsCause::ClientRequest => self.bus.foreground_app_heads(),
+            HeadsCause::DurableUpdate => self.bus.app_heads(),
+        };
+        heads.map_err(|error| {
             Failure::Fault(Fault {
                 class: FaultClass::Store,
                 reason: "stream::heads-failed".to_owned(),

@@ -681,12 +681,15 @@ async fn durable_broadcast_drives_later_updates_without_refresh() {
         config_revision(),
     );
     let mut broadcasts = source.subscribe();
+    let reader = bus.reader();
+    let foreground_reads = || reader.catch_up_cursor().expect("writer barrier").1;
     let (mut subscription, _) = source
         .begin(
             &accepted(Actor::TEST_PRINCIPAL),
             &request(0xc4, vec![ViewSubject::Facts], None),
         )
         .expect("subscription begins");
+    let before_push = foreground_reads();
 
     let committed = commit_notes(&bus, 1, false);
     let noticed = broadcasts.recv().await.expect("commit broadcasts");
@@ -707,6 +710,15 @@ async fn durable_broadcast_drives_later_updates_without_refresh() {
     );
     subscription.admit(delivery);
     assert_eq!(subscription.cursor(), Some(position(3)));
+    assert_eq!(foreground_reads(), before_push);
+
+    source
+        .begin(
+            &accepted(Actor::TEST_PRINCIPAL),
+            &request(0xc5, vec![ViewSubject::Facts], None),
+        )
+        .expect("new client request begins");
+    assert_eq!(foreground_reads(), before_push + 1);
     drop(source);
     bus.shutdown().expect("bus shuts down");
 }
