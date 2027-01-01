@@ -1,6 +1,9 @@
 //! Persistent task-head storage and incremental snapshot construction.
 
 use super::*;
+
+use crate::runtime::board_projection::PagePhase;
+
 /// Maximum changed-head generations retained before one complete view becomes
 /// the next immutable base.
 const TASK_HEAD_DELTA_CHUNKS_MAX: usize = 32;
@@ -320,6 +323,20 @@ impl TaskSnapshotState {
         matches!(self, Self::Empty | Self::Building { .. })
     }
 
+    pub(in crate::runtime) const fn page_phase(&self) -> Option<PagePhase> {
+        match self {
+            Self::Empty => Some(PagePhase::Facts),
+            Self::Building(build) if build.prior.is_none() => match build.stage {
+                SnapshotStage::Facts => Some(PagePhase::Facts),
+                SnapshotStage::Tasks => Some(PagePhase::ColdTaskHeads),
+                SnapshotStage::Trust => None,
+            },
+            // Short pages did not qualify once a usable board was carried:
+            // they leave more boundaries for a write to restart projection.
+            Self::Building(_) | Self::Ready(_) | Self::Fault(_) => None,
+        }
+    }
+
     pub(in crate::runtime) fn current(&self) -> Result<TaskSnapshot, BusReadError> {
         match self {
             Self::Ready(snapshot) => Ok(snapshot.clone()),
@@ -386,6 +403,7 @@ pub(in crate::runtime) fn invalidate_task_snapshot(state: &mut TaskSnapshotState
 pub(in crate::runtime) fn advance_task_snapshot(
     journal: &Journal,
     state: &mut TaskSnapshotState,
+    budget: journal::FactReadBudget,
 ) -> Result<(), BusReadError> {
     let mut build = match std::mem::take(state) {
         TaskSnapshotState::Empty => TaskSnapshotBuild::new(TaskFacts::default()),
@@ -401,8 +419,8 @@ pub(in crate::runtime) fn advance_task_snapshot(
     };
     build.steps = build.steps.saturating_add(1);
     let step = match build.stage {
-        SnapshotStage::Facts => advance_facts(journal, build),
-        SnapshotStage::Tasks => advance_tasks(journal, build),
+        SnapshotStage::Facts => advance_facts(journal, build, budget),
+        SnapshotStage::Tasks => advance_tasks(journal, build, budget),
         SnapshotStage::Trust => advance_trust(journal, build),
     }
     .map_err(map_read_error);
@@ -425,6 +443,7 @@ pub(in crate::runtime) fn advance_task_snapshot(
 fn advance_facts(
     journal: &Journal,
     mut build: TaskSnapshotBuild,
+    budget: journal::FactReadBudget,
 ) -> Result<BuildStep, journal::ReadError<BusReadError>> {
     journal.read_with(|read| {
         let page = read
@@ -432,7 +451,7 @@ fn advance_facts(
                 &resident_authority_kinds(),
                 build.facts.horizon(),
                 None,
-                journal::FactReadBudget::RETAINED,
+                budget,
             )
             .map_err(BusReadError::Head)?;
         if let Some(horizon) = page.continuation.or(page.horizon) {
@@ -452,6 +471,7 @@ fn advance_facts(
 fn advance_tasks(
     journal: &Journal,
     mut build: TaskSnapshotBuild,
+    budget: journal::FactReadBudget,
 ) -> Result<BuildStep, journal::ReadError<BusReadError>> {
     journal.read_with(|read| {
         if let Some(prior) = &build.prior {
@@ -474,7 +494,7 @@ fn advance_tasks(
             return Ok(BuildStep::Pending(build));
         }
         let page = read
-            .task_head_page(build.task_after.as_ref(), journal::FactReadBudget::RETAINED)
+            .task_head_page(build.task_after.as_ref(), budget)
             .map_err(BusReadError::Head)?;
         require_cursor(page.witness, build.cursor)?;
         build.tasks.extend(page.rows);

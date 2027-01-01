@@ -6,7 +6,6 @@ pub mod timer;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod runtime {
-    use std::collections::VecDeque;
     use std::sync::Arc;
     use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
     use std::thread::{self, JoinHandle};
@@ -32,6 +31,10 @@ mod runtime {
 
     mod writer_requests;
 
+    mod board_projection;
+    use board_projection::BoardProjection;
+    pub use board_projection::BoardProjectionMode;
+
     mod occupant_address;
     use occupant_address::BirthRecord;
     pub use occupant_address::{
@@ -42,9 +45,7 @@ mod runtime {
         AllocationFault, AllocationRead, AllocationWork, AuthorshipFault, ClaimAuthor,
         FindingAuthors, TaskFacts, TaskOrigin, TopicInputs, context_opening,
     };
-    use task_snapshot::{
-        TaskHeadStore, TaskSnapshotState, advance_task_snapshot, invalidate_task_snapshot,
-    };
+    use task_snapshot::{TaskHeadStore, TaskSnapshotState, invalidate_task_snapshot};
     mod transcript_sessions;
     use transcript_sessions::TranscriptSessionState;
     pub use transcript_sessions::{TranscriptSession, TranscriptSessions};
@@ -729,12 +730,25 @@ mod runtime {
         /// Returns [`BusError::Start`] when the writer thread cannot be
         /// created.
         pub fn start(journal: Journal) -> Result<Self, BusError> {
+            Self::start_with_projection(journal, BoardProjectionMode::Adaptive)
+        }
+
+        /// Select a board projector for this writer generation. Consent
+        /// replay and all journal admission retain their own policy.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`BusError::Start`] when the writer thread cannot be created.
+        pub fn start_with_projection(
+            journal: Journal,
+            projection: BoardProjectionMode,
+        ) -> Result<Self, BusError> {
             let (requests, receiver) = writer_requests::channel(REQUEST_CAPACITY);
             let (broadcasts, _) = tokio::sync::broadcast::channel(BROADCAST_CAPACITY);
             let writer_broadcasts = broadcasts.clone();
             let writer = thread::Builder::new()
                 .name("spice-journal-writer".to_owned())
-                .spawn(move || run_writer(journal, receiver, writer_broadcasts))
+                .spawn(move || run_writer(journal, receiver, writer_broadcasts, projection))
                 .map_err(BusError::Start)?;
             Ok(Self {
                 requests,
@@ -1137,18 +1151,14 @@ mod runtime {
         mut journal: Journal,
         requests: writer_requests::Receiver<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
+        projection: BoardProjectionMode,
     ) {
         let mut subscribers = Vec::<mpsc::Sender<JournalCommit>>::new();
         let mut task_snapshot = TaskSnapshotState::default();
         let mut transcript_sessions = TranscriptSessionState::default();
         let mut outbox = OutboxState::default();
-        let mut snapshot_waiters = SnapshotWaiters::default();
-        while let Some(request) = next_request(
-            &journal,
-            &requests,
-            &mut task_snapshot,
-            &mut snapshot_waiters,
-        ) {
+        let mut projection = BoardProjection::new(projection);
+        while let Some(request) = projection.next_request(&journal, &requests, &mut task_snapshot) {
             match request {
                 Request::Outbox { query, answer } => {
                     let _ = answer.send(outbox.select(&journal, query));
@@ -1188,7 +1198,7 @@ mod runtime {
                 }
                 Request::Read(read) => answer_journal_read(&journal, read),
                 Request::Tasks { answer } => {
-                    answer_tasks(&task_snapshot, &mut snapshot_waiters.tasks, answer);
+                    projection.answer_tasks(&task_snapshot, answer);
                 }
                 Request::Steering {
                     lane,
@@ -1308,59 +1318,6 @@ mod runtime {
         }
     }
 
-    #[derive(Default)]
-    struct SnapshotWaiters {
-        tasks: Vec<SyncSender<Result<TaskSnapshot, BusReadError>>>,
-        requests: VecDeque<Request>,
-    }
-
-    fn next_request(
-        journal: &Journal,
-        requests: &writer_requests::Receiver<Request>,
-        task_snapshot: &mut TaskSnapshotState,
-        waiters: &mut SnapshotWaiters,
-    ) -> Option<Request> {
-        loop {
-            if !task_snapshot.needs_step() {
-                if let Some(request) = waiters.requests.pop_front() {
-                    return Some(request);
-                }
-                return requests.recv();
-            }
-            let _ = advance_task_snapshot(journal, task_snapshot);
-            answer_waiting_tasks(task_snapshot, &mut waiters.tasks);
-            match request_during_snapshot(requests, &mut waiters.requests) {
-                Ok(Some(request)) => return Some(request),
-                Ok(None) => {}
-                Err(()) => return None,
-            }
-        }
-    }
-
-    fn request_during_snapshot(
-        requests: &writer_requests::Receiver<Request>,
-        retained: &mut VecDeque<Request>,
-    ) -> Result<Option<Request>, ()> {
-        match requests.try_recv() {
-            Ok(request)
-                if request_needs_task_snapshot(&request) && retained.len() < REQUEST_CAPACITY =>
-            {
-                retained.push_back(request);
-                Ok(None)
-            }
-            Ok(request) => Ok(Some(request)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(()),
-        }
-    }
-
-    fn request_needs_task_snapshot(request: &Request) -> bool {
-        matches!(
-            request,
-            Request::Steering { .. } | Request::AppHeads { .. } | Request::Occupant { .. }
-        )
-    }
-
     fn steering_presentations(
         journal: &Journal,
         keys: Vec<String>,
@@ -1419,34 +1376,6 @@ mod runtime {
         let _ = broadcasts.send(commit);
     }
 
-    fn answer_tasks(
-        state: &TaskSnapshotState,
-        waiters: &mut Vec<SyncSender<Result<TaskSnapshot, BusReadError>>>,
-        answer: SyncSender<Result<TaskSnapshot, BusReadError>>,
-    ) {
-        if state.needs_step() {
-            if waiters.len() < REQUEST_CAPACITY {
-                waiters.push(answer);
-            } else {
-                let _ = answer.send(state.current());
-            }
-        } else {
-            let _ = answer.send(state.current());
-        }
-    }
-
-    fn answer_waiting_tasks(
-        state: &TaskSnapshotState,
-        waiters: &mut Vec<SyncSender<Result<TaskSnapshot, BusReadError>>>,
-    ) {
-        if state.needs_step() {
-            return;
-        }
-        for answer in waiters.drain(..) {
-            let _ = answer.send(state.current());
-        }
-    }
-
     fn current_task_snapshot(state: &TaskSnapshotState) -> Result<TaskSnapshot, BusReadError> {
         state.current()
     }
@@ -1484,10 +1413,11 @@ mod runtime {
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::{
     AddressProof, AddressRefusal, AllocationFault, AllocationRead, AllocationWork, AppHeads,
-    AuthorshipFault, BroadcastSubscriber, Bus, BusError, BusReadError, BusReader, BusVerifyError,
-    ClaimAuthor, CommitOutcome, CommitSubscriber, DependencyStanding, FindingAuthors,
-    JournalCommit, JournalTransaction, LaneCodeRefusal, MAX_STEERING_PRESENTATION_KEYS,
-    OccupantBirth, OutboxQuery, OutboxSubmission, ReplayTurn, SteeringPresentation,
-    SteeringPublication, SteeringSnapshot, TaskFacts, TaskOrigin, TaskSnapshot, TopicInputs,
-    TranscriptSession, TranscriptSessions, context_opening, journal_seat_addresses,
+    AuthorshipFault, BoardProjectionMode, BroadcastSubscriber, Bus, BusError, BusReadError,
+    BusReader, BusVerifyError, ClaimAuthor, CommitOutcome, CommitSubscriber, DependencyStanding,
+    FindingAuthors, JournalCommit, JournalTransaction, LaneCodeRefusal,
+    MAX_STEERING_PRESENTATION_KEYS, OccupantBirth, OutboxQuery, OutboxSubmission, ReplayTurn,
+    SteeringPresentation, SteeringPublication, SteeringSnapshot, TaskFacts, TaskOrigin,
+    TaskSnapshot, TopicInputs, TranscriptSession, TranscriptSessions, context_opening,
+    journal_seat_addresses,
 };
