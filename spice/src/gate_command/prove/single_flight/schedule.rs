@@ -290,4 +290,36 @@ mod tests {
         assert_eq!(result, Ok(vec![0, 1]));
         assert_eq!(*dispatched.lock().expect("dispatch record"), vec![0, 1]);
     }
+
+    #[test]
+    fn observed_refusal_drains_the_running_sibling_without_starting_the_suffix() {
+        let (observed_refusal, sibling_can_finish) = mpsc::channel();
+        let sibling_can_finish = Mutex::new(sibling_can_finish);
+        let result = execute(
+            vec![0_u8, 1, 2, 3],
+            Budget::from_capacity(8, MAX_PARALLEL_ACTIONS),
+            || Some(0.0),
+            |action| {
+                if action == 0 {
+                    sibling_can_finish
+                        .lock()
+                        .expect("sibling release")
+                        .recv_timeout(testing::DEADLOCK_GUARD)
+                        .expect("the refusal is observed while the sibling is still running");
+                }
+                action
+            },
+            |result| {
+                if *result != 1 {
+                    return false;
+                }
+                observed_refusal
+                    .send(())
+                    .expect("release the running sibling");
+                true
+            },
+        );
+
+        assert_eq!(result, Ok(vec![0, 1]));
+    }
 }
