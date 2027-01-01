@@ -112,6 +112,9 @@ connect.
 After **Principals**, **Teams** is an interactive team roster. Each team lists
 its agents with presence, name, worktree, model, pending steering, liveness,
 held task, kept jobs, and provider emblem; an agent opens its composer in Chat.
+A vacant tile labels its next-launch model when known, using its saved
+override or the configured vendor default. An occupied tile names the model
+reported by its occupant.
 
 Formed teams stand in shared order, each named for member zero, followed by
 **Create new team** and **Unassigned Agents**. A mouse drags the whole tile or

@@ -21,26 +21,33 @@ pub(in crate::browser) fn provider_title(standing: &Standing) -> String {
     title
 }
 
-/// The emblem for `standing` as drawn on `surface`, titled and labelled with
-/// its [`provider_title`].
+/// The roster emblem describes the same model as the tile, which can preview
+/// a vacant seat's next launch rather than a running occupant.
 pub(in crate::browser) fn render_provider_emblem(
     standing: &Standing,
-    surface: &'static str,
+    model: Option<&str>,
+    next_label: Option<String>,
 ) -> Html {
-    render(standing, surface, Some(provider_title(standing)))
+    let title = next_label.unwrap_or_else(|| provider_title(standing));
+    render(standing, model, "sidebar", Some(title))
 }
 
 /// The same emblem without its own title or label, for a control that
 /// carries [`provider_title`] itself.
 pub(in crate::browser) fn render_provider_mark(standing: &Standing, surface: &'static str) -> Html {
-    render(standing, surface, None)
+    render(standing, standing.model.as_deref(), surface, None)
 }
 
 /// Gradient ids are named by surface and lane: the mosaic stays mounted while
 /// hidden, so a lane drawn on two surfaces would otherwise mint one id twice
 /// and `url(#id)` would resolve to the hidden copy.
-fn render(standing: &Standing, surface: &'static str, title: Option<String>) -> Html {
-    let (mark, provider) = match watchband::emblem(standing.model.as_deref()) {
+fn render(
+    standing: &Standing,
+    model: Option<&str>,
+    surface: &'static str,
+    title: Option<String>,
+) -> Html {
+    let (mark, provider) = match watchband::emblem(model) {
         Emblem::Provider(provider) => {
             let badge = if fast_mode(standing) {
                 render_fast_badge()

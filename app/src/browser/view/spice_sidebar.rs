@@ -37,6 +37,7 @@ pub(super) fn render_arrangement(
         });
     let topology_revision = lanes.map_or(0, |lanes| lanes.topology_revision);
     let teams = lanes.map_or(&[][..], |lanes| lanes.lanes.as_slice());
+    let vendors = runtime.and_then(AppRuntime::vendor_catalog);
     let sender = context.sender.clone();
     let controls = context.team_controls.clone();
     let topology = Rc::new(watchband::topology(teams));
@@ -62,7 +63,9 @@ pub(super) fn render_arrangement(
         let member = teams.iter().find_map(|row| row.member(*lane));
         let standing = standings.iter().find(|standing| standing.lane == *lane);
         match (member, standing) {
-            (Some(member), Some(standing)) => super::render_topology_agent(member, standing),
+            (Some(member), Some(standing)) => {
+                super::render_topology_agent(member, standing, member.roster_model(vendors))
+            }
             _ => Html::default(),
         }
     };

@@ -355,15 +355,11 @@ fn render_retune(
     busy: bool,
     command: &Callback<(CanonicalUuid, MemberCommand)>,
 ) -> Html {
-    let vendor = runtime.vendor_catalog().and_then(|catalog| {
-        catalog
-            .vendors
-            .iter()
-            .find(|vendor| vendor.name == member.vendor)
-            .map(|vendor| (vendor.default_model.clone(), vendor.default_effort.clone()))
-    });
     let (default_model, default_effort) =
-        vendor.unwrap_or_else(|| ("vendor default".to_owned(), "vendor default".to_owned()));
+        member.vendor_choice(runtime.vendor_catalog()).map_or_else(
+            || ("vendor default".to_owned(), "vendor default".to_owned()),
+            |vendor| (vendor.default_model.clone(), vendor.default_effort.clone()),
+        );
     let choices = runtime
         .vendor_catalog()
         .map(|catalog| catalog.efforts.clone())

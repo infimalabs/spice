@@ -444,6 +444,7 @@ fn topology_count(count: usize, singular: &str, plural: &str) -> String {
 fn render_topology_agent(
     member: &crate::runtime::LaneMember,
     standing: &crate::watchband::Standing,
+    model: Option<&str>,
 ) -> Html {
     debug_assert_eq!(member.lane, standing.lane, "standings keep member order");
     let status = member.status(standing.waking);
@@ -451,6 +452,26 @@ fn render_topology_agent(
     let lane = standing.lane.to_string();
     let href = crate::view::card_href(&super::watchband::primary_textarea_id(&lane));
     let label = format!("Open {}'s composer in Chat", standing.label);
+    let next = member.occupant.is_none();
+    let next_label = next.then(|| {
+        crate::watchband::model_label(model).map_or_else(
+            || "Next launch model unavailable".to_owned(),
+            |name| format!("Next launch: {name}"),
+        )
+    });
+    let label = if let Some(model) = &next_label {
+        format!("{label}; {model}")
+    } else {
+        label
+    };
+    let model_name = crate::watchband::model_name(model);
+    let model_text = match (next, model_name) {
+        (true, Some(name)) => format!("Next: {name}"),
+        (true, None) => "Next model unavailable".to_owned(),
+        (_, name) => name
+            .unwrap_or(crate::watchband::MODEL_UNRECORDED)
+            .to_owned(),
+    };
     html! {
         <a
             class="app-roster-tile app-spice-topology-agent"
@@ -467,11 +488,7 @@ fn render_topology_agent(
                 if standing.label != branch {
                     <span class="app-spice-topology-agent-worktree" title={standing.worktree.clone()}>{branch.to_owned()}</span>
                 }
-                <span class="app-spice-topology-agent-model">{
-                    crate::watchband::model_name(standing.model.as_deref())
-                        .unwrap_or(crate::watchband::MODEL_UNRECORDED)
-                        .to_owned()
-                }</span>
+                <span class="app-spice-topology-agent-model">{model_text}</span>
             </header>
             <p>
                 <span>{format!("{} pending, {}", standing.pending, standing.liveness.as_str())}</span>
@@ -484,7 +501,7 @@ fn render_topology_agent(
                     <span>{kept}</span>
                 }
             </p>
-            {super::watchband::render_provider_emblem(standing, "sidebar")}
+            {super::watchband::render_provider_emblem(standing, model, next_label)}
         </a>
     }
 }
