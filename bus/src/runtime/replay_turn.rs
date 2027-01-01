@@ -1,5 +1,4 @@
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Service time and the longest foreground wait attributable to one replay page.
@@ -9,45 +8,75 @@ pub struct ReplayTurn {
     pub foreground_wait: Duration,
 }
 
-/// The writer opens a window only while a replay page is in service and the
-/// board generation is ready. It closes the window before any other dispatch.
+/// Foreground demand lives from admission to writer dispatch. A ready-board
+/// replay page measures only its own overlap with that demand.
 #[derive(Debug, Default)]
 pub(super) struct ReplayObserver {
-    awaiting_arrival: AtomicBool,
-    earliest: Mutex<Option<Instant>>,
+    state: Mutex<Observation>,
+}
+
+#[derive(Debug, Default)]
+struct Observation {
+    pending: usize,
+    window: Option<Window>,
+}
+
+#[derive(Debug)]
+struct Window {
+    started: Instant,
+    earliest: Option<Instant>,
+}
+
+/// Retire demand on dispatch, or if the queue drops the request.
+#[derive(Debug)]
+pub(super) struct ForegroundWait(Arc<ReplayObserver>);
+
+impl Drop for ForegroundWait {
+    fn drop(&mut self) {
+        self.0
+            .state
+            .lock()
+            .expect("replay observation lock")
+            .pending -= 1;
+    }
 }
 
 impl ReplayObserver {
-    pub(super) fn foreground_arrival(&self) {
-        self.note_arrival(Instant::now);
+    pub(super) fn foreground_arrival(self: &Arc<Self>) -> ForegroundWait {
+        self.arrive(Instant::now)
     }
 
-    fn note_arrival(&self, now: impl FnOnce() -> Instant) {
-        if self.awaiting_arrival.load(Ordering::Relaxed) {
-            let mut earliest = self.earliest.lock().expect("replay observation lock");
-            if earliest.is_none() && self.awaiting_arrival.load(Ordering::Relaxed) {
-                *earliest = Some(now());
-                self.awaiting_arrival.store(false, Ordering::Relaxed);
-            }
+    fn arrive(self: &Arc<Self>, now: impl FnOnce() -> Instant) -> ForegroundWait {
+        let mut state = self.state.lock().expect("replay observation lock");
+        state.pending += 1;
+        if let Some(window) = &mut state.window
+            && window.earliest.is_none()
+        {
+            window.earliest = Some(now());
         }
+        ForegroundWait(Arc::clone(self))
     }
 
     pub(super) fn measure<T>(&self, read: impl FnOnce() -> T) -> (T, ReplayTurn) {
-        let started = self.begin();
+        self.begin(Instant::now);
         let page = read();
-        (page, self.finish(started, Instant::now()))
+        (page, self.finish(Instant::now()))
     }
 
-    fn begin(&self) -> Instant {
-        let start = Instant::now();
-        self.awaiting_arrival.store(true, Ordering::Relaxed);
-        start
+    fn begin(&self, now: impl FnOnce() -> Instant) {
+        let mut state = self.state.lock().expect("replay observation lock");
+        let started = now();
+        state.window = Some(Window {
+            started,
+            earliest: (state.pending > 0).then_some(started),
+        });
     }
 
-    fn finish(&self, started: Instant, completed: Instant) -> ReplayTurn {
-        let mut earliest = self.earliest.lock().expect("replay observation lock");
-        self.awaiting_arrival.store(false, Ordering::Relaxed);
-        let foreground_wait = earliest.take().map_or(Duration::ZERO, |arrived| {
+    fn finish(&self, completed: Instant) -> ReplayTurn {
+        let mut state = self.state.lock().expect("replay observation lock");
+        let Window { started, earliest } =
+            state.window.take().expect("a replay page is in service");
+        let foreground_wait = earliest.map_or(Duration::ZERO, |arrived| {
             completed.saturating_duration_since(arrived)
         });
         ReplayTurn {
@@ -58,20 +87,4 @@ impl ReplayObserver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_wait_inside_the_page_is_charged_and_next_turn_starts_clean() {
-        let observer = ReplayObserver::default();
-        observer.note_arrival(|| panic!("must not time arrivals between pages"));
-        let start = observer.begin();
-        observer.note_arrival(|| start + Duration::from_millis(2));
-        observer.note_arrival(|| panic!("the longest wait is already determined"));
-        let first = observer.finish(start, start + Duration::from_millis(8));
-        assert_eq!(first.service, Duration::from_millis(8));
-        assert_eq!(first.foreground_wait, Duration::from_millis(6));
-        observer.note_arrival(|| panic!("must not carry waits into a later page"));
-        assert_eq!(observer.measure(|| ()).1.foreground_wait, Duration::ZERO);
-    }
-}
+mod tests;
