@@ -627,10 +627,7 @@ impl Runtime {
                 }
             }
             Trigger::HeldClaim if retained => {
-                if reconcile_retained_trust(bus, snapshot, lane, diagnostic) {
-                    return Ok(Attempted::TrustReconciled);
-                }
-                continue_retained(bus, paths, snapshot, lane, &mut self.continuations)
+                self.continue_retained(resident, snapshot, lane, diagnostic)
             }
             // A claim minted ahead of a launch that never seated it keeps its
             // reservation: it launches under its own occupant and a refused
@@ -686,6 +683,67 @@ impl Runtime {
             }
         }
     }
+
+    /// Deliver one held-claim continuation to the exact idle owner. Its
+    /// per-settlement repetition is the contract (see `project_retained_targets`).
+    fn continue_retained(
+        &mut self,
+        resident: &Resident<'_>,
+        snapshot: &bus::TaskSnapshot,
+        lane: CanonicalUuid,
+        diagnostic: &mut dyn std::io::Write,
+    ) -> CommandResult<Attempted> {
+        let &Resident { bus, paths, .. } = resident;
+        if reconcile_retained_trust(bus, snapshot, lane, diagnostic) {
+            return Ok(Attempted::TrustReconciled);
+        }
+        let occupant = snapshot
+            .residency()
+            .and_then(|head| {
+                head.body()
+                    .lanes
+                    .iter()
+                    .find(|row| row.lane == lane)
+                    .and_then(|row| row.occupant)
+            })
+            .ok_or_else(|| {
+                store_fault(
+                    "lifecycle::retained-seat-missing",
+                    "a retained continuation target has no occupant",
+                )
+            })?;
+        let Some(owner) = supervisor::idle_claim(paths, lane, occupant)? else {
+            return Ok(Attempted::Retry("lifecycle::retained-seat-unavailable"));
+        };
+        let actor = Actor::Lane(lane);
+        let claim = snapshot
+            .facts()
+            .latest_claim(&actor)
+            .map(|(claim, _)| claim);
+        let trust = lane_surface::held_claim_trust(bus, snapshot, lane)?;
+        let notice_trust = trust
+            .as_ref()
+            .map(|(digest, satisfied)| (digest, *satisfied));
+        let ordinal = self.continuations.next(lane, claim);
+        let release = if ordinal >= REPEAT_GUIDANCE_FROM {
+            snapshot
+                .facts()
+                .latest_claim_task(&actor)
+                .and_then(|task| self.projection.entry(task))
+                .map(|entry| (entry, &actor))
+        } else {
+            None
+        };
+        let notice = super::design_input::BackgroundNotice {
+            occupant,
+            purpose: "retained-claim".to_owned(),
+            text: retained_notice(ordinal, notice_trust, release),
+        };
+        match supervisor::command::confirmed_background_notice(paths, lane, notice, Some(owner)) {
+            Ok(true) => Ok(Attempted::Started),
+            Ok(false) | Err(_) => Ok(Attempted::Retry("lifecycle::retained-seat-unavailable")),
+        }
+    }
 }
 
 /// Park a retained claim on the ungranted executable configuration its
@@ -724,52 +782,6 @@ fn reconcile_retained_trust(
     }
 }
 
-/// Deliver one held-claim continuation to the exact idle owner. Its
-/// per-settlement repetition is the contract (see `project_retained_targets`).
-fn continue_retained(
-    bus: &Bus,
-    paths: &RuntimePaths,
-    snapshot: &bus::TaskSnapshot,
-    lane: CanonicalUuid,
-    continuations: &mut Continuations,
-) -> CommandResult<Attempted> {
-    let occupant = snapshot
-        .residency()
-        .and_then(|head| {
-            head.body()
-                .lanes
-                .iter()
-                .find(|row| row.lane == lane)
-                .and_then(|row| row.occupant)
-        })
-        .ok_or_else(|| {
-            store_fault(
-                "lifecycle::retained-seat-missing",
-                "a retained continuation target has no occupant",
-            )
-        })?;
-    let Some(owner) = supervisor::idle_claim(paths, lane, occupant)? else {
-        return Ok(Attempted::Retry("lifecycle::retained-seat-unavailable"));
-    };
-    let claim = snapshot
-        .facts()
-        .latest_claim(&Actor::Lane(lane))
-        .map(|(claim, _)| claim);
-    let trust = lane_surface::held_claim_trust(bus, snapshot, lane)?;
-    let notice_trust = trust
-        .as_ref()
-        .map(|(digest, satisfied)| (digest, *satisfied));
-    let notice = super::design_input::BackgroundNotice {
-        occupant,
-        purpose: "retained-claim".to_owned(),
-        text: retained_notice(continuations.next(lane, claim), notice_trust),
-    };
-    match supervisor::command::confirmed_background_notice(paths, lane, notice, Some(owner)) {
-        Ok(true) => Ok(Attempted::Started),
-        Ok(false) | Err(_) => Ok(Attempted::Retry("lifecycle::retained-seat-unavailable")),
-    }
-}
-
 /// Continuations sent per lane under its current claim. A send counts even
 /// unconfirmed, since the occupant may still have received it. Process-local:
 /// it only chooses how much guidance a notice carries, so a restart that
@@ -799,7 +811,11 @@ const EXIT_GUIDANCE_FROM: u32 = 4;
 
 /// The held-claim continuation, escalating from a bare resume to every exit
 /// as the same claim keeps stopping.
-fn retained_notice(ordinal: u32, trust: Option<(&wire::Digest, bool)>) -> String {
+fn retained_notice(
+    ordinal: u32,
+    trust: Option<(&wire::Digest, bool)>,
+    release: Option<(&Entry, &Actor)>,
+) -> String {
     let mut text = if let Some((digest, true)) = trust {
         format!(
             "<system-notice>\nRequired trust grant {digest} is satisfied; resume the held claim \
@@ -815,6 +831,20 @@ fn retained_notice(ordinal: u32, trust: Option<(&wire::Digest, bool)>) -> String
             " This repeats after each turn while you hold it. Waiting on other work: \
              `spice task depends` on it, then `spice task free`.",
         );
+        if let Some((entry, actor)) = release
+            && board::round::Closure::may_close_on_release(entry, actor)
+        {
+            use std::fmt::Write as _;
+            let handle = entry.handle();
+            let phase = entry.workflow().phase;
+            write!(
+                text,
+                " Freeing {handle} can close its {phase} phase using the arrivals already recorded, \
+                 even after adding a dependency. If another arrival is required, ask the operator \
+                 to set a higher fixed target (`spice task target {handle} {phase} TARGET`) before freeing."
+            )
+            .expect("writing to a String cannot fail");
+        }
         if !matches!(trust, Some((_, true))) {
             text.push_str(
                 " Waiting on an operator grant: keep the claim, `spice task require HANDLE \
@@ -1424,7 +1454,7 @@ mod tests {
                 .parse()
                 .expect("fixture digest");
 
-        let notice = retained_notice(REPEAT_GUIDANCE_FROM, Some((&digest, true)));
+        let notice = retained_notice(REPEAT_GUIDANCE_FROM, Some((&digest, true)), None);
 
         assert!(notice.contains(&digest.to_string()));
         assert!(notice.contains("is satisfied"));
@@ -1439,7 +1469,7 @@ mod tests {
                 .parse()
                 .expect("fixture digest");
 
-        let notice = retained_notice(REPEAT_GUIDANCE_FROM, Some((&digest, false)));
+        let notice = retained_notice(REPEAT_GUIDANCE_FROM, Some((&digest, false)), None);
 
         assert!(notice.contains("task require"));
         assert!(notice.contains("end the turn"));

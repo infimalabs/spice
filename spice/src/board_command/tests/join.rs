@@ -850,6 +850,81 @@ fn an_operator_asked_slot_outlives_the_participant_that_freed_it() {
     clean(&root, bus);
 }
 
+#[test]
+fn a_dependency_does_not_pin_join_growth_when_the_last_holder_frees() {
+    for fixed in [false, true] {
+        let (root, bus, epoch, seats) = fixture("depend-then-free", 3);
+        prove_addresses(&bus, epoch, &seats);
+        let task = add(
+            &bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            "JOIN-grew0001",
+            "Contributor round",
+            Some("todo,review"),
+        );
+        let blocker =
+            super::dependencies::todo_task(&bus, epoch, "JOIN-block001", "Finish the prerequisite");
+        if fixed {
+            assert_committed(set_target(
+                &bus,
+                epoch,
+                &Actor::TEST_PRINCIPAL,
+                &task,
+                ("todo", 3),
+            ));
+        }
+        claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
+        for seat in &seats[1..] {
+            assert_committed(direct_join(&bus, epoch, seat, &task));
+        }
+        assert_eq!(target_of(&bus, epoch, &task), 3);
+        for seat in &seats[..2] {
+            assert_committed(complete(&bus, epoch, seat, &task));
+        }
+
+        let holder = &seats[2];
+        let actor = Actor::Lane(holder.lane);
+        let view = board(&bus, epoch, actor.clone());
+        assert_committed(issue(
+            &bus,
+            epoch,
+            actor.clone(),
+            CommandKind::TaskDepends,
+            super::dependencies::dependency_witnesses(
+                &view,
+                &task,
+                &[&blocker],
+                Some(holder),
+                false,
+            ),
+            &wire::intent::TaskDepends {
+                task: task.clone(),
+                after: vec![blocker.clone()],
+                remove: false,
+            },
+        ));
+        free_active(&bus, epoch, &actor, holder, &task);
+
+        let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        let post = at(&view, &task);
+        assert_eq!(post.statement.body.dependencies, [blocker.born().unwrap()]);
+        assert_eq!(
+            post.workflow.body.phase,
+            if fixed {
+                wire::Phase::Todo
+            } else {
+                wire::Phase::Review
+            }
+        );
+        if fixed {
+            assert_eq!(post.completion.body.arrivals.len(), 2);
+            assert_eq!(post.completion.body.target(&wire::Phase::Todo).get(), 3);
+        }
+        clean(&root, bus);
+    }
+}
+
 /// Lanes whose claims on `task` are active, in claim order.
 fn active_lanes(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) -> Vec<CanonicalUuid> {
     let view = board(bus, epoch, Actor::TEST_PRINCIPAL);

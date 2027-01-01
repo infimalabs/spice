@@ -132,11 +132,36 @@ impl Closure {
     where
         B: Borrow<AnyFact>,
     {
-        if is_design_pass(post) || !post.round_satisfied(None) {
+        if !closure_ready(
+            post,
+            post.completion().target(&post.workflow().phase),
+            post.is_held(),
+        ) {
             return Ok(None);
         }
         let evidence = RoundEvidence::read(post, fact)?;
         Self::new(post, evidence, at).map(Some)
+    }
+
+    /// Whether releasing this actor's claim can close the ordinary round using
+    /// existing arrivals. This previews staffing only; actual settlement
+    /// still validates the arrival evidence.
+    #[must_use]
+    pub fn may_close_on_release(entry: &Entry, actor: &wire::Actor) -> bool {
+        let mut active = entry.active_claims();
+        if active
+            .next()
+            .is_none_or(|held| held.claim().actor != *actor)
+            || active.next().is_some()
+        {
+            return false;
+        }
+        let completion = entry.completion();
+        let phase = &entry.workflow().phase;
+        let target = completion
+            .retraction(phase, completion.arrivals.len())
+            .unwrap_or_else(|| completion.target(phase));
+        closure_ready(entry, target, false)
     }
 
     /// Close `entry`'s current round with `evidence`, advancing its ladder as
@@ -238,6 +263,10 @@ impl Closure {
 
 fn is_design_pass(entry: &Entry) -> bool {
     wire::intent::is_open_design(entry.statement().intent, entry.workflow())
+}
+
+fn closure_ready(entry: &Entry, target: NonZeroU32, held: bool) -> bool {
+    !held && !is_design_pass(entry) && entry.completion().arrivals.len() >= target.get() as usize
 }
 
 /// Whether a staffing change would leave a Design with no final holder
