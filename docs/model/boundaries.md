@@ -150,13 +150,15 @@ mutation and cause fresh authenticated journal reads.
 
 History scans run in a resident-wide bounded pool across every socket; queued
 scans start in arrival order, and a request beyond the bounded unanswered
-demand refuses as `stream::message-history-busy`. Scans run off the async
-control path; a slow history read must not block a heartbeat, send, or sibling
-lane's control operation.
+demand refuses as `stream::message-history-busy`. Scans stay off the async
+control path. Configuration probes that use the same blocking service can
+still wait for that service under contention.
 
-When history is waiting, overlapping admitted commands and stream probes
-reduce the cap on new scans. Capacity returns after that foreground work
-drains. A lower cap never interrupts a scan or changes the order of requests.
+When history has a backlog, a foreground blocking dispatch that was slow across
+a scan completion reduces the cap on new scans. Capacity returns on quiet scan
+completions at the smaller width, not while foreground dispatches are queued.
+Open commands elsewhere do not affect the cap. A lower cap never interrupts a
+scan or reorders requests.
 A queued disconnect releases its demand; a disconnected running scan keeps
 its slot until it returns.
 

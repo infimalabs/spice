@@ -5,9 +5,10 @@
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
 mod policy;
 
@@ -26,18 +27,17 @@ impl HistoryPolicyControl {
         self.0.change(|state| {
             match policy {
                 HistoryPolicy::Adaptive if state.adaptive.is_none() => {
-                    state.epoch = state.epoch.checked_add(1).expect("history policy epoch");
-                    state.adaptive = Some(Adaptive::new(state.epoch));
-                    self.0.activity.observe(true);
+                    state.restart_adaptation();
+                    self.0.observing.store(true, Ordering::Release);
                 }
                 HistoryPolicy::Adaptive => {}
                 HistoryPolicy::Pinned(target) => {
-                    self.0.activity.observe(false);
+                    self.0.observing.store(false, Ordering::Release);
                     state.adaptive = None;
                     state.target = target;
                 }
             }
-            ((), state.wake_front(&self.0.activity))
+            ((), state.wake_front())
         });
     }
 }
@@ -55,7 +55,7 @@ impl HistoryLimits {
     fn with(policy: HistoryPolicy, demand_limit: usize) -> Self {
         let control = HistoryPolicyControl(Arc::new(Scheduler {
             demand_limit,
-            activity: ForegroundActivity::default(),
+            observing: AtomicBool::new(false),
             state: Mutex::new(State {
                 demand: 0,
                 running: 0,
@@ -90,7 +90,7 @@ impl HistoryLimits {
                 ticket,
                 waker: None,
             });
-            let wake = state.wake_front(&scheduler.activity);
+            let wake = state.wake_front();
             (
                 Some(HistoryDemand {
                     scheduler: Arc::clone(scheduler),
@@ -101,13 +101,28 @@ impl HistoryLimits {
         })
     }
 
-    /// Keep a live occupancy guard, independent of how history width is selected.
-    pub(super) fn foreground(&self) -> Foreground {
+    /// Witness an actual blocking dispatch while history is using the service.
+    /// A pin avoids even taking a timestamp or entering the scheduler here.
+    pub(super) fn blocking_probe(&self) -> Option<BlockingProbe> {
         let scheduler = &self.scheduler;
-        if scheduler.activity.enter() {
-            scheduler.refresh();
+        if !scheduler.observing.load(Ordering::Acquire) {
+            return None;
         }
-        Foreground(Arc::clone(scheduler))
+        let (epoch, completed, queued) = scheduler.change(|state| {
+            let witness = state.adaptive.as_mut().and_then(|adaptive| {
+                (state.running != 0 && !state.waiting.is_empty()).then(|| {
+                    adaptive.queued();
+                    (adaptive.epoch, adaptive.completed, Instant::now())
+                })
+            });
+            (witness, None)
+        })?;
+        Some(BlockingProbe {
+            scheduler: Arc::clone(scheduler),
+            epoch,
+            completed,
+            queued,
+        })
     }
 
     #[cfg(test)]
@@ -128,7 +143,7 @@ impl HistoryLimits {
 #[derive(Debug)]
 struct Scheduler {
     demand_limit: usize,
-    activity: ForegroundActivity,
+    observing: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -139,41 +154,6 @@ impl Scheduler {
             wake.wake();
         }
         result
-    }
-
-    fn refresh(&self) {
-        self.change(|state| ((), state.wake_front(&self.activity)));
-    }
-}
-
-/// The live count and the notification bit share an atomic so a transition
-/// concurrent with unpinning is either in the initial read or triggers a refresh.
-/// The mutex owns the policy and the FIFO; the atomic publishes neither.
-#[derive(Debug, Default)]
-struct ForegroundActivity(AtomicUsize);
-
-impl ForegroundActivity {
-    const OBSERVING: usize = 1;
-    const OPERATION: usize = 2;
-
-    fn observe(&self, enabled: bool) {
-        if enabled {
-            self.0.fetch_or(Self::OBSERVING, Ordering::Relaxed);
-        } else {
-            self.0.fetch_and(!Self::OBSERVING, Ordering::Relaxed);
-        }
-    }
-
-    fn enter(&self) -> bool {
-        self.0.fetch_add(Self::OPERATION, Ordering::Relaxed) & Self::OBSERVING != 0
-    }
-
-    fn leave(&self) -> bool {
-        self.0.fetch_sub(Self::OPERATION, Ordering::Relaxed) & Self::OBSERVING != 0
-    }
-
-    fn count(&self) -> usize {
-        self.0.load(Ordering::Relaxed) / Self::OPERATION
     }
 }
 
@@ -189,17 +169,19 @@ struct State {
 }
 
 impl State {
-    fn reconcile(&mut self, activity: &ForegroundActivity) {
-        if let Some(adaptive) = &mut self.adaptive {
-            self.target = adaptive.target(self.target, activity.count());
+    fn restart_adaptation(&mut self) {
+        self.epoch = self.epoch.checked_add(1).expect("history policy epoch");
+        self.adaptive = Some(Adaptive::new(self.epoch));
+    }
+
+    fn apply_width(&mut self, next: Option<HistoryWidth>) {
+        if let Some(next) = next {
+            self.target = next;
+            self.restart_adaptation();
         }
     }
 
-    fn wake_front(&mut self, activity: &ForegroundActivity) -> Option<Waker> {
-        if self.waiting.is_empty() {
-            return None;
-        }
-        self.reconcile(activity);
+    fn wake_front(&mut self) -> Option<Waker> {
         if self.running < self.target.get() {
             self.waiting.front_mut()?.waker.take()
         } else {
@@ -207,21 +189,11 @@ impl State {
         }
     }
 
-    fn start(
-        &mut self,
-        ticket: u64,
-        context: &Context<'_>,
-        activity: &ForegroundActivity,
-    ) -> (Poll<()>, Option<Waker>) {
+    fn start(&mut self, ticket: u64, context: &Context<'_>) -> (Poll<Option<u64>>, Option<Waker>) {
         let oldest = self
             .waiting
             .front()
             .is_some_and(|waiter| waiter.ticket == ticket);
-        if oldest {
-            // A foreground transition can reach the live counter before its
-            // notifier gets the scheduler lock, so read it before starting.
-            self.reconcile(activity);
-        }
         if oldest && self.running < self.target.get() {
             self.waiting.pop_front();
             self.running += 1;
@@ -229,7 +201,7 @@ impl State {
             let wake = (self.running < self.target.get())
                 .then(|| self.waiting.front_mut()?.waker.take())
                 .flatten();
-            return (Poll::Ready(()), wake);
+            return (Poll::Ready(self.adaptive.as_ref().map(|a| a.epoch)), wake);
         }
         let waiter = self
             .waiting
@@ -261,12 +233,9 @@ impl HistoryDemand {
     async fn start(&mut self) -> ScanSlot {
         let ticket = self.waiting.expect("the request has not started");
         let scheduler = &self.scheduler;
-        poll_fn(|context| {
-            scheduler.change(|state| state.start(ticket, context, &scheduler.activity))
-        })
-        .await;
+        let epoch = poll_fn(|context| scheduler.change(|state| state.start(ticket, context))).await;
         self.waiting = None;
-        ScanSlot(Arc::clone(&self.scheduler))
+        ScanSlot(Arc::clone(scheduler), epoch)
     }
 
     pub(super) async fn run<T: Send + 'static>(
@@ -294,36 +263,54 @@ impl Drop for HistoryDemand {
                     .position(|waiter| waiter.ticket == ticket)
                     .expect("an unstarted request still owns its queue position");
                 state.waiting.remove(index);
-                if index == 0 {
-                    state.wake_front(&self.scheduler.activity)
-                } else {
-                    None
-                }
+                if index == 0 { state.wake_front() } else { None }
             });
             ((), wake)
         });
     }
 }
 
-struct ScanSlot(Arc<Scheduler>);
+struct ScanSlot(Arc<Scheduler>, Option<u64>);
 
 impl Drop for ScanSlot {
     fn drop(&mut self) {
         self.0.change(|state| {
             state.running -= 1;
-            ((), state.wake_front(&self.0.activity))
+            let next = state
+                .adaptive
+                .as_mut()
+                .and_then(|adaptive| adaptive.scan_completed(state.target, self.1));
+            state.apply_width(next);
+            ((), state.wake_front())
         });
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Foreground(Arc<Scheduler>);
+pub(super) struct BlockingProbe {
+    scheduler: Arc<Scheduler>,
+    epoch: u64,
+    completed: u64,
+    queued: Instant,
+}
 
-impl Drop for Foreground {
-    fn drop(&mut self) {
-        if self.0.activity.leave() {
-            self.0.refresh();
-        }
+impl BlockingProbe {
+    pub(super) fn dispatched(self) {
+        let delay = self.queued.elapsed();
+        self.sample(delay);
+    }
+
+    fn sample(self, delay: Duration) {
+        self.scheduler.change(|state| {
+            let next = state
+                .adaptive
+                .as_mut()
+                // A scan freed a slot before dispatch. Delays with no matching
+                // history turn are not evidence against this width.
+                .filter(|adaptive| adaptive.epoch == self.epoch)
+                .and_then(|adaptive| adaptive.dispatched(state.target, self.completed, delay));
+            state.apply_width(next);
+            ((), state.wake_front())
+        });
     }
 }
 

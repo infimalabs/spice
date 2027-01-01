@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use kens::decision::{Decision, Sample, Tracker, Transition, Unsettled};
 use kens::evidence::{Criterion, Evidence};
 
 /// How this surface selects the next-start cap for tape scans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryPolicy {
-    /// Respond to admitted foreground work on this surface.
+    /// Respond to foreground dispatch pressure at the shared blocking pool.
     Adaptive,
     /// Use the supplied legal width without observing foreground work.
     Pinned(HistoryWidth),
@@ -29,17 +31,26 @@ impl HistoryWidth {
     pub(super) const fn get(self) -> usize {
         self.0
     }
+
+    fn narrower(self) -> Option<Self> {
+        (self != Self::MIN).then(|| Self(self.0 - 1))
+    }
+
+    fn wider(self) -> Option<Self> {
+        (self != Self::MAX).then(|| Self(self.0 + 1))
+    }
 }
 
-/// Overlapping work, not the cost of the last ping or the size of one page.
-/// One isolated foreground request does not reduce width; recovery requires
-/// the current surface's observed foreground work to drain completely.
-const CONTENDED: usize = 2;
+/// Tolerate normal dispatch jitter; a tape scan can hold a thread far longer.
+const DISPATCH_PRESSURE: Duration = Duration::from_millis(4);
+const RECOVERY_TURNS: u64 = 2;
 
 #[derive(Debug)]
 pub(super) struct Adaptive {
-    epoch: u64,
-    foreground: Option<usize>,
+    pub(super) epoch: u64,
+    pub(super) completed: u64,
+    pending: usize,
+    recovery: u64,
     sequence: u64,
     tracker: Tracker<u64>,
 }
@@ -48,31 +59,68 @@ impl Adaptive {
     pub(super) const fn new(epoch: u64) -> Self {
         Self {
             epoch,
-            foreground: None,
+            completed: 0,
+            pending: 0,
+            recovery: 0,
             sequence: 0,
             tracker: Tracker::new(epoch),
         }
     }
 
-    pub(super) fn target(&mut self, current: HistoryWidth, foreground: usize) -> HistoryWidth {
-        if self.foreground == Some(foreground) {
-            return current;
+    pub(super) fn queued(&mut self) {
+        self.pending += 1;
+        self.recovery = 0;
+    }
+
+    pub(super) fn dispatched(
+        &mut self,
+        width: HistoryWidth,
+        completed_at_submission: u64,
+        delay: Duration,
+    ) -> Option<HistoryWidth> {
+        self.pending -= 1;
+        if self.completed == completed_at_submission {
+            return None;
         }
-        self.foreground = Some(foreground);
+        let target = width.narrower()?;
+        self.propose(width, target, delay, Criterion::AtLeast(DISPATCH_PRESSURE))
+    }
+
+    pub(super) fn scan_completed(
+        &mut self,
+        width: HistoryWidth,
+        started_in: Option<u64>,
+    ) -> Option<HistoryWidth> {
+        self.completed += 1;
+        let target = width.wider()?;
+        // Finishing work from an earlier, larger width is not a quiet turn at
+        // the width we're trying now.
+        if self.pending != 0 || started_in != Some(self.epoch) {
+            return None;
+        }
+        self.recovery += 1;
+        self.propose(
+            width,
+            target,
+            self.recovery,
+            Criterion::AtLeast(RECOVERY_TURNS),
+        )
+    }
+
+    fn propose<T: PartialOrd>(
+        &mut self,
+        width: HistoryWidth,
+        target: HistoryWidth,
+        observation: T,
+        criterion: Criterion<T>,
+    ) -> Option<HistoryWidth> {
         self.sequence += 1;
-        let (target, criterion) = if current == HistoryWidth::MIN
-            || (current != HistoryWidth::MAX && foreground < CONTENDED)
-        {
-            (HistoryWidth::MAX, Criterion::AtMost(0))
-        } else {
-            (HistoryWidth::MIN, Criterion::AtLeast(CONTENDED))
-        };
         let decision = self.tracker.decide(
-            &current,
+            &width,
             Sample {
                 scope: &self.epoch,
                 sequence: self.sequence,
-                evidence: Evidence::Exact(foreground),
+                evidence: Evidence::Exact(observation),
             },
             Transition::<_, _, ()> {
                 target,
@@ -81,9 +129,9 @@ impl Adaptive {
                 on_unavailable: Unsettled::Hold,
             },
         );
-        match decision.expect("local foreground samples have one monotonic scope") {
-            Decision::Propose(width) => width,
-            _ => current,
+        match decision.expect("history observes distinct ordered events at one width") {
+            Decision::Propose(width) => Some(width),
+            _ => None,
         }
     }
 }

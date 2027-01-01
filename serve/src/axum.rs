@@ -282,7 +282,6 @@ impl SurfaceState {
                 command,
                 answer,
                 response_sent,
-                _foreground: self.stream.as_ref().map(|_| self.history.foreground()),
             },
             dark,
         );
@@ -349,7 +348,6 @@ pub struct ControlRequest {
     command: wire::AdmittedCommand,
     answer: oneshot::Sender<wire::Outcome<wire::intent::CommandAnswer>>,
     response_sent: oneshot::Receiver<()>,
-    _foreground: Option<history::Foreground>,
 }
 
 #[derive(Debug)]
