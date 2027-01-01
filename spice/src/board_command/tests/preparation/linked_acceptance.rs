@@ -214,6 +214,48 @@ fn submit(
     )
 }
 
+fn held_research(bus: &Bus, epoch: CanonicalUuid, lane: &Actor, design: &TaskHandle) -> String {
+    let snapshot = bus.task_snapshot().expect("task snapshot reads");
+    let notices = claim_contracts(&snapshot, &design_children(&snapshot));
+    let notice = notices
+        .iter()
+        .find(|notice| &notice.task == design)
+        .and_then(|notice| notice.design_research.as_deref())
+        .expect("the acknowledged holder has current research guidance");
+    let Some(NextWorkState::Active { task }) = next_board(bus, epoch, lane.clone()).next else {
+        panic!("task next retains the held Design");
+    };
+    assert_eq!(task.design_research.as_deref(), Some(notice));
+    notice.to_owned()
+}
+
+fn repair_sibling(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    lane: &Actor,
+    design: &TaskHandle,
+) -> TaskHandle {
+    let sibling = add_plan_output(bus, epoch, design, "Independent proposed route");
+    revise_terms(bus, epoch, &sibling, &[]);
+    let blocked = board(bus, epoch, lane.clone());
+    let handle = &at(&blocked, &sibling).statement.body.handle;
+    assert!(held_research(bus, epoch, lane, design).contains(handle.as_str()));
+
+    revise_terms(
+        bus,
+        epoch,
+        &sibling,
+        &["The alternate route remains available."],
+    );
+    let repaired = board(bus, epoch, lane.clone());
+    let selected = at(&repaired, design)
+        .design_acceptance_child
+        .as_ref()
+        .unwrap();
+    assert!(held_research(bus, epoch, lane, design).contains(selected.as_str()));
+    sibling
+}
+
 #[test]
 fn readiness_and_completion_follow_the_current_child_and_questions() {
     use wire::rooms::DesignCycle::*;
@@ -222,11 +264,19 @@ fn readiness_and_completion_follow_the_current_child_and_questions() {
     let lane = Actor::Lane(seat.lane);
     let design = open_unframed_design(&bus, epoch, "Keep the proposed evidence current");
     capture_for(&bus, epoch, seat, &design);
+    let preparing = held_research(&bus, epoch, &lane, &design);
+    let generation = at(&board(&bus, epoch, lane.clone()), &design)
+        .workflow
+        .body
+        .generation;
     let child = add_plan_output(&bus, epoch, &design, "Explicit proposed route");
     let read = board(&bus, epoch, lane.clone());
     let mut expected =
         progress_witnesses(&read, at(&read, &design), seat.lane, seat.occupant, false).unwrap();
     let child_row = at(&read, &child);
+    let supported = held_research(&bus, epoch, &lane, &design);
+    assert_ne!(supported, preparing);
+    assert!(supported.contains(child_row.statement.body.handle.as_str()));
     let workflow = workflow_witness(child_row);
     expected.retain(|witness| witness != &workflow);
     refused(
@@ -235,7 +285,7 @@ fn readiness_and_completion_follow_the_current_child_and_questions() {
     );
     expected.push(workflow);
 
-    let sibling = add_plan_output(&bus, epoch, &design, "Independent proposed route");
+    let sibling = repair_sibling(&bus, epoch, &lane, &design);
 
     revise_terms(&bus, epoch, &child, &[]);
     let blocked = board(&bus, epoch, lane.clone());
@@ -246,6 +296,10 @@ fn readiness_and_completion_follow_the_current_child_and_questions() {
         blocked_design.design_incomplete_candidate.as_ref(),
         Some(blocked_handle)
     );
+    let blocked_research = held_research(&bus, epoch, &lane, &design);
+    assert!(blocked_research.contains(blocked_handle.as_str()));
+    assert_ne!(blocked_research, supported);
+    assert_eq!(blocked_design.workflow.body.generation, generation);
     assert!(
         blocked_design
             .design_research()
@@ -283,6 +337,9 @@ fn readiness_and_completion_follow_the_current_child_and_questions() {
         Some(&at(&remaining, &sibling).statement.body.handle)
     );
     assert!(at(&remaining, &sibling).workflow.body.is_draft());
+    let restored = held_research(&bus, epoch, &lane, &design);
+    assert!(restored.contains(at(&remaining, &sibling).statement.body.handle.as_str()));
+    assert_eq!(at(&remaining, &design).workflow.body.generation, generation);
 
     revise_terms(
         &bus,

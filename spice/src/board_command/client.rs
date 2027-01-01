@@ -526,12 +526,8 @@ fn existing_next_claim_reply(board: &BoardAnswer, task: &NextWorkTask) -> Reply<
         format!(
             "next: spice task review {handle} --finding clean --note \"description current; ...\""
         )
-    } else if wire::intent::is_open_design(task.statement.body.intent, &task.workflow.body)
-        && term::termless_design(task.statement.body.intent, &task.statement.body.term)
-    {
-        "next: once a substantive direct Plan or nested Design is filed, submit the pass \
-         with `spice task done --validation \"...\"`."
-            .to_owned()
+    } else if let Some(research) = &task.design_research {
+        format!("next: {research}")
     } else if wire::intent::is_open_design(task.statement.body.intent, &task.workflow.body) {
         design_holder_next(&handle)
     } else {

@@ -597,6 +597,9 @@ pub struct NextWorkTask {
         deserialize_with = "crate::optional::present"
     )]
     pub ownership: Option<super::TaskOwnership>,
+    /// Current candidate guidance for a held termless Design.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_research: Option<String>,
     pub statement: Positioned<crate::TaskHead>,
     pub workflow: Positioned<crate::WorkflowHead>,
     pub completion: Positioned<crate::CompletionHead>,
@@ -873,14 +876,9 @@ impl BoardTask {
     #[must_use]
     pub fn design_research(&self) -> Option<String> {
         if self.statement.body.is_termless_design() && self.design_coverage.is_some() {
-            if let Some(candidate) = &self.design_incomplete_candidate {
-                return Some(format!(
-                    "Filed candidate {candidate} needs substantive acceptance. Edit its terms or withdraw it before submitting the pass."
-                ));
-            }
-            return Some(self.design_acceptance_child.as_ref().map_or_else(
-                || "File a direct Plan or nested Design with substantive acceptance before submitting a pass.".to_owned(),
-                |child| format!("Filed candidate {child} supplies acceptance. Submit the pass for its existing decision; filing alone does not release the child."),
+            return Some(crate::rooms::design_candidate_guidance(
+                self.design_acceptance_child.as_ref(),
+                self.design_incomplete_candidate.as_ref(),
             ));
         }
         self.design_coverage.as_ref().map(|coverage| {

@@ -112,7 +112,10 @@ fn claim_authority_refusal(reason: &str, observed: Option<String>) -> Outcome<Co
 // construction rather than by an enumeration kept by hand.
 mod term;
 use term::*;
-pub(crate) use term::{claim_contracts, completion_contract, substantive_term};
+pub(crate) use term::{
+    DesignChildren, claim_contracts, completion_contract, design_child_for, design_children,
+    substantive_term,
+};
 mod research;
 pub(crate) use research::{design_coverage, design_research};
 mod client;

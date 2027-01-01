@@ -107,40 +107,75 @@ fn design_candidate(row: &impl TermRow) -> Option<(&wire::TaskPreparation, Candi
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum DesignChild<'a> {
+pub(crate) enum DesignChild<'a> {
     Supporting(&'a journal::TaskHeads),
     Blocking(&'a journal::TaskHeads),
 }
 
-pub(super) type DesignChildren<'a> =
+pub(crate) type DesignChildren<'a> =
     std::collections::BTreeMap<&'a wire::TaskStamp, DesignChild<'a>>;
 
-/// The first blocking candidate per parent, or the first supporting candidate
-/// when nothing blocks. The frontier visits candidates in task-stamp order.
-pub(super) fn design_children(snapshot: &bus::TaskSnapshot) -> DesignChildren<'_> {
-    let mut children = DesignChildren::new();
-    for heads in snapshot.allocation_frontier() {
-        let Some((preparation, acceptance)) = design_candidate(heads) else {
-            continue;
-        };
-        let parent = &preparation.parent;
-        match acceptance {
-            CandidateAcceptance::Incomplete => {
-                let child = children
-                    .entry(parent)
-                    .or_insert(DesignChild::Blocking(heads));
-                if matches!(child, DesignChild::Supporting(_)) {
-                    *child = DesignChild::Blocking(heads);
-                }
-            }
+impl<'a> DesignChild<'a> {
+    fn from_heads(heads: &'a journal::TaskHeads) -> Option<(&'a wire::TaskStamp, Self)> {
+        let (preparation, acceptance) = design_candidate(heads)?;
+        let child = match acceptance {
+            CandidateAcceptance::Incomplete => Self::Blocking(heads),
             CandidateAcceptance::Substantive
                 if preparation.construction == heads.statement().body().born =>
             {
-                children
-                    .entry(parent)
-                    .or_insert(DesignChild::Supporting(heads));
+                Self::Supporting(heads)
             }
-            _ => {}
+            _ => return None,
+        };
+        Some((&preparation.parent, child))
+    }
+
+    fn blocks(self) -> bool {
+        matches!(self, Self::Blocking(_))
+    }
+
+    pub(super) fn handles(self) -> (Option<TaskHandle>, Option<TaskHandle>) {
+        let handle = |heads: &journal::TaskHeads| {
+            heads
+                .statement()
+                .body()
+                .handle(heads.workflow().body().phase)
+        };
+        match self {
+            Self::Supporting(heads) => (Some(handle(heads)), None),
+            Self::Blocking(heads) => (None, Some(handle(heads))),
+        }
+    }
+}
+
+/// One Design's evidence from a scoped read of its construction children.
+pub(crate) fn design_child_for<'a>(
+    parent: &wire::TaskStamp,
+    rows: impl Iterator<Item = &'a journal::TaskHeads>,
+) -> Option<DesignChild<'a>> {
+    let mut support = None;
+    for (controller, child) in rows.filter_map(DesignChild::from_heads) {
+        if controller == parent {
+            if child.blocks() {
+                return Some(child);
+            }
+            support.get_or_insert(child);
+        }
+    }
+    support
+}
+
+/// The first blocking candidate per parent, or the first supporting candidate
+/// when nothing blocks. The frontier visits candidates in task-stamp order.
+pub(crate) fn design_children(snapshot: &bus::TaskSnapshot) -> DesignChildren<'_> {
+    let mut children = DesignChildren::new();
+    for (parent, child) in snapshot
+        .allocation_frontier()
+        .filter_map(DesignChild::from_heads)
+    {
+        let selected = children.entry(parent).or_insert(child);
+        if child.blocks() && !selected.blocks() {
+            *selected = child;
         }
     }
     children
@@ -352,7 +387,10 @@ pub(crate) struct ClaimContract {
 /// generation notice. Only filed pending work lends acceptance and only
 /// pending work carries an active claim, so the projection reads the live
 /// frontier alone.
-pub(crate) fn claim_contracts(snapshot: &bus::TaskSnapshot) -> Vec<ClaimContract> {
+pub(crate) fn claim_contracts(
+    snapshot: &bus::TaskSnapshot,
+    design_children: &DesignChildren<'_>,
+) -> Vec<ClaimContract> {
     let held = snapshot
         .allocation_frontier()
         .flat_map(|heads| {
@@ -380,6 +418,7 @@ pub(crate) fn claim_contracts(snapshot: &bus::TaskSnapshot) -> Vec<ClaimContract
                     statement,
                     heads.workflow().body(),
                     snapshot.facts().design_items(&statement.born),
+                    design_children.get(&statement.born).copied(),
                 ),
                 contract: if statement.intent == Some(wire::TaskIntent::Plan) {
                     // A Plan's output may already have concluded, which the

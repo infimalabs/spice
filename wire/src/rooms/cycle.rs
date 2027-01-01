@@ -35,6 +35,25 @@ use crate::{
     TaskStamp,
 };
 
+/// Current preparation guidance for a Design that has no questions of its own.
+#[must_use]
+pub fn design_candidate_guidance(
+    supporting: Option<&TaskHandle>,
+    blocking: Option<&TaskHandle>,
+) -> String {
+    if let Some(candidate) = blocking {
+        return format!(
+            "Filed candidate {candidate} needs substantive acceptance. Edit its terms or withdraw it before submitting the pass."
+        );
+    }
+    supporting.map_or_else(
+        || "File a direct Plan or nested Design with substantive acceptance before submitting a pass.".to_owned(),
+        |child| format!(
+            "Filed candidate {child} supplies acceptance. Submit the pass for its existing decision; filing alone does not release the child."
+        ),
+    )
+}
+
 /// What one open Design's pass cycle waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

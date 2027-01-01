@@ -10,6 +10,7 @@
 //! detached occupant driver deduplicates repeated resident observations by
 //! their authority identities.
 
+use crate::board_command::{DesignChildren, design_children, design_research};
 use journal::TaskHeads;
 
 use super::*;
@@ -28,16 +29,17 @@ pub(super) fn reconcile(
     snapshot: &bus::TaskSnapshot,
     findings: super::review_feedback::FindingWindow<'_>,
 ) -> CommandResult<bool> {
-    for (lane, notice) in assignment_notices(snapshot) {
+    let children = design_children(snapshot);
+    for (lane, notice) in assignment_notices(snapshot, &children) {
         super::super::supervisor::command::task_assignment(paths, lane, notice);
     }
     for (lane, ended) in assignment_ends(snapshot, findings.cursor) {
         super::super::supervisor::command::task_assignment_ended(paths, lane, ended);
     }
-    for (lane, notice) in notices(bus, snapshot)? {
+    for (lane, notice) in notices(bus, snapshot, &children)? {
         super::super::supervisor::command::task_generation(paths, lane, notice);
     }
-    for held in crate::board_command::claim_contracts(snapshot) {
+    for held in crate::board_command::claim_contracts(snapshot, &children) {
         super::super::supervisor::command::task_contract(
             paths,
             held.lane,
@@ -157,7 +159,10 @@ fn taste_holds(
         .collect())
 }
 
-fn assignment_notices(snapshot: &bus::TaskSnapshot) -> Vec<(CanonicalUuid, TaskAssignmentNotice)> {
+fn assignment_notices(
+    snapshot: &bus::TaskSnapshot,
+    children: &DesignChildren<'_>,
+) -> Vec<(CanonicalUuid, TaskAssignmentNotice)> {
     snapshot
         .tasks()
         .iter()
@@ -177,10 +182,11 @@ fn assignment_notices(snapshot: &bus::TaskSnapshot) -> Vec<(CanonicalUuid, TaskA
                     task: statement.handle(heads.workflow().body().phase).to_string(),
                     claim: claim.claimed.get(),
                     phase: heads.workflow().body().phase,
-                    design_research: crate::board_command::design_research(
+                    design_research: design_research(
                         statement,
                         heads.workflow().body(),
                         snapshot.facts().design_items(&statement.born),
+                        children.get(&statement.born).copied(),
                     ),
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
@@ -465,13 +471,14 @@ fn assignment_ends(
 fn notices(
     bus: &Bus,
     snapshot: &bus::TaskSnapshot,
+    children: &DesignChildren<'_>,
 ) -> CommandResult<Vec<(CanonicalUuid, TaskGenerationNotice)>> {
     let mut notices = Vec::new();
     for heads in snapshot.tasks() {
         for held in heads.claims() {
             let claim = held.claim().body();
             if claim.disposition == ClaimDisposition::Active {
-                notices.extend(task_notices(bus, snapshot, heads, claim)?);
+                notices.extend(task_notices(bus, snapshot, heads, claim, children)?);
             }
         }
     }
@@ -483,6 +490,7 @@ fn task_notices(
     snapshot: &bus::TaskSnapshot,
     heads: &TaskHeads,
     claim: &wire::ClaimHead,
+    children: &DesignChildren<'_>,
 ) -> CommandResult<Vec<(CanonicalUuid, TaskGenerationNotice)>> {
     let facts = snapshot.facts();
     if claim.acknowledged >= heads.workflow().body().generation {
@@ -534,10 +542,11 @@ fn task_notices(
                     editor: envelope.actor.to_string(),
                     position: advance.position.get(),
                     taste,
-                    design_research: crate::board_command::design_research(
+                    design_research: design_research(
                         statement,
                         heads.workflow().body(),
                         facts.design_items(&statement.born),
+                        children.get(&statement.born).copied(),
                     ),
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
