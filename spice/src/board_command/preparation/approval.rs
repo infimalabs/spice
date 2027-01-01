@@ -252,24 +252,27 @@ pub(in crate::board_command) fn next_duty(
         )
 }
 
-/// A vacant independent peer can be seated through ordinary intake, but
-/// seating more peers does not reserve or consume the duty.
+/// All vacant independent candidates when no occupied independent peer can
+/// take the proposal at intake. Lifecycle, not approval, ranks these seats
+/// after applying current launch gates and backoff.
 pub(crate) fn vacant_peers(snapshot: &bus::TaskSnapshot) -> BTreeSet<CanonicalUuid> {
     let Some(residency) = snapshot.residency() else {
         return BTreeSet::new();
     };
-    pending(snapshot)
-        .filter_map(|(_, _, proposal)| {
-            let ProposalApproval::Team { team, authors } = proposal.approval.as_ref()? else {
-                return None;
-            };
+    let mut candidates = BTreeSet::new();
+    for (_, _, proposal) in pending(snapshot) {
+        let Some(ProposalApproval::Team { team, authors }) = proposal.approval.as_ref() else {
+            continue;
+        };
+        let peers = || {
             independent(residency.body(), *team, authors)
                 .filter(|row| !snapshot.facts().lane_held(row.lane))
-                .min_by_key(|row| (row.occupant.is_none(), row.lane))
-                .filter(|row| row.occupant.is_none())
-                .map(|row| row.lane)
-        })
-        .collect()
+        };
+        if !peers().any(|row| row.occupant.is_some()) {
+            candidates.extend(peers().map(|row| row.lane));
+        }
+    }
+    candidates
 }
 
 pub(in crate::board_command) struct AdmittedDecision {

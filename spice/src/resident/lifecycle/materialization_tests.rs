@@ -16,6 +16,8 @@ use super::{
 };
 
 mod deferred_exit;
+mod design_decision;
+pub(crate) use design_decision::assert_design_decision_wake;
 mod exit_disposal;
 mod line_parks;
 mod matched_selection;

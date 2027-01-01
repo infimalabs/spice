@@ -215,6 +215,8 @@ mod lane_recovery;
 mod lane_surface;
 mod launch_runtime;
 mod lifecycle;
+#[cfg(test)]
+pub(crate) use lifecycle::assert_design_decision_wake;
 mod log;
 pub(crate) mod message_surface;
 mod narration;
