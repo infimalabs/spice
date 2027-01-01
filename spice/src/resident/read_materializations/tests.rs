@@ -66,14 +66,14 @@ fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
     let budget = journal::FactReadBudget::RETAINED;
     let bus =
         Bus::start(journal::Journal::in_memory().expect("fixture journal")).expect("fixture bus");
-    let reader = bus.reader();
     let mut seed = write();
     ask(&mut seed, 10, "seed".to_owned());
     let initial = append(&bus, seed);
-    let (_, state) = build_initial(&bus, &policy, budget).expect("initial state");
-    let state = Arc::new(Mutex::new(state));
-    finish(&reader, &state, &policy, &bus, initial);
-    state.lock().unwrap().pages = PagePolicy::adaptive();
+    let reads = CurrentReads::initialize(&bus, &policy, budget).expect("initial state");
+    let reader = &reads.reader;
+    let state = &reads.state;
+    finish(reader, state, &policy, &bus, initial);
+    reads.set_live_page_mode(LivePageMode::Adaptive).unwrap();
 
     let mut delta = write();
     let first_request = 100;
@@ -92,7 +92,7 @@ fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
     let mut page = |rows, authority| {
         through += rows;
         assert!(matches!(
-            advance_generation(&reader, &state).expect("current page advances"),
+            advance_generation(reader, state).expect("current page advances"),
             Published::Pending { through: Some(cursor), authority: horizon }
                 if cursor.get() == through && horizon == authority
         ));
@@ -117,12 +117,20 @@ fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
     reader
         .foreground_app_heads()
         .expect("unconsumed interactive work");
-    state.lock().unwrap().pages =
-        PagePolicy::Pinned(journal::FactReadBudget::new(7, budget.decoded_bytes()).unwrap());
+    let pin = journal::FactReadBudget::new(7, budget.decoded_bytes()).unwrap();
+    reads.set_live_page_mode(LivePageMode::Pinned(pin)).unwrap();
     page(7, authority);
-    state.lock().unwrap().pages = PagePolicy::adaptive();
+    reader
+        .foreground_app_heads()
+        .expect("interactive work while pinned");
+    page(7, authority);
+    reads.set_live_page_mode(LivePageMode::Adaptive).unwrap();
     page(256, authority);
-    finish(&reader, &state, &policy, &bus, authority);
+    reader
+        .foreground_app_heads()
+        .expect("fresh interactive work after unpin");
+    page(64, authority);
+    finish(reader, state, &policy, &bus, authority);
 }
 
 #[test]
