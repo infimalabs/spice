@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use wire::CanonicalUuid;
-use wire::intent::{LaneAnswer, LaneLiveness};
+use wire::intent::{LaneAnswer, LaneLiveness, VendorCatalogAnswer, VendorChoice};
 
 /// Capability-free lane snapshot fields used by the app.
 #[derive(Clone, PartialEq, Eq)]
@@ -182,6 +182,30 @@ impl LaneStatus {
 }
 
 impl LaneMember {
+    pub(crate) fn vendor_choice<'a>(
+        &self,
+        catalog: Option<&'a VendorCatalogAnswer>,
+    ) -> Option<&'a VendorChoice> {
+        catalog?
+            .vendors
+            .iter()
+            .find(|vendor| vendor.name == self.vendor)
+    }
+
+    /// A running model is a recorded fact. A vacant tile previews the next
+    /// launch instead, from the seat pin or the admitted vendor default.
+    #[must_use]
+    pub fn roster_model<'a>(&'a self, catalog: Option<&'a VendorCatalogAnswer>) -> Option<&'a str> {
+        if self.occupant.is_some() {
+            self.model.as_deref()
+        } else {
+            self.seat_model.as_deref().or_else(|| {
+                self.vendor_choice(catalog)
+                    .map(|vendor| vendor.default_model.as_str())
+            })
+        }
+    }
+
     /// This member's status, given how much waking direction is queued for it.
     ///
     /// Pending direction that can wake the lane outranks liveness: a lane
@@ -528,6 +552,47 @@ mod tests {
             teams.iter().map(|team| team.console).collect::<Vec<_>>(),
             [Some(2), Some(3), Some(0), Some(1)],
             "revealing own teams does not reorder the established formation accents"
+        );
+    }
+
+    #[test]
+    fn a_vacant_roster_tile_previews_the_launch_without_relabeling_an_occupant() {
+        let choice = |name: &str, model: &str| wire::intent::VendorChoice {
+            name: name.parse().expect("fixture vendor"),
+            label: name.into(),
+            default_model: model.into(),
+            default_effort: "high".into(),
+        };
+        let catalog = wire::intent::VendorCatalogAnswer {
+            vendors: vec![
+                choice("another", "openai-codex/gpt-5.3-codex"),
+                choice("omp", "anthropic/claude-opus-5"),
+            ],
+            efforts: vec!["high".into()],
+        };
+        let mut lane = member(uuid(1));
+        lane.liveness = LaneLiveness::Vacant;
+        lane.bound = false;
+        assert_eq!(lane.roster_model(None), None);
+        assert_eq!(
+            lane.roster_model(Some(&catalog)),
+            Some("anthropic/claude-opus-5")
+        );
+
+        lane.seat_model = Some("google/gemini-3-pro".into());
+        assert_eq!(
+            lane.roster_model(Some(&catalog)),
+            Some("google/gemini-3-pro")
+        );
+        assert_eq!(lane.roster_model(None), Some("google/gemini-3-pro"));
+
+        lane.occupant = Some(uuid(2));
+        lane.liveness = LaneLiveness::Running;
+        assert_eq!(lane.roster_model(Some(&catalog)), None);
+        lane.model = Some("openai-codex/gpt-5.3-codex".into());
+        assert_eq!(
+            lane.roster_model(Some(&catalog)),
+            Some("openai-codex/gpt-5.3-codex")
         );
     }
 
