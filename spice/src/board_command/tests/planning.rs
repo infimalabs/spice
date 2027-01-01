@@ -211,12 +211,13 @@ fn declared_planning_defaults_give_each_purpose_its_flow() {
 #[test]
 fn plan_intake_releases_its_claim_into_an_active_design() {
     let (root, bus, epoch, seats) = fixture("planning-design-plan-intake", 1);
-    let design = add_planning(
+    let design = add_planning_with(
         &bus,
         epoch,
         "Plan the Design statement",
         wire::TaskIntent::Design,
         Some("plan,design"),
+        &[],
     );
     let lane = Actor::Lane(seats[0].lane);
     assert_eq!(
@@ -382,12 +383,13 @@ fn clean_review_intake_releases_its_claim_into_an_active_design() {
     let (root, bus, epoch, seats) = fixture("planning-design-review-intake", 1);
     let seat = &seats[0];
     let actor = Actor::Lane(seat.lane);
-    let design = add_planning(
+    let design = add_planning_with(
         &bus,
         epoch,
         "Review the Design statement",
         wire::TaskIntent::Design,
         Some("review,design"),
+        &[],
     );
     claim_task(&bus, epoch, seat, &actor, &design);
     let view = board(&bus, epoch, actor.clone());

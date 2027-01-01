@@ -124,6 +124,10 @@ impl DesignCycle {
     #[must_use]
     pub fn next_action(self, design: &TaskHandle, facts: DesignCycleFacts) -> String {
         match self {
+            Self::ReadyForPass if facts.child_supported => format!(
+                "a lane claims {design} with `spice task next` and submits the filed candidate \
+                 with `spice task done --validation \"...\"`"
+            ),
             Self::GatheringInput => format!(
                 "steep it with `spice room contribute {design}` charges, or have a lane claim \
                  it now with `spice task capture {design}`"
@@ -379,6 +383,9 @@ pub struct DesignCycleFacts {
     /// Every charge the Design has received steeps the current statement.
     #[serde(default)]
     pub steeped: bool,
+    /// A termless Design has a substantive direct candidate in its offer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub child_supported: bool,
     /// Latest pass boundary: a completed round or a claim release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizon: Option<Seq>,
@@ -418,7 +425,7 @@ impl DesignCycleFacts {
             DesignCycle::AwaitingDecision
         } else if working {
             DesignCycle::WaitingOnSelectedWork
-        } else if self.steeped {
+        } else if self.steeped || self.child_supported {
             DesignCycle::ReadyForPass
         } else {
             DesignCycle::GatheringInput

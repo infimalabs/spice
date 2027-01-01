@@ -368,6 +368,13 @@ pub struct BoardStatement {
 }
 
 impl BoardStatement {
+    /// A Design can prepare a pass from a substantive candidate instead of questions.
+    #[must_use]
+    pub fn is_termless_design(&self) -> bool {
+        self.intent == Some(crate::TaskIntent::Design)
+            && self.term.iter().all(|term| term.trim().is_empty())
+    }
+
     /// Project a statement head at the phase its workflow currently occupies,
     /// which decides the rendered handle.
     #[must_use]
@@ -483,6 +490,9 @@ pub struct BoardTask {
         skip_serializing_if = "crate::rooms::DesignCycleFacts::is_empty"
     )]
     pub design_cycle: crate::rooms::DesignCycleFacts,
+    /// The filed direct candidate supporting a termless Design pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_acceptance_child: Option<TaskHandle>,
     /// The current Design pass's submitted evidence, if recorded.
     #[serde(
         default,
@@ -795,6 +805,7 @@ impl BoardTask {
             related: Vec::new(),
             explicit_release: false,
             design_cycle: crate::rooms::DesignCycleFacts::default(),
+            design_acceptance_child: None,
             design_proposal: None,
             design_decision_duty: None,
             nested_acceptance: None,
@@ -857,6 +868,12 @@ impl BoardTask {
     /// The research obligation for the holder of this Design's current pass.
     #[must_use]
     pub fn design_research(&self) -> Option<String> {
+        if self.statement.body.is_termless_design() && self.design_coverage.is_some() {
+            return Some(self.design_acceptance_child.as_ref().map_or_else(
+                || "File a direct Plan or nested Design with substantive acceptance before submitting a pass.".to_owned(),
+                |child| format!("Filed candidate {child} supplies acceptance. Submit the pass for its existing decision; filing alone does not release the child."),
+            ));
+        }
         self.design_coverage.as_ref().map(|coverage| {
             coverage.research_guidance(&self.statement.body.term, &self.statement.body.handle)
         })

@@ -323,8 +323,10 @@ fn done_transition(
         let pass = entry
             .round_satisfied(Some(command.actor()))
             .then(|| {
-                require_term(snapshot, command, entry.born())?;
-                preparation::prepare_pass(bus, entry.born(), command.actor())
+                if entry.statement().intent == Some(wire::TaskIntent::OpportunisticDesign) {
+                    require_term(snapshot, command, entry.born())?;
+                }
+                preparation::prepare_pass(bus, entry.born(), command)
             })
             .transpose()?;
         let transition = board::Transition::after_round(entry, at, false).map_err(|error| {
@@ -443,6 +445,15 @@ fn admit_completion(
     }
     if entry.workflow().phase != wire::Phase::Plan
         && snapshot.facts.plan_disposition(entry.born()).is_some()
+    {
+        return Ok(());
+    }
+    let workflow = entry.workflow();
+    if term::termless_design(entry.statement().intent, &entry.statement().term)
+        && workflow
+            .flow
+            .windows(2)
+            .any(|pair| pair == [workflow.phase, wire::Phase::Design])
     {
         return Ok(());
     }

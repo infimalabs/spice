@@ -120,6 +120,7 @@ fn detail_projection(
         heads.workflow().body().is_draft()
             && heads.statement().body().preparation.is_none()
             && !substantive_term(&heads.statement().body().term)
+            && heads.statement().body().intent != Some(wire::TaskIntent::Design)
     });
     let projection = if reads_acceptance {
         super::task_selection::context_tasks(

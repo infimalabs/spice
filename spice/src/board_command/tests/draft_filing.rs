@@ -1276,7 +1276,7 @@ fn filing_turns_a_complete_task_plan_or_design_draft_into_offered_work() {
 }
 
 /// A creation without `--draft` runs the same validator at birth: a
-/// contractless Task, Plan, or Design lands in draft, submitted, with its
+/// contractless ordinary Task or Plan lands in draft, submitted, with its
 /// diagnostic, on its typed route with no plan bookend inserted.
 #[test]
 fn a_contractless_creation_lands_submitted_in_draft_with_its_diagnostic() {
@@ -1288,11 +1288,6 @@ fn a_contractless_creation_lands_submitted_in_draft_with_its_diagnostic() {
             "DRAFT-pplan001",
             Some(wire::TaskIntent::Plan),
             &["draft", "plan", "review"][..],
-        ),
-        (
-            "DRAFT-dplan001",
-            Some(wire::TaskIntent::Design),
-            &["draft", "design"][..],
         ),
     ] {
         let born = stamp(name);

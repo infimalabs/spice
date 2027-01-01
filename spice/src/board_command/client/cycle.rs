@@ -33,6 +33,24 @@ pub(super) fn design_cycle(
         &task.statement.body.term,
         task.completion.body.target(&task.workflow.body.phase),
     );
+    if presentation.research.is_some() && task.statement.body.is_termless_design() {
+        presentation.research = task.design_research();
+        if cycle == wire::rooms::DesignCycle::GatheringInput
+            && task.workflow.body.deferral.is_none()
+        {
+            presentation.actor = wire::rooms::DesignCycleActor::Lane;
+            presentation.action = if task.design_availability()
+                == wire::rooms::DesignAvailability::Claimed
+            {
+                "the holding lane prepares and files a qualifying child".to_owned()
+            } else {
+                let handle = &task.statement.body.handle;
+                format!(
+                    "a lane takes preparation with `spice task capture {handle}` and files a qualifying child"
+                )
+            };
+        }
+    }
     if cycle == wire::rooms::DesignCycle::AwaitingDecision
         && let Some(duty) = task.design_decision_duty
         && let Some(pass) = presentation.pass

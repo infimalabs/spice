@@ -200,6 +200,17 @@ fn render_term_nets(context: &Context<'_>) -> Html {
         return Html::default();
     }
     let statement = &context.controller.statement.body;
+    if statement.is_termless_design()
+        && context
+            .controller
+            .design_proposal
+            .as_ref()
+            .is_some_and(|pass| !pass.outputs.is_empty())
+    {
+        return html! {
+            <p class="muted">{"This pass relies on acceptance from a filed candidate in the exact offer below, not on Design questions."}</p>
+        };
+    }
     let (nets, standings) = with_items(context, |items| {
         (
             items.nets(&statement.term),

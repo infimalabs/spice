@@ -221,6 +221,7 @@ struct TaskProjection<'a> {
     claim_contexts: &'a ClaimContexts,
     git_contexts: &'a std::collections::BTreeMap<wire::TaskStamp, wire::intent::TaskGitContext>,
     facts: &'a bus::TaskFacts,
+    design_children: term::DesignChildren<'a>,
 }
 
 impl TaskProjection<'_> {
@@ -264,7 +265,7 @@ impl TaskProjection<'_> {
             .get(&statement.body.born)
             .copied()
             .flatten();
-        let design = self.facts.design(&statement.body);
+        let (design, child) = term::design_readiness(self.facts, heads, &self.design_children);
         let coverage = design_coverage(
             statement.body.intent,
             &workflow.body,
@@ -324,6 +325,12 @@ impl TaskProjection<'_> {
             capture_failures,
         );
         let task = BoardTask {
+            design_acceptance_child: child.map(|heads| {
+                heads
+                    .statement()
+                    .body()
+                    .handle(heads.workflow().body().phase)
+            }),
             design_proposal: self.facts.design_proposal(&statement_born).cloned(),
             ..task
         };

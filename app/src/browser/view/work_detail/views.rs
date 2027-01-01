@@ -177,6 +177,12 @@ fn default_main(
                         </a>
                     }
                 </header>
+                if board_row.statement.body.is_termless_design()
+                    && board_row.design_standing().is_some_and(|standing| standing.is_open())
+                    && let Some(runtime) = render.runtime
+                {
+                    {rooms::render_standing_line(runtime, board_row)}
+                }
                 {render_composer(render, answer)}
                 {conversation(cards)}
             </section>

@@ -32,6 +32,7 @@ pub(super) fn project_task_rows(
         creator_teams: &creator_teams,
         claim_contexts: &claim_contexts,
         git_contexts: &git_contexts,
+        design_children: term::design_children(observed),
     };
     let capacity = selected.map_or_else(|| observed.tasks().len(), std::collections::BTreeSet::len);
     let mut tasks = Vec::with_capacity(capacity);

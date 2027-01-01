@@ -413,6 +413,8 @@ fn DraftEditor(props: &EditorProps) -> Html {
         "Saved under a Plan or Design. File Candidate includes this Draft in the parent’s next submission without activating it."
     } else if controlled {
         "Filed under a Plan or Design. Save revises its statement; only the parent can release it."
+    } else if props.row.statement.body.is_termless_design() {
+        "Create opens Design preparation. Before submitting a pass, file a direct Plan or nested Design with substantive acceptance."
     } else {
         "Private to the operator and its origin thread. Save revises it; Create files it as ordinary work under current policy, or submits it for triage when something is missing."
     };
