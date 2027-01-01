@@ -355,6 +355,7 @@ dependencies = [
  "imbl",
  "jiff",
  "journal",
+ "kens",
  "testing",
  "tokio",
 ]
