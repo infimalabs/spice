@@ -1492,4 +1492,6 @@ mod tests {
 #[cfg(test)]
 mod materialization_tests;
 #[cfg(test)]
+pub(crate) use materialization_tests::assert_design_decision_wake;
+#[cfg(test)]
 mod wake_order_tests;

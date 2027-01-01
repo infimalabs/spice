@@ -74,12 +74,13 @@ fn seat_peer_during_last_resort_decision(
         )
         .unwrap();
     reseat(bus, epoch, |residency| {
-        let row = &mut residency.lanes[1];
-        row.team = seats[0].team;
-        row.occupant = None;
-        row.session = None;
-        row.capabilities.clear();
-        row.disposition = "vacant".to_owned();
+        for row in residency.lanes.iter_mut().skip(1) {
+            row.team = seats[0].team;
+            row.occupant = None;
+            row.session = None;
+            row.capabilities.clear();
+            row.disposition = "vacant".to_owned();
+        }
     });
     let count = fact_count(bus);
     assert!(
@@ -200,10 +201,10 @@ fn the_operator_owner_keeps_approval_after_a_lane_submits() {
 
 #[test]
 fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
-    let (root, bus, epoch, seats) = fixture("design-peer-approval", 2);
+    let (root, bus, epoch, seats) = fixture("design-peer-approval", 3);
     let design = awaiting_design(&bus, epoch, &seats[0], true);
     let author = Actor::Lane(seats[0].lane);
-    let peer = Actor::Lane(seats[1].lane);
+    let peer = Actor::Lane(seats[2].lane);
     let before = at(&board(&bus, epoch, author.clone()), &design)
         .completion
         .clone();
@@ -219,9 +220,9 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
         "preparation::decision-not-authorized"
     );
     seat_peer_during_last_resort_decision(&bus, epoch, &seats, &design);
-    assert!(
-        crate::board_command::design_approval::vacant_peers(&bus.task_snapshot().unwrap())
-            .contains(&seats[1].lane)
+    crate::resident::assert_design_decision_wake(
+        &bus.task_snapshot().unwrap(),
+        [seats[1].lane, seats[2].lane],
     );
     let count = fact_count(&bus);
     assert_eq!(
@@ -230,8 +231,8 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
     );
     assert_eq!(fact_count(&bus), count);
     reseat(&bus, epoch, |residency| {
-        let row = &mut residency.lanes[1];
-        row.occupant = Some(seats[1].occupant);
+        let row = &mut residency.lanes[2];
+        row.occupant = Some(seats[2].occupant);
         row.disposition = "occupied".to_owned();
     });
     let count = fact_count(&bus);
@@ -247,16 +248,16 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
     assert_eq!(task, design);
     assert_eq!(fact_count(&bus), count, "intake did not append any fact");
     reseat(&bus, epoch, |residency| {
-        residency.lanes[1].team = seats[1].team
+        residency.lanes[2].team = seats[2].team
     });
     assert_eq!(
         refusal_reason(&return_pass(&bus, epoch, &design, peer.clone(), false)),
         "preparation::decision-not-authorized"
     );
     reseat(&bus, epoch, |residency| {
-        residency.lanes[1].team = seats[0].team;
-        residency.lanes[0].occupant = Some(seats[1].occupant);
-        residency.lanes[1].occupant = Some(seats[0].occupant);
+        residency.lanes[2].team = seats[0].team;
+        residency.lanes[0].occupant = Some(seats[2].occupant);
+        residency.lanes[2].occupant = Some(seats[0].occupant);
     });
     assert_eq!(
         refusal_reason(&return_pass(
