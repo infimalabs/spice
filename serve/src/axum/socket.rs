@@ -1140,9 +1140,11 @@ async fn config_probe_off_runtime(
         .map_err(crate::stream::Failure::admission)?;
     let source = source.clone();
     let id = request.id();
-    let foreground = state.history.foreground();
+    let probe = state.history.blocking_probe();
     tokio::task::spawn_blocking(move || {
-        let _foreground = foreground;
+        if let Some(probe) = probe {
+            probe.dispatched();
+        }
         source.capture_pong(id)
     })
     .await

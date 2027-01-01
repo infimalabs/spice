@@ -1,6 +1,3 @@
-use std::sync::atomic::AtomicBool;
-use std::task::Wake;
-
 use super::*;
 
 fn ready_slot(future: impl Future<Output = ScanSlot>) -> ScanSlot {
@@ -26,11 +23,9 @@ fn check_waiting(request: &mut HistoryDemand) {
 
 #[test]
 fn changing_next_start_width_never_releases_slots_or_reorders_demand() {
-    let limits = HistoryLimits::with(HistoryPolicy::Adaptive, 3);
+    let limits = HistoryLimits::pinned_for_test(1, 3);
     let mut first = limits.admit().unwrap();
     let first_slot = ready_slot(first.start());
-    let foreground_a = limits.foreground();
-    let foreground_b = limits.foreground();
     let mut oldest = limits.admit().unwrap();
     let mut abandoned = limits.admit().unwrap();
     check_waiting(&mut oldest);
@@ -44,10 +39,11 @@ fn changing_next_start_width_never_releases_slots_or_reorders_demand() {
     check_waiting(&mut last);
     drop(first_slot);
     check_waiting(&mut newest);
-    let oldest_slot = ready_slot(oldest.start()); // sustained pressure permits progress
-    drop(foreground_a);
-    check_waiting(&mut newest); // a partial drain must not immediately widen
-    drop(foreground_b);
+    let oldest_slot = ready_slot(oldest.start());
+    check_waiting(&mut newest);
+    limits
+        .policy_control()
+        .set(HistoryPolicy::Pinned(HistoryWidth::MAX));
     check_waiting(&mut last);
     let newest_slot = ready_slot(newest.start());
     let last_slot = ready_slot(last.start());
@@ -55,48 +51,68 @@ fn changing_next_start_width_never_releases_slots_or_reorders_demand() {
     drop((oldest_slot, newest_slot, last_slot));
 }
 
-#[derive(Default)]
-struct ReadyNotice(AtomicBool);
+#[test]
+fn only_dispatch_delay_across_a_scan_turn_reduces_width() {
+    let limits = HistoryLimits::new();
+    let mut requests: Vec<_> = (0..12).map(|_| limits.admit().unwrap()).collect();
+    let mut scans: Vec<_> = requests
+        .iter_mut()
+        .take(4)
+        .map(|request| ready_slot(request.start()))
+        .collect();
+    let slow = Duration::from_millis(10);
+    limits.blocking_probe().unwrap().sample(slow);
+    drop(scans.pop().unwrap());
+    scans.push(ready_slot(requests[4].start()));
 
-impl Wake for ReadyNotice {
-    fn wake(self: Arc<Self>) {
-        self.0.store(true, Ordering::Relaxed);
-    }
+    let scheduled = limits.blocking_probe().unwrap();
+    drop(scans.pop().unwrap());
+    scheduled.sample(slow);
+    check_waiting(&mut requests[5]);
+    // These scans started at the old width and cannot corroborate recovery.
+    drop(scans);
+    let first = ready_slot(requests[5].start());
+    let second = ready_slot(requests[6].start());
+    let third = ready_slot(requests[7].start());
+    check_waiting(&mut requests[8]);
+
+    let in_flight = limits.blocking_probe().unwrap();
+    drop(first);
+    let fourth = ready_slot(requests[8].start());
+    drop(second);
+    let fifth = ready_slot(requests[9].start());
+    check_waiting(&mut requests[10]);
+    in_flight.sample(Duration::ZERO);
+    drop(third);
+    let sixth = ready_slot(requests[10].start());
+    check_waiting(&mut requests[11]);
+    drop(fourth);
+    let seventh = ready_slot(requests[11].start());
+    assert_eq!(
+        limits.idle_reads(),
+        1,
+        "two current quiet turns restore the fourth slot"
+    );
+    drop((fifth, sixth, seventh));
 }
 
 #[test]
-fn reentering_adaptation_reads_work_that_spans_the_pin() {
+fn reentry_rejects_a_probe_submitted_before_pinning() {
     let limits = HistoryLimits::new();
     let control = limits.policy_control();
-    let before_pin = limits.foreground();
-    control.set(HistoryPolicy::Pinned(HistoryWidth::new(2).unwrap()));
-    let during_pin = limits.foreground();
-    let mut first = limits.admit().unwrap();
-    let mut second = limits.admit().unwrap();
-    let mut third = limits.admit().unwrap();
-    let first_slot = ready_slot(first.start());
-    let second_slot = ready_slot(second.start());
-    check_waiting(&mut third);
-    // Pinned mode allowed both starts even with two foreground operations.
+    let mut requests: Vec<_> = (0..5).map(|_| limits.admit().unwrap()).collect();
+    let mut scans: Vec<_> = requests
+        .iter_mut()
+        .take(4)
+        .map(|request| ready_slot(request.start()))
+        .collect();
+    let stale = limits.blocking_probe().unwrap();
+
+    control.set(HistoryPolicy::Pinned(HistoryWidth::MAX));
+    assert!(limits.blocking_probe().is_none());
     control.set(HistoryPolicy::Adaptive);
-    check_waiting(&mut third);
-    drop(first_slot);
-    check_waiting(&mut third);
-    drop(before_pin);
-    let notice = Arc::new(ReadyNotice::default());
-    let waker = Waker::from(Arc::clone(&notice));
-    let mut pending = std::pin::pin!(third.start());
-    assert!(
-        pending
-            .as_mut()
-            .poll(&mut Context::from_waker(&waker))
-            .is_pending()
-    );
-    drop(during_pin);
-    assert!(
-        notice.0.load(Ordering::Relaxed),
-        "the drain wakes the waiting scan"
-    );
-    let third_slot = ready_slot(pending);
-    drop((second_slot, third_slot));
+    drop(scans.pop().unwrap());
+    stale.sample(Duration::from_millis(10));
+    let newest = ready_slot(requests[4].start());
+    drop((newest, scans));
 }
