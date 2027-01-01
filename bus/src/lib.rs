@@ -24,9 +24,11 @@ mod runtime {
         journal::crossing::Packed<journal::crossing::Envelope<journal::crossing::AnyFact>>;
     type ReplayPage = (FactPage, Option<ReplayTurn>);
 
-    mod replay_turn;
-    pub use replay_turn::ReplayTurn;
-    use replay_turn::{ForegroundWait, ReplayObserver};
+    pub use kens::contention::Reading as ReplayTurn;
+    use kens::contention::{Demand, Observer};
+
+    #[cfg(test)]
+    mod replay_tests;
 
     mod writer_requests;
 
@@ -382,7 +384,6 @@ mod runtime {
     pub struct BusReader {
         requests: writer_requests::Sender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
-        replay: Arc<ReplayObserver>,
     }
 
     impl BusReader {
@@ -596,8 +597,8 @@ mod runtime {
         ) -> Result<Receiver<Result<AppHeads, BusReadError>>, BusReadError> {
             let (answer, receiver) = mpsc::sync_channel(1);
             self.requests
-                .send_with(|| Request::AppHeads {
-                    wait: foreground.then(|| self.replay.foreground_arrival()),
+                .send_with(|observer| Request::AppHeads {
+                    wait: observer.filter(|_| foreground).map(Observer::admit),
                     answer,
                 })
                 .map_err(|_| BusReadError::Bus(BusError::Closed))?;
@@ -626,6 +627,12 @@ mod runtime {
                 .map_err(BusReadError::Head)
         }
 
+        /// Select evidence collection for later replay pages, not for pages
+        /// already admitted under a different mode.
+        pub fn set_replay_observation(&self, enabled: bool) {
+            self.requests.set_replay_observation(enabled);
+        }
+
         /// Read a replay page and measure wait caused by that page only when
         /// foreground heads could otherwise use the writer.
         pub fn observed_replay_page(
@@ -636,10 +643,11 @@ mod runtime {
         ) -> Result<ReplayPage, BusReadError> {
             let (answer, receiver) = mpsc::sync_channel(1);
             self.requests
-                .send(Request::ObservedReplay {
+                .send_with(|observer| Request::ObservedReplay {
                     start,
                     horizon,
                     budget,
+                    scope: observer.cloned(),
                     answer,
                 })
                 .map_err(|_| BusReadError::Bus(BusError::Closed))?;
@@ -710,7 +718,6 @@ mod runtime {
     pub struct Bus {
         requests: writer_requests::Sender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
-        replay: Arc<ReplayObserver>,
         writer: Option<JoinHandle<()>>,
     }
 
@@ -725,16 +732,13 @@ mod runtime {
             let (requests, receiver) = writer_requests::channel(REQUEST_CAPACITY);
             let (broadcasts, _) = tokio::sync::broadcast::channel(BROADCAST_CAPACITY);
             let writer_broadcasts = broadcasts.clone();
-            let replay = Arc::new(ReplayObserver::default());
-            let writer_replay = Arc::clone(&replay);
             let writer = thread::Builder::new()
                 .name("spice-journal-writer".to_owned())
-                .spawn(move || run_writer(journal, receiver, writer_broadcasts, writer_replay))
+                .spawn(move || run_writer(journal, receiver, writer_broadcasts))
                 .map_err(BusError::Start)?;
             Ok(Self {
                 requests,
                 broadcasts,
-                replay,
                 writer: Some(writer),
             })
         }
@@ -745,7 +749,6 @@ mod runtime {
             BusReader {
                 requests: self.requests.clone(),
                 broadcasts: self.broadcasts.clone(),
-                replay: Arc::clone(&self.replay),
             }
         }
 
@@ -1038,13 +1041,14 @@ mod runtime {
             answer: SyncSender<Result<SteeringSnapshot, BusReadError>>,
         },
         AppHeads {
-            wait: Option<ForegroundWait>,
+            wait: Option<Demand>,
             answer: SyncSender<Result<AppHeads, BusReadError>>,
         },
         ObservedReplay {
             start: journal::FactPageStart,
             horizon: journal::crossing::Seq,
             budget: journal::FactReadBudget,
+            scope: Option<Observer>,
             answer: SyncSender<Result<ReplayPage, GuardError>>,
         },
         Occupant {
@@ -1133,7 +1137,6 @@ mod runtime {
         mut journal: Journal,
         requests: writer_requests::Receiver<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
-        replay: Arc<ReplayObserver>,
     ) {
         let mut subscribers = Vec::<mpsc::Sender<JournalCommit>>::new();
         let mut task_snapshot = TaskSnapshotState::default();
@@ -1202,15 +1205,19 @@ mod runtime {
                     start,
                     horizon,
                     budget,
+                    scope,
                     answer,
                 } => {
-                    let read = || journal.read(|read| read.fact_page(start, horizon, budget));
-                    let (page, turn) = if matches!(task_snapshot, TaskSnapshotState::Ready(_)) {
-                        let (page, turn) = replay.measure(read);
-                        (page, Some(turn))
-                    } else {
-                        (read(), None)
-                    };
+                    let service = scope.as_ref().and_then(|scope| {
+                        if matches!(task_snapshot, TaskSnapshotState::Ready(_)) {
+                            requests.begin_replay(scope)
+                        } else {
+                            None
+                        }
+                    });
+                    let page = journal.read(|read| read.fact_page(start, horizon, budget));
+                    let turn =
+                        service.and_then(|service| requests.accept_replay(service.complete()));
                     let _ = answer.send(page.map(|page| (page, turn)));
                 }
                 Request::Occupant { address, answer } => {

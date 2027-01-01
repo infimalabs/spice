@@ -28,7 +28,7 @@ base64 = "0.22.1"
 constant_time_eq = "0.4.2"
 futures-util = { version = "0.3.33", default-features = false, features = ["sink", "std"] }
 flate2.workspace = true
-kens = { path = "../kens" }
+kens = { path = "../kens", features = ["std"] }
 rack = { path = "../rack", features = ["write"] }
 sha2 = "0.10.9"
 sill = { path = "../sill" }

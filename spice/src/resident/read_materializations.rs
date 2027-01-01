@@ -181,10 +181,19 @@ impl CurrentReads {
     /// Select work for later pages without changing the current replay or its
     /// published generation. The step lock lets an in-flight page finish first.
     pub(super) fn set_live_page_mode(&self, mode: LivePageMode) -> Result<(), String> {
-        self.state
+        let mut state = self
+            .state
             .lock()
-            .map_err(|_| "read materializer state lock is poisoned".to_owned())?
-            .pages = PagePolicy::from(mode);
+            .map_err(|_| "read materializer state lock is poisoned".to_owned())?;
+        let adaptive = matches!(mode, LivePageMode::Adaptive);
+        if adaptive && matches!(state.pages, PagePolicy::Adaptive(_)) {
+            return Ok(());
+        }
+        self.reader.set_replay_observation(adaptive);
+        state.pages = PagePolicy::from(mode);
+        if let Some(catch_up) = &mut state.current {
+            catch_up.turn = None;
+        }
         Ok(())
     }
 
@@ -258,6 +267,7 @@ impl Drop for CurrentReads {
         if stopped && let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+        self.reader.set_replay_observation(false);
     }
 }
 

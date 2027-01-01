@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use kens::contention::{Observer, Reading, Report, Service};
+
 pub(super) struct Sender<T>(Arc<Queue<T>>);
 pub(super) struct Receiver<T>(Arc<Queue<T>>);
 
@@ -21,6 +23,7 @@ struct Queue<T> {
 struct State<T> {
     requests: VecDeque<T>,
     closed: bool,
+    replay: Option<Observer>,
 }
 
 pub(super) fn channel<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
@@ -29,6 +32,7 @@ pub(super) fn channel<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
         state: Mutex::new(State {
             requests: VecDeque::with_capacity(capacity),
             closed: false,
+            replay: None,
         }),
         capacity,
         senders: AtomicUsize::new(1),
@@ -55,10 +59,10 @@ impl<T> fmt::Debug for Sender<T> {
 
 impl<T> Sender<T> {
     pub(super) fn send(&self, request: T) -> Result<(), ()> {
-        self.send_with(move || request)
+        self.send_with(move |_| request)
     }
 
-    pub(super) fn send_with(&self, admit: impl FnOnce() -> T) -> Result<(), ()> {
+    pub(super) fn send_with(&self, admit: impl FnOnce(Option<&Observer>) -> T) -> Result<(), ()> {
         let queue = &self.0;
         let mut state = queue
             .writable
@@ -69,10 +73,20 @@ impl<T> Sender<T> {
         if state.closed {
             return Err(());
         }
-        state.requests.push_back(admit());
+        let request = admit(state.replay.as_ref());
+        state.requests.push_back(request);
         drop(state);
         queue.readable.notify_one();
         Ok(())
+    }
+
+    pub(super) fn set_replay_observation(&self, enabled: bool) {
+        let mut state = self.0.state.lock().expect("writer queue lock");
+        if enabled {
+            state.replay.get_or_insert_with(Observer::new);
+        } else {
+            state.replay = None;
+        }
     }
 }
 
@@ -88,6 +102,20 @@ impl<T> Drop for Sender<T> {
 }
 
 impl<T> Receiver<T> {
+    pub(super) fn begin_replay(&self, admitted: &Observer) -> Option<Service> {
+        let state = self.0.state.lock().expect("writer queue lock");
+        let observer = state
+            .replay
+            .as_ref()
+            .filter(|current| current.same_scope(admitted))?;
+        Some(observer.exclusive())
+    }
+
+    pub(super) fn accept_replay(&self, report: Report) -> Option<Reading> {
+        let state = self.0.state.lock().expect("writer queue lock");
+        state.replay.as_ref()?.accept(report)
+    }
+
     pub(super) fn recv(&self) -> Option<T> {
         let queue = &self.0;
         let state = queue
@@ -136,7 +164,7 @@ mod tests {
         let (send, receive) = channel(1);
         send.send(1).unwrap();
         std::thread::scope(|scope| {
-            scope.spawn(move || send.send_with(|| 2).unwrap());
+            scope.spawn(move || send.send_with(|_| 2).unwrap());
             assert_eq!(receive.recv(), Some(1));
             assert_eq!(receive.recv(), Some(2));
             assert_eq!(receive.recv(), None);
@@ -151,7 +179,7 @@ mod tests {
         drop(receive);
         assert!(pending.recv().is_err());
         assert!(
-            send.send_with(|| panic!("closed writer cannot admit work"))
+            send.send_with(|_| panic!("closed writer cannot admit work"))
                 .is_err()
         );
     }

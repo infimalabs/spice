@@ -154,11 +154,12 @@ demand refuses as `stream::message-history-busy`. Scans stay off the async
 control path. Configuration probes that use the same blocking service can
 still wait for that service under contention.
 
-When history has a backlog, a foreground blocking dispatch that was slow across
-a scan completion reduces the cap on new scans. Capacity returns on quiet scan
-completions at the smaller width, not while foreground dispatches are queued.
-Open commands elsewhere do not affect the cap. A lower cap never interrupts a
-scan or reorders requests.
+When history has a backlog, a slow foreground dispatch can reduce the cap on
+new scans only if a scan finished while it was waiting. A completion after
+dispatch does not count, even if reported first. Capacity returns on quiet
+scan completions at the smaller width; promptly dispatched requests do not
+interrupt recovery. Open commands elsewhere do not affect the cap. A lower cap
+never interrupts a scan or reorders requests.
 A queued disconnect releases its demand; a disconnected running scan keeps
 its slot until it returns.
 

@@ -8,7 +8,8 @@ use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+
+use kens::contention::{Demand, Observer, Report, Service};
 
 mod policy;
 
@@ -60,7 +61,6 @@ impl HistoryLimits {
                 demand: 0,
                 running: 0,
                 tickets: 0,
-                epoch: 0,
                 target: HistoryWidth::MAX,
                 adaptive: None,
                 waiting: VecDeque::new(),
@@ -104,24 +104,26 @@ impl HistoryLimits {
     /// Witness an actual blocking dispatch while history is using the service.
     /// A pin avoids even taking a timestamp or entering the scheduler here.
     pub(super) fn blocking_probe(&self) -> Option<BlockingProbe> {
+        self.blocking_probe_with(Observer::admit)
+    }
+
+    fn blocking_probe_with(
+        &self,
+        admit: impl FnOnce(&Observer) -> Demand,
+    ) -> Option<BlockingProbe> {
         let scheduler = &self.scheduler;
         if !scheduler.observing.load(Ordering::Acquire) {
             return None;
         }
-        let (epoch, completed, queued) = scheduler.change(|state| {
-            let witness = state.adaptive.as_mut().and_then(|adaptive| {
-                (state.running != 0 && !state.waiting.is_empty()).then(|| {
-                    adaptive.queued();
-                    (adaptive.epoch, adaptive.completed, Instant::now())
-                })
+        let demand = scheduler.change(|state| {
+            let demand = state.adaptive.as_ref().and_then(|adaptive| {
+                (state.running != 0 && !state.waiting.is_empty()).then(|| admit(&adaptive.observer))
             });
-            (witness, None)
+            (demand, None)
         })?;
         Some(BlockingProbe {
             scheduler: Arc::clone(scheduler),
-            epoch,
-            completed,
-            queued,
+            demand,
         })
     }
 
@@ -162,7 +164,6 @@ struct State {
     demand: usize,
     running: usize,
     tickets: u64,
-    epoch: u64,
     target: HistoryWidth,
     adaptive: Option<Adaptive>,
     waiting: VecDeque<Waiter>,
@@ -170,8 +171,7 @@ struct State {
 
 impl State {
     fn restart_adaptation(&mut self) {
-        self.epoch = self.epoch.checked_add(1).expect("history policy epoch");
-        self.adaptive = Some(Adaptive::new(self.epoch));
+        self.adaptive = Some(Adaptive::new());
     }
 
     fn apply_width(&mut self, next: Option<HistoryWidth>) {
@@ -179,6 +179,14 @@ impl State {
             self.target = next;
             self.restart_adaptation();
         }
+    }
+
+    fn observe(&mut self, report: Report) {
+        let next = self
+            .adaptive
+            .as_mut()
+            .and_then(|adaptive| adaptive.observe(self.target, report));
+        self.apply_width(next);
     }
 
     fn wake_front(&mut self) -> Option<Waker> {
@@ -189,7 +197,11 @@ impl State {
         }
     }
 
-    fn start(&mut self, ticket: u64, context: &Context<'_>) -> (Poll<Option<u64>>, Option<Waker>) {
+    fn start(
+        &mut self,
+        ticket: u64,
+        context: &Context<'_>,
+    ) -> (Poll<Option<Observer>>, Option<Waker>) {
         let oldest = self
             .waiting
             .front()
@@ -201,7 +213,14 @@ impl State {
             let wake = (self.running < self.target.get())
                 .then(|| self.waiting.front_mut()?.waker.take())
                 .flatten();
-            return (Poll::Ready(self.adaptive.as_ref().map(|a| a.epoch)), wake);
+            return (
+                Poll::Ready(
+                    self.adaptive
+                        .as_ref()
+                        .map(|adaptive| adaptive.observer.clone()),
+                ),
+                wake,
+            );
         }
         let waiter = self
             .waiting
@@ -233,9 +252,14 @@ impl HistoryDemand {
     async fn start(&mut self) -> ScanSlot {
         let ticket = self.waiting.expect("the request has not started");
         let scheduler = &self.scheduler;
-        let epoch = poll_fn(|context| scheduler.change(|state| state.start(ticket, context))).await;
+        let observer =
+            poll_fn(|context| scheduler.change(|state| state.start(ticket, context))).await;
         self.waiting = None;
-        ScanSlot(Arc::clone(scheduler), epoch)
+        ScanSlot {
+            scheduler: Arc::clone(scheduler),
+            observer,
+            report: None,
+        }
     }
 
     pub(super) async fn run<T: Send + 'static>(
@@ -243,12 +267,9 @@ impl HistoryDemand {
         read: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, String> {
         let slot = self.start().await;
-        tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            read()
-        })
-        .await
-        .map_err(|error| error.to_string())
+        tokio::task::spawn_blocking(move || slot.run(read))
+            .await
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -270,17 +291,33 @@ impl Drop for HistoryDemand {
     }
 }
 
-struct ScanSlot(Arc<Scheduler>, Option<u64>);
+struct ScanSlot {
+    scheduler: Arc<Scheduler>,
+    observer: Option<Observer>,
+    report: Option<Report>,
+}
+
+impl ScanSlot {
+    fn run<T>(mut self, read: impl FnOnce() -> T) -> T {
+        let service = self.observer.take().map(Observer::shared);
+        let result = read();
+        self.report = service.map(Service::complete);
+        result
+    }
+
+    #[cfg(test)]
+    fn complete(self) {
+        self.run(|| ());
+    }
+}
 
 impl Drop for ScanSlot {
     fn drop(&mut self) {
-        self.0.change(|state| {
+        self.scheduler.change(|state| {
             state.running -= 1;
-            let next = state
-                .adaptive
-                .as_mut()
-                .and_then(|adaptive| adaptive.scan_completed(state.target, self.1));
-            state.apply_width(next);
+            if let Some(report) = self.report.take() {
+                state.observe(report);
+            }
             ((), state.wake_front())
         });
     }
@@ -288,27 +325,18 @@ impl Drop for ScanSlot {
 
 pub(super) struct BlockingProbe {
     scheduler: Arc<Scheduler>,
-    epoch: u64,
-    completed: u64,
-    queued: Instant,
+    demand: Demand,
 }
 
 impl BlockingProbe {
     pub(super) fn dispatched(self) {
-        let delay = self.queued.elapsed();
-        self.sample(delay);
+        let report = self.demand.dispatch();
+        Self::deliver(&self.scheduler, report);
     }
 
-    fn sample(self, delay: Duration) {
-        self.scheduler.change(|state| {
-            let next = state
-                .adaptive
-                .as_mut()
-                // A scan freed a slot before dispatch. Delays with no matching
-                // history turn are not evidence against this width.
-                .filter(|adaptive| adaptive.epoch == self.epoch)
-                .and_then(|adaptive| adaptive.dispatched(state.target, self.completed, delay));
-            state.apply_width(next);
+    fn deliver(scheduler: &Scheduler, report: Report) {
+        scheduler.change(|state| {
+            state.observe(report);
             ((), state.wake_front())
         });
     }
