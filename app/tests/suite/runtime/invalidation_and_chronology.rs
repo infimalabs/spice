@@ -266,7 +266,7 @@ fn a_live_fact_invalidates_exactly_the_reads_its_namespace_moves() {
 }
 
 #[test]
-fn a_principal_fact_rereads_each_principal_directory() {
+fn principal_facts_refresh_decision_authority_and_both_directories() {
     let session = session(OPERATOR, EPOCH);
     let profile = serde_json::json!({"name": "C Adams", "email": "c@example.invalid"});
     for (fact, expected) in [
@@ -305,9 +305,10 @@ fn a_principal_fact_rereads_each_principal_directory() {
             "{kind} moved a principal directory wrongly"
         );
         if expected {
+            assert!(stale.board(), "{kind} left decision authority stale");
             assert_eq!(
-                [stale.board(), stale.lanes(), stale.inbox(), stale.consent()],
-                [false; 4],
+                [stale.lanes(), stale.inbox(), stale.consent()],
+                [false; 3],
                 "{kind} invalidated an unrelated read"
             );
         }
