@@ -61,6 +61,71 @@ fn full_queue(bus: &Bus, policy: &consent::Policy) -> consent::Queue {
 }
 
 #[test]
+fn live_replay_shortens_for_interactive_heads_and_resumes_full_pages() {
+    let policy = consent::Policy::new(consent::Answer::Queue, Vec::new()).expect("fixture policy");
+    let budget = journal::FactReadBudget::RETAINED;
+    let bus =
+        Bus::start(journal::Journal::in_memory().expect("fixture journal")).expect("fixture bus");
+    let reader = bus.reader();
+    let mut seed = write();
+    ask(&mut seed, 10, "seed".to_owned());
+    let initial = append(&bus, seed);
+    let (_, state) = build_initial(&bus, &policy, budget).expect("initial state");
+    let state = Arc::new(Mutex::new(state));
+    finish(&reader, &state, &policy, &bus, initial);
+    state.lock().unwrap().pages = PagePolicy::adaptive();
+
+    let mut delta = write();
+    let first_request = 100;
+    // Two full pages each contain one ask and one queue event per request.
+    let oversized_request = first_request + u32::try_from(budget.rows()).unwrap();
+    for id in first_request..720 {
+        let operation = if id == oversized_request {
+            "x".repeat(budget.decoded_bytes() / 2)
+        } else {
+            "competing replay".to_owned()
+        };
+        ask(&mut delta, id, operation);
+    }
+    let mut authority = append(&bus, delta);
+    let mut through = initial.get();
+    let mut page = |rows, authority| {
+        through += rows;
+        assert!(matches!(
+            advance_generation(&reader, &state).expect("current page advances"),
+            Published::Pending { through: Some(cursor), authority: horizon }
+                if cursor.get() == through && horizon == authority
+        ));
+    };
+    page(256, authority);
+    reader.app_heads().expect("background publication barrier");
+    reader.cursor().expect("consent currency barrier");
+    page(256, authority);
+    reader
+        .foreground_app_heads()
+        .expect("app subscription barrier");
+    page(1, authority);
+
+    let mut extension = write();
+    ask(&mut extension, 800, "new authority".to_owned());
+    authority = append(&bus, extension);
+    reader.foreground_app_heads().expect("app history barrier");
+    page(64, authority);
+    page(64, authority);
+    page(256, authority);
+
+    reader
+        .foreground_app_heads()
+        .expect("unconsumed interactive work");
+    state.lock().unwrap().pages =
+        PagePolicy::Pinned(journal::FactReadBudget::new(7, budget.decoded_bytes()).unwrap());
+    page(7, authority);
+    state.lock().unwrap().pages = PagePolicy::adaptive();
+    page(256, authority);
+    finish(&reader, &state, &policy, &bus, authority);
+}
+
+#[test]
 fn bounded_replay_resumes_after_an_indivisible_fact_and_tracks_moving_authority() {
     let policy = consent::Policy::new(consent::Answer::Queue, Vec::new()).expect("fixture policy");
     let budget = journal::FactReadBudget::new(2, 1_024).expect("test budget");

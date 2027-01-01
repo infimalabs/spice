@@ -586,7 +586,7 @@ impl Source {
     fn heads(&self) -> Result<AppHeads, Failure> {
         #[cfg(test)]
         self.reads.heads.fetch_add(1, Ordering::Relaxed);
-        self.bus.app_heads().map_err(|error| {
+        self.bus.foreground_app_heads().map_err(|error| {
             Failure::Fault(Fault {
                 class: FaultClass::Store,
                 reason: "stream::heads-failed".to_owned(),
