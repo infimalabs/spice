@@ -92,6 +92,7 @@ impl Lanes {
                     depends: Vec::new(),
                     intent,
                     preparation: None,
+                    construction_parent: None,
                     flow: vec![wire::Phase::Draft, phase],
                     phase,
                     revision: 1,
@@ -105,6 +106,7 @@ impl Lanes {
         let description = description.map(str::to_owned);
         seed.task_head(added, move |position| wire::TaskHead {
             preparation: None,
+            construction_parent: None,
             intent,
             born,
             topic_origin: position,

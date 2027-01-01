@@ -154,8 +154,8 @@ pub(in crate::board_command) struct Activation {
 }
 
 impl Activation {
-    /// Guard every observation the advance rests on beyond its destination:
-    /// dependency workflows, drive membership and policy. The caller owns the
+    /// Guard the prerequisite and acceptance heads, drive membership and
+    /// policy that support the advance. The caller owns the
     /// destination and guards its routing observation whether or not the
     /// advance passed, because the destination is saved either way.
     pub(in crate::board_command) fn guard(&self, write: &mut JournalWrite) {
@@ -164,22 +164,11 @@ impl Activation {
     }
 }
 
-/// A row born activated in the same write as the one validated: present for
-/// its dependencies, and a lender of acceptance across an edge in either
-/// direction when it carries its own.
+/// A row admitted in the same write: available as a prerequisite or as a
+/// direct child carrying its own acceptance.
 pub(in crate::board_command) struct Sibling {
     pub(in crate::board_command) born: wire::TaskStamp,
-    pub(in crate::board_command) lends: bool,
-    /// The sibling's own prerequisites, so it lends to a row it waits on.
-    pub(in crate::board_command) dependencies: Vec<wire::TaskStamp>,
-}
-
-impl Sibling {
-    fn lends_to(&self, statement: &TaskHead) -> bool {
-        self.lends
-            && (statement.dependencies.contains(&self.born)
-                || self.dependencies.contains(&statement.born))
-    }
+    pub(in crate::board_command) acceptance_parent: Option<wire::TaskStamp>,
 }
 
 /// Validate `statement` as the complete task it becomes when it leaves draft
@@ -218,31 +207,14 @@ pub(in crate::board_command) fn validate(
     planning::admit_design_flow(statement.intent, &workflow.flow).map_err(Construction)?;
     validate_pitch(&statement.pitch).map_err(Construction)?;
     validate_term(&statement.term).map_err(Construction)?;
-    let lending_sibling = siblings.iter().any(|sibling| sibling.lends_to(&statement));
-    if !lending_sibling
-        && matches!(
-            term::project_term(
-                &statement.term,
-                &statement.born,
-                &statement.dependencies,
-                snapshot.entries.iter(),
-            ),
-            term::Term::Missing
-        )
-    {
-        let handle = statement.handle(workflow.phase);
-        return Err(Construction(refusal(
-            "task::term-missing",
-            Some(handle.to_string()),
-            format!(
-                "work leaves draft only on an acceptance contract: add one with `spice task \
-                 modify {handle} --term TEXT`, or link it to activated pending work \
-                 carrying acceptance with `spice task depends`"
-            ),
-        )));
+    let acceptance = draft_acceptance(snapshot, &statement, workflow, siblings)?;
+    let mut dependency_witnesses =
+        dependencies_out_of_draft(snapshot, &statement, workflow, siblings)
+            .map_err(Construction)?;
+    if let Some(child) = acceptance {
+        dependency_witnesses.push(statement_witness(child));
+        dependency_witnesses.push(workflow_witness(child));
     }
-    let dependency_witnesses = dependencies_out_of_draft(snapshot, &statement, workflow, siblings)
-        .map_err(Construction)?;
     if destination.topic.path.is_none() {
         return Err(Construction(placement_required(
             &statement.handle(workflow.phase),
@@ -279,10 +251,45 @@ pub(in crate::board_command) fn validate(
     })
 }
 
+fn draft_acceptance<'a>(
+    snapshot: &'a ValidatedSnapshot,
+    statement: &TaskHead,
+    workflow: &WorkflowHead,
+    siblings: &[Sibling],
+) -> Result<Option<&'a BoardTask>, AdvanceRefusal> {
+    match term::project_term(
+        &statement.term,
+        &statement.born,
+        statement.intent,
+        snapshot.answer.tasks.iter(),
+    ) {
+        term::Term::Own => Ok(None),
+        term::Term::Child(child) => Ok(Some(child)),
+        term::Term::Missing
+            if siblings
+                .iter()
+                .any(|row| row.acceptance_parent.as_ref() == Some(&statement.born)) =>
+        {
+            Ok(None)
+        }
+        term::Term::Missing => {
+            let handle = statement.handle(workflow.phase);
+            Err(AdvanceRefusal::Construction(refusal(
+                "task::term-missing",
+                Some(handle.to_string()),
+                format!(
+                    "work leaves draft only on an acceptance contract: add one with \
+                     `spice task modify {handle} --term TEXT`, or construct a qualifying \
+                     child using `spice task add TITLE --preparation {handle}`"
+                ),
+            )))
+        }
+    }
+}
+
 /// Every prerequisite exists and has left draft; completion is not required.
 /// A `sibling` born activated in the same write counts as present. The
-/// returned witnesses guard each prerequisite's statement and workflow, so an
-/// acceptance lent across the edge is the one the advance read.
+/// returned witnesses guard each prerequisite's statement and workflow.
 fn dependencies_out_of_draft(
     snapshot: &ValidatedSnapshot,
     statement: &TaskHead,

@@ -123,8 +123,8 @@ fn activate_sweep_rows(
         .iter()
         .map(|child| super::activation::Sibling {
             born: child.born.clone(),
-            lends: super::super::term::substantive_term(&child.statement.term),
-            dependencies: child.statement.dependencies.clone(),
+            acceptance_parent: super::super::term::substantive_term(&child.statement.term)
+                .then(|| sweep.plan.clone()),
         })
         .collect::<Vec<_>>();
     let placed = place_creation(

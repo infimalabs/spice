@@ -580,6 +580,7 @@ fn seed_write_seated(policy: bool, terminal: bool, team: CanonicalUuid) -> Journ
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: "Project incremental lifecycle".to_owned(),
@@ -658,6 +659,7 @@ fn titled_ready_task_write(moment: &str, at: Instant, title: &str) -> JournalWri
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: title.to_owned(),
@@ -845,6 +847,7 @@ fn invalid_late_suffix() -> JournalWrite {
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: invalid_task.clone(),
                 title: "Invalid late project".to_owned(),
@@ -903,6 +906,7 @@ fn attach_task_heads_titled(
     let provenance = wire::TaskProvenance::Task(task.clone());
     write.task_head(added, move |position| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: position,

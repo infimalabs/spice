@@ -109,6 +109,7 @@ fn fixture() -> Journal {
             .fact(
                 body::TaskAdded {
                     preparation: None,
+                    construction_parent: None,
                     intent: None,
                     task: task.clone(),
                     title: format!("Allocate {name}"),
@@ -135,6 +136,7 @@ fn fixture() -> Journal {
         let statement_origin = wire::TaskProvenance::Task(task.clone());
         write.task_head(fact, move |position| TaskHead {
             preparation: None,
+            construction_parent: None,
             intent: None,
             born: statement_task,
             topic_origin: position,

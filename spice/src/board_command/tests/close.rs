@@ -74,6 +74,7 @@ fn an_operator_closure_completes_from_any_phase_and_releases_its_dependents() {
             topic: Some("/board/test".parse().expect("fixture topic")),
             origin: Some(fixture_origin()),
             flow: Some("todo".to_owned()),
+            term: vec!["The follow-on work meets its own acceptance criteria".to_owned()],
             depends: vec![blocker.clone()],
             ..adding(
                 "Work waiting on the verified task",

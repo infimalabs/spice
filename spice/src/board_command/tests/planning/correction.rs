@@ -113,7 +113,6 @@ fn assert_amended_correction_refusals(fixture: &AmendedCorrectionFixture) {
     let contract = completion_contract(
         &heads.statement.body.term,
         &heads.statement.body.born,
-        &heads.statement.body.dependencies,
         heads.statement.body.intent,
         view.tasks.iter(),
     );
@@ -212,7 +211,6 @@ fn a_live_acceptance_free_child_is_the_only_completion_remedy() {
     let contract = completion_contract(
         &correction_before.statement.body.term,
         &correction_before.statement.body.born,
-        &correction_before.statement.body.dependencies,
         correction_before.statement.body.intent,
         before.tasks.iter(),
     );

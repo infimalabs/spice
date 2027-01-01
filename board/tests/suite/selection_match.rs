@@ -39,6 +39,7 @@ fn all_topics() -> board::Allocation {
 fn statement(name: &str, topic: &str, topic_origin: u64) -> TaskHead {
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: stamp(name),
         topic_origin: Seq::new(topic_origin).expect("non-zero sequence"),

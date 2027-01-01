@@ -593,7 +593,6 @@ fn claim_answer(
                 completion_contract(
                     &selected.statement().term,
                     selected.born(),
-                    &selected.statement().dependencies,
                     selected.statement().intent,
                     snapshot.entries.iter(),
                 )

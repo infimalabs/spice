@@ -44,15 +44,14 @@ fn a_planning_phase_of_ordinary_work_does_not_gate_new_drafts() {
     assert_eq!(child.workflow.body.phase, Phase::Todo);
     assert!(child.statement.body.preparation.is_none());
 
-    let before = fact_count(&bus);
-    let explicit = issue(
+    let CommandAnswer::Task(explicit) = assert_committed(issue(
         &bus,
         epoch,
         actor,
         CommandKind::TaskAdd,
         vec![
             Witness::Absence {
-                task: stamp("invalid explicit parent"),
+                task: stamp("explicit ordinary parent"),
             },
             statement_witness(parent_heads),
             workflow_witness(parent_heads),
@@ -61,13 +60,18 @@ fn a_planning_phase_of_ordinary_work_does_not_gate_new_drafts() {
             preparation: Some(parent),
             ..add
         },
-    );
-    assert_eq!(refusal_reason(&explicit), "task::preparation-refused");
-    let Outcome::Refusal(refusal) = explicit else {
-        unreachable!()
+    )) else {
+        panic!("creation returns a task");
     };
-    assert!(refusal.explanation().contains("--preparation"));
-    assert_eq!(fact_count(&bus), before);
+    let snapshot = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let child = at(&snapshot, &explicit.task);
+    assert_eq!(child.workflow.body.phase, Phase::Todo);
+    assert!(child.statement.body.preparation.is_none());
+    assert!(child.statement.body.dependencies.is_empty());
+    assert_eq!(
+        child.statement.body.construction_parent,
+        Some(parent_heads.born().clone())
+    );
     clean(&root, bus);
 }
 

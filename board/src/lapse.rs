@@ -696,6 +696,7 @@ mod tests {
             .fact(
                 body::TaskAdded {
                     preparation: None,
+                    construction_parent: None,
                     intent: None,
                     task: born(),
                     title: "Lapse".to_owned(),
@@ -720,6 +721,7 @@ mod tests {
             .expect("task fact");
         write.task_head(fact, move |position| TaskHead {
             preparation: None,
+            construction_parent: None,
             intent: None,
             born: born(),
             topic_origin: position,

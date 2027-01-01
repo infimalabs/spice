@@ -91,14 +91,13 @@ this occupant reuse one submission; successors are separate.
   defer it for authorship.
 - Rehydrate other-session context before editing; update, split or release
   stale scope.
-- Plan/Design purpose survives phases; done never replaces review. Creation under
-  a held Plan/Design makes a controlled Draft; `--origin` escapes and
-  `--preparation` binds. Drafts stay editable, unclaimed, and non-runnable
-  until `task decide` or Plan completion. Decisions pin revisions; edits stale
-  them. Unspecified completion permits work, but done needs own AC, linked
-  pending activated AC work, or `task done --disposition
-  no-work|duplicate|covered|deferred [--cover REF]`. A Plan instead needs
-  AC-bearing child work constructed under it; edges and own AC never suffice.
+- Held Plans/Designs create controlled Drafts; `--origin` opts out.
+  `--preparation HANDLE` binds construction, not dependencies. Ordinary
+  children file independently; controlled Drafts wait for a decision or
+  Plan completion. Decisions pin revisions; edits stale them. Done needs own
+  AC, a qualifying direct child's own AC, or `task done --disposition
+  no-work|duplicate|covered|deferred [--cover REF]`. Dependencies supply no
+  AC. A Plan needs executable child work; its own AC never suffices.
   Taste holds only the statement. Design participants charge every proposition
   honestly, not toward a regime. Term nets (+ less - lanes) bound outputs:
   all positive, some or post what delivered it; all negative, none; no terms,

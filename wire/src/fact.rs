@@ -940,6 +940,19 @@ impl AnyFact {
         }
     }
 
+    /// Independent construction authority is admitted once, at task birth.
+    #[must_use]
+    pub fn task_construction_parent(
+        &self,
+    ) -> Option<(&crate::witness::TaskStamp, &crate::witness::TaskStamp)> {
+        let sealed::RegisteredBody::TaskAdded(body) = &self.decoded else {
+            return None;
+        };
+        body.construction_parent
+            .as_ref()
+            .map(|parent| (&body.task, parent))
+    }
+
     /// Controller whose preparation authority this decision or authorization
     /// records: the Design it prepares.
     #[must_use]

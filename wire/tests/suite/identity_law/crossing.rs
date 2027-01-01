@@ -343,6 +343,7 @@ fn cover_task_heads() {
         &[
             TaskHead {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 born: task.clone(),
                 topic_origin: seq(9),
@@ -364,6 +365,7 @@ fn cover_task_heads() {
             },
             TaskHead {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 born: task.clone(),
                 topic_origin: seq(9),

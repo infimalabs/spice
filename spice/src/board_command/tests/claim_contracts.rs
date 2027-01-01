@@ -1,6 +1,5 @@
-//! A hand-taken claim's completion contract follows its linked work without
-//! moving the borrower's generation, so the projection the resident tells the
-//! holder from must move with it.
+//! A hand-taken claim's contract changes as a direct child is filed or settles,
+//! even when the holder has not edited the parent.
 
 use super::*;
 
@@ -32,7 +31,7 @@ fn standing(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) -> (u64, u64) {
     )
 }
 
-/// Settle `task` negatively as the operator, the way an operator close does.
+/// Settle `task` as the operator.
 fn close_lender(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) {
     let visible = board(bus, epoch, Actor::TEST_PRINCIPAL);
     let heads = at(&visible, task);
@@ -99,7 +98,7 @@ fn lender(bus: &Bus, epoch: CanonicalUuid, name: &str) -> TaskHandle {
 }
 
 #[test]
-fn a_held_contract_follows_lenders_settling_and_arriving_in_either_direction() {
+fn a_held_contract_follows_its_child_not_its_dependencies() {
     let (root, bus, epoch, seats) = fixture("claim-contract-lenders", 1);
     let borrower = add_task_with_term(
         &bus,
@@ -114,9 +113,7 @@ fn a_held_contract_follows_lenders_settling_and_arriving_in_either_direction() {
     let unspecified =
         projected(&bus, &borrower).expect("an acknowledged hand-taken claim projects");
 
-    // Linking a prerequisite edits the borrower's own statement, so the claim
-    // trails its generation and the generation notice tells it; acknowledging
-    // returns the claim to this projection, now linked.
+    // A scheduling edge changes the parent's statement, not its acceptance.
     let prerequisite = lender(&bus, epoch, "CONTRACT-prereq");
     operator_link(&bus, epoch, &borrower, &prerequisite);
     assert_eq!(projected(&bus, &borrower), None);
@@ -128,24 +125,23 @@ fn a_held_contract_follows_lenders_settling_and_arriving_in_either_direction() {
         &borrower,
     );
     let held = standing(&bus, epoch, &borrower);
-    let linked = projected(&bus, &borrower).expect("acknowledged again");
-    assert!(linked.contains(&prerequisite.to_string()), "{linked}");
-    assert_ne!(linked, unspecified);
-
-    // The sole prerequisite lender settling returns the borrower to exactly
-    // the unspecified contract without moving its generation.
-    close_lender(&bus, epoch, &prerequisite);
     assert_eq!(projected(&bus, &borrower).as_ref(), Some(&unspecified));
+    close_lender(&bus, epoch, &prerequisite);
     assert_eq!(standing(&bus, epoch, &borrower), held);
 
-    // Work arriving that depends on the borrower lends without editing it,
-    // and settling that work leaves the borrower unspecified again.
-    let dependent = lender(&bus, epoch, "CONTRACT-depend");
-    connect_child(&bus, epoch, &dependent, &borrower);
+    let child = construct(
+        &bus,
+        epoch,
+        &borrower,
+        "Accepted child",
+        false,
+        &["The child delivers the result"],
+    );
     let restored = projected(&bus, &borrower).expect("still held and acknowledged");
-    assert!(restored.contains(&dependent.to_string()), "{restored}");
+    assert!(restored.contains(child.as_str()), "{restored}");
+    assert_ne!(restored, unspecified);
     assert_eq!(standing(&bus, epoch, &borrower), held);
-    close_lender(&bus, epoch, &dependent);
+    close_lender(&bus, epoch, &child);
     assert_eq!(projected(&bus, &borrower), Some(unspecified));
     assert_eq!(standing(&bus, epoch, &borrower), held);
     clean(&root, bus);

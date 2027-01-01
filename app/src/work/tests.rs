@@ -21,6 +21,7 @@ pub(crate) fn task(value: i64, topic: &str) -> BoardTask {
             position: seq(1),
             body: BoardStatement {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 handle: wire::TaskHandle::for_topic(
                     &topic.parse::<wire::Topic>().expect("fixture topic"),

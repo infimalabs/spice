@@ -136,8 +136,7 @@ fn prepare(
         .iter()
         .map(|entry| Sibling {
             born: entry.born().clone(),
-            lends: term::substantive_term(&entry.statement().term),
-            dependencies: entry.statement().dependencies.clone(),
+            acceptance_parent: entry.direct_parent().filter(|_| entry.lends()).cloned(),
         })
         .collect::<Vec<_>>();
     let mut prepared = Vec::with_capacity(entries.len());

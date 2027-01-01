@@ -367,16 +367,11 @@ pub(in crate::board_command) fn adopt_output_with(
             return outcome;
         }
     }
-    if !output_heads.workflow().body().status.is_pending()
-        || output_heads.actively_claimed()
-        || !output_heads.workflow().body().is_draft()
-        || output_heads.statement().body().preparation.is_some()
-        || output_heads.statement().body().intent.is_some()
-    {
+    if !adoptable_output(output_heads) {
         return refusal(
             "preparation::adoption-output-ineligible",
             Some(request_body.output.to_string()),
-            "adopt only pending, unclaimed, uncontrolled ordinary Draft work",
+            "adopt only pending, unclaimed ordinary Draft work with no construction parent",
         );
     }
     if !parent_heads.workflow().body().status.is_pending()
@@ -457,6 +452,18 @@ pub(in crate::board_command) fn adopt_output_with(
     }
     committed(bus, write, CommandAnswer::Text(answer))
 }
+
+fn adoptable_output(heads: &journal::TaskHeads) -> bool {
+    let statement = heads.statement().body();
+    let workflow = heads.workflow().body();
+    workflow.status.is_pending()
+        && workflow.is_draft()
+        && !heads.actively_claimed()
+        && statement.intent.is_none()
+        && statement.preparation.is_none()
+        && statement.construction_parent.is_none()
+}
+
 fn adoption_stamps(
     request_body: &OutputAdopt,
 ) -> Result<(TaskStamp, TaskStamp), Outcome<CommandAnswer>> {

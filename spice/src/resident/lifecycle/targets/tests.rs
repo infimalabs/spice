@@ -46,6 +46,7 @@ fn statement() -> wire::TaskHead {
     let born = TaskStamp::for_micros(1).expect("fixture stamp");
     wire::TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: born.clone(),
         topic_origin: Seq::new(1).expect("fixture sequence"),

@@ -55,6 +55,7 @@ fn related_task(bus: &Bus, epoch: CanonicalUuid, parent: &TaskHandle, name: &str
             topic: Some("/board/relations".parse().expect("fixture topic")),
             origin: Some(task_origin(&parent_stamp).expect("fixture task origin")),
             flow: Some("todo".to_owned()),
+            term: vec!["The relationship projection is correct".to_owned()],
             depends: vec![parent.clone()],
             ..adding(
                 "Project typed task relationships",

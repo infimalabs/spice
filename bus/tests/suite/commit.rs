@@ -927,6 +927,7 @@ fn retained_added(
 ) -> body::TaskAdded {
     body::TaskAdded {
         preparation: None,
+        construction_parent: None,
         intent: None,
         task,
         title: format!("Retained task {index}"),
@@ -951,6 +952,7 @@ fn retained_added(
 fn retained_task_head(task: journal::crossing::TaskStamp, index: usize, seq: Seq) -> TaskHead {
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: task,
         topic_origin: seq,
@@ -999,6 +1001,7 @@ fn initial_write(command_id: CanonicalUuid, observed: Arc<Mutex<Vec<ThreadId>>>)
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: stamp(),
                 title: "Implement bus writer".to_owned(),
@@ -1025,6 +1028,7 @@ fn initial_write(command_id: CanonicalUuid, observed: Arc<Mutex<Vec<ThreadId>>>)
     let task_for_head = stamp();
     write.task_head(fact, move |seq| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: task_for_head,
         topic_origin: seq,

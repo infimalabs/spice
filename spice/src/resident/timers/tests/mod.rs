@@ -1106,6 +1106,7 @@ fn seed_write_with_lanes(authority: &Authority, lanes: Vec<LaneResidency>) -> Jo
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: authority.born(),
                 title: "Capture commit after lapse".to_owned(),
@@ -1186,6 +1187,7 @@ fn attach_heads(
     let statement_phase = phase;
     write.task_head(added, move |position| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_task,
         topic_origin: position,

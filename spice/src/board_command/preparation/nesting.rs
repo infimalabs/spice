@@ -90,12 +90,17 @@ pub(in crate::board_command) fn admit_edit(
     if kind == Kind::of(entry.statement().intent, &entry.workflow().flow) {
         return Ok(());
     }
-    if let Some(preparation) = &statement.preparation {
-        let parent = planning::visible_task(snapshot, &preparation.parent)?;
+    if let Some(parent) = statement
+        .preparation
+        .as_ref()
+        .map(|p| &p.parent)
+        .or(statement.construction_parent.as_ref())
+    {
+        let parent_row = planning::visible_task(snapshot, parent)?;
         admit_child(
-            &preparation.parent,
-            parent.statement.body.intent,
-            &parent.workflow.body.flow,
+            parent,
+            parent_row.statement.body.intent,
+            &parent_row.workflow.body.flow,
             statement.intent,
             flow,
         )?;
@@ -105,6 +110,20 @@ pub(in crate::board_command) fn admit_edit(
         .iter()
         .filter(|child| child.workflow().status.is_pending())
     {
+        if child.statement().construction_parent.as_ref() == Some(entry.born()) {
+            if kind == Kind::Design {
+                return Err(refusal(
+                    "preparation::invalid-child",
+                    Some(child.handle().to_string()),
+                    "an independent child cannot become a controlled Design output",
+                ));
+            }
+            admit(
+                kind,
+                Kind::of(child.statement().intent, &child.workflow().flow),
+                &statement.born,
+            )?;
+        }
         let Some(preparation) = child.statement().preparation.as_ref() else {
             continue;
         };

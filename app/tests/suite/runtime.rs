@@ -277,6 +277,7 @@ fn board_task(
             body: wire::intent::BoardStatement {
                 intent: None,
                 preparation: None,
+                construction_parent: None,
                 handle: wire::TaskHandle::for_phase(
                     Some(&topic.parse().expect("fixture topic")),
                     &born,

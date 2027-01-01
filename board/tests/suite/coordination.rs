@@ -82,6 +82,7 @@ fn statement(name: &str) -> TaskHead {
     let born = stamp(name);
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: born.clone(),
         topic_origin: seq(1),
@@ -180,6 +181,7 @@ fn journal_with_heads(mut statement: TaskHead, workflow: WorkflowHead) -> Journa
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: task.clone(),
                 title: statement.title.clone(),

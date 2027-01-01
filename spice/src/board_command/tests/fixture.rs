@@ -559,6 +559,39 @@ pub(super) fn add_task_with_term(
     )
 }
 
+pub(super) fn construct(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    parent: &TaskHandle,
+    name: &str,
+    parked: bool,
+    terms: &[&str],
+) -> TaskHandle {
+    let born = stamp(name);
+    let actor = Actor::TEST_PRINCIPAL;
+    let view = board(bus, epoch, actor.clone());
+    let parent_heads = at(&view, parent);
+    let CommandAnswer::Task(answer) = assert_committed(issue(
+        bus,
+        epoch,
+        actor,
+        CommandKind::TaskAdd,
+        vec![
+            Witness::Absence { task: born },
+            statement_witness(parent_heads),
+            workflow_witness(parent_heads),
+        ],
+        &TaskAdd {
+            preparation: Some(parent.clone()),
+            draft: parked,
+            ..authored_add(name, "/board/test", Some("todo"), terms)
+        },
+    )) else {
+        panic!("construction returns a task");
+    };
+    answer.task
+}
+
 pub(super) fn authored_add(title: &str, topic: &str, flow: Option<&str>, term: &[&str]) -> TaskAdd {
     TaskAdd {
         topic: Some(topic.parse().expect("fixture topic")),

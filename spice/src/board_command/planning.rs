@@ -66,7 +66,11 @@ pub(super) fn preparation_parent<'a>(
     add: &TaskAdd,
 ) -> Result<Option<&'a BoardTask>, Outcome<CommandAnswer>> {
     if let Some(parent) = &add.preparation {
-        return task_heads(board, parent).and_then(admit_parent).map(Some);
+        let parent = task_heads(board, parent)?;
+        if ordinary_parent(parent) && parent.workflow.body.status.is_pending() {
+            return Ok(Some(parent));
+        }
+        return admit_parent(parent).map(Some);
     }
     if add.origin.is_some() || !matches!(board.principal, Actor::Lane(_)) {
         return Ok(None);
@@ -90,6 +94,59 @@ pub(super) fn preparation_parent<'a>(
     admit_parent(parent).map(Some)
 }
 
+pub(super) fn ordinary_parent(parent: &BoardTask) -> bool {
+    !nesting::has_release(parent.statement.body.intent, &parent.workflow.body.flow)
+}
+
+/// An unclaimed Draft can be prepared by the lane recorded at birth. Once
+/// claimed, only the live claim (or operator authority) grants this access.
+pub(super) fn owns_unclaimed_draft(parent: &BoardTask, actor: &Actor) -> bool {
+    parent.workflow.body.is_draft()
+        && !parent.claims.iter().any(|held| held.claim.body.is_active())
+        && matches!(
+            (&parent.statement.body.creation, actor),
+            (body::TaskCreationContext::Transcript { boundary, .. }, Actor::Lane(lane))
+                if boundary.lane == *lane
+        )
+}
+
+fn construction_authority(
+    snapshot: &ValidatedSnapshot,
+    command: &wire::AdmittedCommand,
+    parent: &BoardTask,
+) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
+    if command.holds(wire::principal::PrincipalRole::Operator) {
+        return Ok(Vec::new());
+    }
+    if owns_unclaimed_draft(parent, command.actor()) {
+        return Ok(vec![claim_witness(parent)]);
+    }
+    let denied = || {
+        refusal(
+            "task::construction-authority",
+            Some(parent.statement.body.handle.to_string()),
+            "construct work under your own saved Draft, hold the parent task, or act as operator",
+        )
+    };
+    let born = parent.born();
+    let entry = snapshot
+        .entries
+        .iter()
+        .find(|entry| entry.born() == born)
+        .ok_or_else(denied)?;
+    let active =
+        board::Active::admit(entry, command.actor(), current_instant()?).map_err(|_| denied())?;
+    if active.epoch() != command.epoch() {
+        return Err(denied());
+    }
+    let held = parent.held_by(command.actor()).ok_or_else(denied)?;
+    Ok(vec![
+        held.witness(born),
+        held.lease_witness(born).ok_or_else(denied)?,
+        client::residency_witness(&snapshot.answer, active.lane(), held.claim.body.occupant),
+    ])
+}
+
 fn admit_parent(parent: &BoardTask) -> Result<&BoardTask, Outcome<CommandAnswer>> {
     if nesting::accepts_candidates(parent.statement.body.intent, &parent.workflow.body) {
         return Ok(parent);
@@ -108,9 +165,9 @@ pub(super) fn admit_preparation(
     add: &TaskAdd,
     statement: &mut TaskHead,
     workflow: &mut WorkflowHead,
-) -> Result<(), Outcome<CommandAnswer>> {
+) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
     if command.kind() != CommandKind::TaskAdd {
-        return Ok(());
+        return Ok(Vec::new());
     }
     if let Some(parent) = preparation_parent(&snapshot.answer, add)? {
         if add.preparation.is_none() {
@@ -123,6 +180,18 @@ pub(super) fn admit_preparation(
             statement.intent,
             &workflow.flow,
         )?;
+        let ordinary = ordinary_parent(parent);
+        let authority = if ordinary || parent.workflow.body.is_draft() {
+            construction_authority(snapshot, command, parent)?
+        } else {
+            Vec::new()
+        };
+        if ordinary {
+            require_expected(command, &statement_witness(parent))?;
+            require_expected(command, &workflow_witness(parent))?;
+            statement.construction_parent = Some(parent.born().clone());
+            return Ok(authority);
+        }
         bind_preparation(snapshot, command, parent, statement)?;
         statement
             .preparation
@@ -133,8 +202,9 @@ pub(super) fn admit_preparation(
         if workflow.submitted {
             refuse_disposed_construction(snapshot, statement, &[])?;
         }
+        return Ok(authority);
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 /// Construction lineage is independent of execution prerequisites.
@@ -248,15 +318,16 @@ pub(super) fn amended_plan_correction_parent<'a>(
 /// Acceptance-bearing executable outputs associated through construction lineage.
 pub(crate) fn plan_outputs<'a, T: TermRow + 'a>(
     born: &wire::TaskStamp,
-    rows: impl Iterator<Item = &'a T> + Clone,
+    rows: impl Iterator<Item = &'a T>,
 ) -> Vec<&'a T> {
-    rows.filter(|row| {
-        row.preparation().is_some_and(|preparation| {
-            (preparation.parent == *born || preparation.construction == *born)
-                && !preparation.is_parked(row.workflow())
-        }) && constructs(row.intent(), row.term(), row.workflow())
-    })
-    .collect()
+    rows.filter(|row| is_plan_output(born, *row)).collect()
+}
+
+pub(super) fn is_plan_output(born: &wire::TaskStamp, row: &impl TermRow) -> bool {
+    row.preparation().is_some_and(|preparation| {
+        (preparation.parent == *born || preparation.construction == *born)
+            && !preparation.is_parked(row.workflow())
+    }) && constructs(row.intent(), row.term(), row.workflow())
 }
 /// One live child constructed directly under `born`, whether or not it carries
 /// acceptance. Such a child blocks a no-construction disposition.

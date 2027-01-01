@@ -102,6 +102,7 @@ fn live_trust_owner(
     let born = task.clone();
     write.task_head(fact, move |revision| wire::TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born,
         topic_origin: revision,
@@ -496,6 +497,7 @@ fn commit_design(bus: &Bus, design: &str) -> JournalCommit {
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: Some(wire::TaskIntent::Design),
                 task: task.clone(),
                 title: "Room design".to_owned(),
@@ -519,6 +521,7 @@ fn commit_design(bus: &Bus, design: &str) -> JournalCommit {
     let born = task.clone();
     write.task_head(added, move |revision| wire::TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: Some(wire::TaskIntent::Design),
         born,
         topic_origin: revision,

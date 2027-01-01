@@ -53,6 +53,7 @@ fn workflow(current: &str) -> WorkflowHead {
 fn statement(name: &str) -> TaskHead {
     TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: stamp(name),
         topic_origin: seq(1),

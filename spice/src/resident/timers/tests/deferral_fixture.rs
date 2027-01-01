@@ -25,6 +25,7 @@ pub(super) fn seed_timer_task(
         .fact(
             body::TaskAdded {
                 preparation: None,
+                construction_parent: None,
                 intent: None,
                 task: stamp.clone(),
                 title: format!("Timer fixture {stamp}"),
@@ -65,6 +66,7 @@ pub(super) fn seed_timer_task(
     let statement_topic = topic.to_owned();
     write.task_head(added, move |position| TaskHead {
         preparation: None,
+        construction_parent: None,
         intent: None,
         born: statement_stamp,
         topic_origin: position,

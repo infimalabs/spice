@@ -157,6 +157,7 @@ mod tests {
         let born = TaskStamp::for_micros(index as i64 + 1).expect("fixture stamp");
         let statement = TaskHead {
             preparation: None,
+            construction_parent: None,
             intent: None,
             born: born.clone(),
             topic_origin: seq(1),

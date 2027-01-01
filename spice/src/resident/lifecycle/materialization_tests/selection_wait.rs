@@ -84,6 +84,7 @@ fn released_output_write() -> JournalWrite {
         .fact(
             body::TaskAdded {
                 preparation: Some(preparation.clone()),
+                construction_parent: None,
                 intent: None,
                 task: output.clone(),
                 title: "Released output".to_owned(),
@@ -107,6 +108,7 @@ fn released_output_write() -> JournalWrite {
     let (born, born_provenance) = (output.clone(), output.clone());
     write.task_head(added, move |position| TaskHead {
         preparation: Some(preparation),
+        construction_parent: None,
         intent: None,
         born,
         topic_origin: position,

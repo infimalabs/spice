@@ -46,6 +46,7 @@ pub(super) fn selected_tasks(
                             .chain(statement.preparation.iter().flat_map(|preparation| {
                                 [&preparation.parent, &preparation.controller]
                             }))
+                            .chain(statement.construction_parent.as_ref())
                     })
                     .cloned()
                     .collect();
@@ -179,9 +180,8 @@ fn context_tasks(
                 .into_iter()
                 .map(|heads| heads.statement().body().born.clone()),
         );
-        // A task without its own acceptance carries the work depending on it
-        // that lends it one; an open Design also carries the pending
-        // construction roots it released and now waits on as prerequisites.
+        // Carry the direct child evidence for termless tasks. Open Designs
+        // also carry the pending construction roots released as prerequisites.
         if !unaccepted.is_empty() || !open_designs.is_empty() {
             selected.extend(
                 observed
@@ -189,19 +189,18 @@ fn context_tasks(
                     .filter(|child| {
                         let statement = child.statement().body();
                         let workflow = child.workflow().body();
-                        lends_across(
-                            &statement.term,
-                            workflow,
-                            &statement.dependencies,
-                            &unaccepted,
-                        ) || (workflow.status.is_pending()
-                            && substantive_term(&statement.term)
-                            && wire::intent::released_construction_root(
-                                &statement.born,
-                                workflow,
-                                statement.preparation.as_ref(),
-                            )
-                            .is_some_and(|parent| open_designs.contains(parent)))
+                        (child.lends()
+                            && child
+                                .direct_parent()
+                                .is_some_and(|parent| unaccepted.contains(parent)))
+                            || (workflow.status.is_pending()
+                                && substantive_term(&statement.term)
+                                && wire::intent::released_construction_root(
+                                    &statement.born,
+                                    workflow,
+                                    statement.preparation.as_ref(),
+                                )
+                                .is_some_and(|parent| open_designs.contains(parent)))
                     })
                     .map(|child| child.statement().body().born.clone()),
             );
@@ -224,6 +223,14 @@ fn context_tasks(
                             pending.push(context.clone());
                         }
                     }
+                }
+                if let Some(parent) = &observed.tasks()[index]
+                    .statement()
+                    .body()
+                    .construction_parent
+                    && selected.insert(parent.clone())
+                {
+                    pending.push(parent.clone());
                 }
                 for dependency in &observed.tasks()[index].statement().body().dependencies {
                     if selected.insert(dependency.clone()) {

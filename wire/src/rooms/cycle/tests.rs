@@ -441,6 +441,7 @@ fn added(subject: i64, intent: Option<crate::TaskIntent>, report: bool) -> AnyFa
         taste: None,
         depends: Vec::new(),
         intent,
+        construction_parent: None,
         preparation: report.then(|| TaskPreparation {
             filing_required: false,
             parent: design(),

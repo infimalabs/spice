@@ -1247,7 +1247,7 @@ pub(super) fn progress_witnesses(
             reviewer: held.claim.body.actor.clone(),
         });
     }
-    term_witnesses(board, heads, &mut expected)?;
+    term_witnesses(board, heads, &mut expected);
     if heads.statement.body.intent == Some(wire::TaskIntent::Plan) {
         for output in planning::plan_outputs(&heads.statement.body.born, board.tasks.iter()) {
             expected.push(statement_witness(output));
