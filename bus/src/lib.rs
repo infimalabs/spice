@@ -28,6 +28,8 @@ mod runtime {
     pub use replay_turn::ReplayTurn;
     use replay_turn::{ForegroundWait, ReplayObserver};
 
+    mod writer_requests;
+
     mod occupant_address;
     use occupant_address::BirthRecord;
     pub use occupant_address::{
@@ -378,7 +380,7 @@ mod runtime {
     /// post-durability broadcast.
     #[derive(Clone, Debug)]
     pub struct BusReader {
-        requests: SyncSender<Request>,
+        requests: writer_requests::Sender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
         replay: Arc<ReplayObserver>,
     }
@@ -593,9 +595,11 @@ mod runtime {
             foreground: bool,
         ) -> Result<Receiver<Result<AppHeads, BusReadError>>, BusReadError> {
             let (answer, receiver) = mpsc::sync_channel(1);
-            let wait = foreground.then(|| self.replay.foreground_arrival());
             self.requests
-                .send(Request::AppHeads { wait, answer })
+                .send_with(|| Request::AppHeads {
+                    wait: foreground.then(|| self.replay.foreground_arrival()),
+                    answer,
+                })
                 .map_err(|_| BusReadError::Bus(BusError::Closed))?;
             Ok(receiver)
         }
@@ -704,7 +708,7 @@ mod runtime {
     /// Handle to the resident's bounded writer queue.
     #[derive(Debug)]
     pub struct Bus {
-        requests: SyncSender<Request>,
+        requests: writer_requests::Sender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
         replay: Arc<ReplayObserver>,
         writer: Option<JoinHandle<()>>,
@@ -718,7 +722,7 @@ mod runtime {
         /// Returns [`BusError::Start`] when the writer thread cannot be
         /// created.
         pub fn start(journal: Journal) -> Result<Self, BusError> {
-            let (requests, receiver) = mpsc::sync_channel(REQUEST_CAPACITY);
+            let (requests, receiver) = writer_requests::channel(REQUEST_CAPACITY);
             let (broadcasts, _) = tokio::sync::broadcast::channel(BROADCAST_CAPACITY);
             let writer_broadcasts = broadcasts.clone();
             let replay = Arc::new(ReplayObserver::default());
@@ -1127,7 +1131,7 @@ mod runtime {
 
     fn run_writer(
         mut journal: Journal,
-        requests: Receiver<Request>,
+        requests: writer_requests::Receiver<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
         replay: Arc<ReplayObserver>,
     ) {
@@ -1305,7 +1309,7 @@ mod runtime {
 
     fn next_request(
         journal: &Journal,
-        requests: &Receiver<Request>,
+        requests: &writer_requests::Receiver<Request>,
         task_snapshot: &mut TaskSnapshotState,
         waiters: &mut SnapshotWaiters,
     ) -> Option<Request> {
@@ -1314,7 +1318,7 @@ mod runtime {
                 if let Some(request) = waiters.requests.pop_front() {
                     return Some(request);
                 }
-                return requests.recv().ok();
+                return requests.recv();
             }
             let _ = advance_task_snapshot(journal, task_snapshot);
             answer_waiting_tasks(task_snapshot, &mut waiters.tasks);
@@ -1327,7 +1331,7 @@ mod runtime {
     }
 
     fn request_during_snapshot(
-        requests: &Receiver<Request>,
+        requests: &writer_requests::Receiver<Request>,
         retained: &mut VecDeque<Request>,
     ) -> Result<Option<Request>, ()> {
         match requests.try_recv() {
