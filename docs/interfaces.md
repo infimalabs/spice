@@ -86,9 +86,10 @@ that command accepts. `task adopt` takes two task handles.
   "publication": STAMP}` (the `source` a `room contribute` answer prints,
   pasted unchanged), `{"kind": "artifact", "digest": HEX}`, or a transcript
   hunk.
-- **`decide DECISION_JSON`.** `decision` (`{"controller": STAMP, "decision":
-  SEQUENCE}`), `source`, `basis`, and one outcome over the controller's
-  completed pass. `basis` is what the operator read: `{"statement": POSITION,
+- **`decide DECISION_JSON [--takeover]`.** `decision` (`{"controller": STAMP,
+  "decision": SEQUENCE}`), `source`, `basis`, and one outcome over the
+  controller's completed pass. The optional flag records explicit operator
+  recovery, not an assignment. `basis` is what the decision-maker read: `{"statement": POSITION,
   "room": POSITION?, "outputs": [{"task": STAMP, "statement": POSITION,
   "workflow": POSITION, "dependencies": [STAMP, …]}, …]}`, the Design
   statement head, its room's newest publication (absent for an empty room),

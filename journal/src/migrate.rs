@@ -437,6 +437,11 @@ pub enum MigrationError {
     UnknownVersion {
         found: u32,
     },
+    /// An outstanding decision could not cross without inferred authority.
+    DesignProposal {
+        task: String,
+        detail: String,
+    },
     VersionDisagreement {
         row: u32,
         pragma: u32,
@@ -472,6 +477,11 @@ impl fmt::Display for MigrationError {
                 formatter,
                 "journal schema {found} has no crossing to schema {SCHEMA_VERSION}; this build \
                  opens only a fresh journal"
+            ),
+            Self::DesignProposal { task, detail } => write!(
+                formatter,
+                "journal schema 4 cannot normalize Design {task}: {detail}; use Spice 0.7 \
+                 (the release family owning journal schema 4) to settle the offer before upgrading"
             ),
             Self::VersionDisagreement { row, pragma } => write!(
                 formatter,

@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::*;
-use rooms::{admit_rooms, require_contribution_receipt, room_refusal};
+use rooms::{
+    admit_rooms, require_contribution_receipt, require_public_decision_receipt, room_refusal,
+};
 
 mod rooms;
 
@@ -61,6 +63,7 @@ impl Journal {
         validate_steering_updates(&write)?;
         run_guards(&transaction, current, std::mem::take(&mut write.guards))?;
         require_contribution_receipt(&write)?;
+        require_public_decision_receipt(&write)?;
         let assigned = assign_positions(current, write.facts.len())?;
         bind_decision_sources(&mut write, &assigned, current)?;
         let prepared = prepare_facts(&write, &assigned, current)?;

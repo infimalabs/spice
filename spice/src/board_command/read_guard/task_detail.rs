@@ -38,6 +38,15 @@ pub(in crate::board_command) fn read_task_detail(
             "read the board and request one current durable task identity",
         );
     };
+    if let Err(outcome) = preparation::approval::decorate(
+        bus,
+        &observed,
+        &snapshot.answer.principal,
+        &snapshot.answer.residency.body,
+        std::slice::from_mut(&mut task),
+    ) {
+        return outcome;
+    }
     let at = match current_instant() {
         Ok(at) => at,
         Err(outcome) => return outcome,

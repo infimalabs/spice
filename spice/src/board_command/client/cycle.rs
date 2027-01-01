@@ -12,8 +12,8 @@ pub(super) fn design_holder_next(handle: &TaskHandle) -> String {
     format!(
         "next: investigate every remaining question and record item-specific, source-backed \
          findings before `spice task done --validation \"...\"` ends your share of this pass \
-         of {handle}. The operator decides a root pass; an accepted nested Design's final \
-         holder releases its filed Plans and Designs, or ends an empty pass with \
+         of {handle}. A root pass follows its recorded approval route. An accepted nested Design's \
+         final holder releases its filed Plans and Designs, or ends an empty pass with \
          `spice task done --finish delivered|failed --validation \"...\"`"
     )
 }
@@ -24,7 +24,7 @@ pub(super) fn design_cycle(
     task: &BoardTask,
 ) -> Option<wire::rooms::DesignCyclePresentation> {
     let cycle = *board.design_cycles.get(&task.statement.body.born)?;
-    Some(wire::rooms::DesignCyclePresentation::new(
+    let mut presentation = wire::rooms::DesignCyclePresentation::new(
         cycle,
         task.design_cycle,
         &task.statement.body.handle,
@@ -32,5 +32,37 @@ pub(super) fn design_cycle(
         task.design_coverage.as_ref()?,
         &task.statement.body.term,
         task.completion.body.target(&task.workflow.body.phase),
-    ))
+    );
+    if cycle == wire::rooms::DesignCycle::AwaitingDecision
+        && let Some(duty) = task.design_decision_duty
+        && let Some(pass) = presentation.pass
+    {
+        use wire::rooms::{DesignCycleActor, ProposalDuty};
+        let is_team = task.design_proposal.as_ref().is_some_and(|proposal| {
+            matches!(
+                proposal.approval,
+                Some(wire::rooms::ProposalApproval::Team { .. })
+            )
+        });
+        if is_team {
+            presentation.actor = DesignCycleActor::Lane;
+        }
+        let instruction = match duty {
+            ProposalDuty::Owner => "decide as the recorded owner with `spice task decide`",
+            ProposalDuty::Peer => "decide as an independent team peer with `spice task decide`",
+            ProposalDuty::LastResort => "decide as last resort with `spice task decide`",
+            ProposalDuty::Takeover if !is_team => {
+                "explicitly recover with `spice task decide --takeover`"
+            }
+            ProposalDuty::Takeover | ProposalDuty::AwaitingPeer => {
+                "await a team decision at task intake"
+            }
+            ProposalDuty::AwaitingOwner => "await the recorded owner’s decision",
+            ProposalDuty::NeedsOperator => {
+                "no eligible teammate can decide; explicit operator recovery is available"
+            }
+        };
+        presentation.action = format!("pass {pass}: {instruction}");
+    }
+    Some(presentation)
 }

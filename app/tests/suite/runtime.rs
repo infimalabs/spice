@@ -323,6 +323,7 @@ fn board_task(
         invitations: Vec::new(),
         related: Vec::new(),
         explicit_release: false,
+        design_decision_duty: None,
         design_cycle: wire::rooms::DesignCycleFacts::default(),
         design_proposal: None,
         nested_acceptance: None,

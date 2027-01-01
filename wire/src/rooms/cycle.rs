@@ -591,6 +591,20 @@ impl DesignCycles {
         self.designs.get(design)?.proposal.as_ref()
     }
 
+    /// Attach a journal-normalized offer to its exact historical pass.
+    pub fn normalize_proposal(
+        &mut self,
+        design: &TaskStamp,
+        pass: Seq,
+        proposal: super::SubmittedPass,
+    ) {
+        if let Some(fold) = self.designs.get_mut(design)
+            && fold.facts.pass == Some(pass)
+        {
+            fold.proposal = Some(proposal);
+        }
+    }
+
     /// Each charged question item's series for `design`, if anything touched
     /// it.
     #[must_use]

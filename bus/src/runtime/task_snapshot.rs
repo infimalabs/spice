@@ -448,8 +448,21 @@ impl Indexes {
 
         let kind = row.fact.kind();
         if journal::crossing::rooms::DesignCycles::observes(&row.fact) {
-            Arc::make_mut(&mut self.design_cycles)
-                .observe(row, |actor| read.displacing_claim_win(row.seq, actor))?;
+            let cycles = Arc::make_mut(&mut self.design_cycles);
+            cycles.observe(row, |actor| read.displacing_claim_win(row.seq, actor))?;
+            if kind == FactKind::TaskRoundCompleted
+                && let Some(completed) = row
+                    .fact
+                    .read::<journal::crossing::body::TaskRoundCompleted>()
+                && completed.phase == journal::crossing::Phase::Design
+                && completed
+                    .proposal
+                    .as_ref()
+                    .is_none_or(|proposal| proposal.approval.is_none())
+                && let Some(proposal) = read.normalized_design_proposal(row.seq)?
+            {
+                cycles.normalize_proposal(&completed.task, row.seq, proposal);
+            }
         }
         match kind {
             FactKind::LaneSessionDeclared

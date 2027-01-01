@@ -697,6 +697,15 @@ pub(super) fn read_board(
     if let Err(outcome) = observe_resource_pools(&mut snapshot, resources) {
         return outcome;
     }
+    if let Err(outcome) = preparation::approval::decorate(
+        bus,
+        &observed,
+        &snapshot.answer.principal,
+        &snapshot.answer.residency.body,
+        &mut snapshot.answer.tasks,
+    ) {
+        return outcome;
+    }
     if matches!(read, BoardRead::Open { .. } | BoardRead::All { .. }) {
         decorate_work_waits(&mut snapshot);
     } else {

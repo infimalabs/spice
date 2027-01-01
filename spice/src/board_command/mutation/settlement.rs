@@ -730,20 +730,25 @@ fn require_finishable_pass(
             "resume research and submit the pass with the final `spice task done` arrival",
         ));
     }
-    if pass.pass.is_some()
-        && snapshot.facts.design_proposal(entry.born()).map_or_else(
-            || {
-                snapshot.entries.iter().any(|output| {
-                    crate::board_command::preparation::legacy_offer_includes(entry.born(), output)
-                })
-            },
-            |submitted| !submitted.outputs.is_empty(),
-        )
-    {
+    if pass.pass.is_some() {
+        let Some(submitted) = snapshot.facts.design_proposal(entry.born()) else {
+            return Err(refusal(
+                "preparation::finish-offer-pending",
+                Some(entry.handle().to_string()),
+                "return the retained pass to research before finishing",
+            ));
+        };
+        if submitted.outputs.is_empty()
+            && matches!(submitted.approval,
+                Some(wire::rooms::ProposalApproval::Operator { principal })
+                    if snapshot.answer.principal == Actor::Principal(principal))
+        {
+            return Ok(());
+        }
         return Err(refusal(
             "preparation::finish-offer-pending",
             Some(entry.handle().to_string()),
-            "resolve the offered outputs or return the pass to research before finishing",
+            "resolve or return the exact proposal under its recorded approval route before finishing",
         ));
     }
     Ok(())

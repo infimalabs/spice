@@ -102,7 +102,11 @@ fn address(bus: &Bus, epoch: CanonicalUuid, seat: &Seat) -> OccupantAddress {
     }
 }
 
-fn reseat(bus: &Bus, epoch: CanonicalUuid, edit: impl FnOnce(&mut ResidencyHead)) {
+pub(in crate::board_command::tests) fn reseat(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    edit: impl FnOnce(&mut ResidencyHead),
+) {
     let mut residency = board(bus, epoch, Actor::TEST_PRINCIPAL).residency.body;
     edit(&mut residency);
     residency.topology_revision = residency.topology_revision.saturating_add(1);

@@ -1,9 +1,9 @@
-//! The operator's decision on one completed Design pass.
+//! Exact proposal and decision authority for one completed Design pass.
 
 use serde::{Deserialize, Serialize};
 
 use super::{DecisionRef, OutputRevision, RoomSource};
-use crate::{Seq, TaskStamp};
+use crate::{CanonicalUuid, Seq, TaskStamp};
 
 /// One output's verdict in a decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +44,51 @@ pub struct DecisionBasis {
     pub outputs: Vec<OutputRevision>,
 }
 
+/// Who may resolve one frozen proposal, independent of its current editor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ProposalApproval {
+    /// The creating operator owns the decision.
+    Operator { principal: CanonicalUuid },
+    /// A member of the recorded owning team who did not author the proposal.
+    Team {
+        team: CanonicalUuid,
+        authors: std::collections::BTreeSet<CanonicalUuid>,
+    },
+    /// A resident-created Design has no personal owner.
+    OperatorRecovery,
+}
+
+/// An admitted decision duty as seen by one connected actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProposalDuty {
+    /// Decide as the creating operator.
+    Owner,
+    /// Decide as an independent team member.
+    Peer,
+    /// Decide as a contributor after independent peers are exhausted.
+    LastResort,
+    /// Decide explicitly as operator recovery.
+    Takeover,
+    /// Only the named owner may decide.
+    AwaitingOwner,
+    /// A team peer has priority.
+    AwaitingPeer,
+    /// No member can take the duty.
+    NeedsOperator,
+}
+
+/// How the resident exercised a frozen public decision's authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProposalDecisionRoute {
+    Owner,
+    Peer,
+    LastResort,
+    OperatorTakeover,
+}
+
 /// The immutable statement and candidate revisions submitted by final done.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +97,10 @@ pub struct SubmittedPass {
     pub statement: Seq,
     /// Exact direct candidates; empty is an explicit no-output submission.
     pub outputs: Vec<OutputRevision>,
+    /// Frozen public approval route; omitted for local nested releases and
+    /// historic facts normalized when their journal crosses forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ProposalApproval>,
 }
 
 /// Exact operator disposition of one completed Design pass.
@@ -239,6 +288,9 @@ impl From<PreparationDecision> for PreparationDecisionWire {
 pub struct PreparationDecide {
     /// Source-backed decision to record.
     pub decision: PreparationDecision,
+    /// An explicit operator recovery decision on an unstaffed team proposal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takeover: bool,
 }
 
 /// Immutable fact body recording one preparation decision.
@@ -247,4 +299,7 @@ pub struct PreparationDecide {
 pub struct PreparationDecided {
     /// Source-backed decision that was recorded.
     pub decision: PreparationDecision,
+    /// Public approval route recorded by the resident, not chosen by the peer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ProposalDecisionRoute>,
 }

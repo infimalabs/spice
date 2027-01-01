@@ -18,6 +18,7 @@ mod v0;
 mod v1;
 mod v2;
 mod v3;
+mod v4;
 
 type Step = fn(&Transaction<'_>) -> Result<(), OpenError>;
 
@@ -27,6 +28,7 @@ pub(crate) const STEPS: &[(u32, Step)] = &[
     (1, v1::cross),
     (2, v2::cross),
     (3, v3::cross),
+    (4, v4::cross),
 ];
 
 /// Whether this build crosses stored `version` authority forward.

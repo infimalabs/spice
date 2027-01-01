@@ -67,14 +67,18 @@ pub(in crate::board_command) fn read_next_work_with_resources(
         environment = resources.observe(environment, &entries)?;
     }
     let now = current_instant()?;
-    let design_request = if held.is_none() {
+    let decision = held
+        .is_none()
+        .then(|| preparation::approval::next_duty(observed, &principal))
+        .flatten();
+    let design_request = if held.is_none() && decision.is_none() {
         project_design_request(bus, observed, &entries, residency.body(), &principal)?
     } else {
         None
     };
     // Only a selection asks for scores: a held claim or an owed Design request
     // answers without fitting the frequency profile or taking the profile lock.
-    let matcher = if held.is_none() && design_request.is_none() {
+    let matcher = if held.is_none() && design_request.is_none() && decision.is_none() {
         OccupantMatch::open(profiles, residency.body(), &principal, &entries)?
     } else {
         None
@@ -84,6 +88,8 @@ pub(in crate::board_command) fn read_next_work_with_resources(
         NextWorkState::Active {
             task: next_task(frontier_heads[index], &principal, &entries[index], owners),
         }
+    } else if let Some(decision) = decision {
+        decision
     } else if let Some(request) = design_request {
         NextWorkState::DesignRequest { request }
     } else if let Some(selected) = board::select_with_satisfied_at(

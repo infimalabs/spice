@@ -163,7 +163,7 @@ fn an_accepted_nested_retained_pass_can_return_but_not_finish_as_operator() {
     };
     let parked = saved.task;
     free_active(&bus, epoch, &Actor::Lane(seats[0].lane), &seats[0], &child);
-    super::ordinary_output::retain_completed_pass(&bus, epoch, &seats[0], &child, true);
+    super::ordinary_output::retain_completed_pass(&bus, epoch, &seats[0], &child);
     let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     let facts = fact_count(&bus);
     for outcome in [body::DesignOutcome::Delivered, body::DesignOutcome::Failed] {

@@ -1,4 +1,4 @@
-//! The operator's decision on one completed Design pass, read from the
+//! Decide one completed Design pass through its frozen approval route.
 //! Design's controlled work: the accepted outputs it authorizes, the rejected
 //! outputs it closes, or the conclusion or collapse it commits.
 use super::*;
@@ -59,6 +59,10 @@ pub(super) fn decide_preparation(
     {
         return outcome;
     }
+    let route = match approval::admit(bus, &snapshot, command, request_body) {
+        Ok(route) => route,
+        Err(outcome) => return outcome,
+    };
     let handle = TaskHandle::for_topic(&controller.statement().body().topic.path, design);
     let consequence = match &decision.outcome {
         DecisionOutcome::Returned { .. } => Consequence::Record("returned the Design pass"),
@@ -84,7 +88,7 @@ pub(super) fn decide_preparation(
             action: "collapsed the Design",
         },
     };
-    commit_decision(bus, command, request_body, consequence, repository)
+    commit_decision(bus, command, request_body, consequence, repository, route)
 }
 
 /// Admit a decision only of the Design's completed, undecided pass, sourced
@@ -116,17 +120,6 @@ fn require_completed_pass(
     Ok(())
 }
 
-/// Older passes had no saved shortlist. Preserve their outstanding authority.
-fn offered_outputs<'a>(
-    snapshot: &'a bus::TaskSnapshot,
-    design: &'a TaskStamp,
-) -> impl Iterator<Item = &'a journal::TaskHeads> {
-    snapshot
-        .tasks()
-        .iter()
-        .filter(move |heads| legacy_offer_includes(design, *heads))
-}
-
 pub(super) fn revision(heads: &journal::TaskHeads) -> OutputRevision {
     let statement = heads.statement();
     OutputRevision {
@@ -149,10 +142,15 @@ fn require_basis(
 ) -> Result<(), Outcome<CommandAnswer>> {
     let basis = &decision.basis;
     let design = controller.statement().body().born.clone();
-    let submitted = snapshot.facts().design_proposal(&design);
+    let submitted = snapshot.facts().design_proposal(&design).ok_or_else(|| {
+        refusal(
+            "preparation::exact-proposal-required",
+            Some(design.to_string()),
+            "decide only a retained proposal with its exact offered revisions",
+        )
+    })?;
     let returned = matches!(decision.outcome, DecisionOutcome::Returned { .. });
-    let required_statement =
-        submitted.map_or(controller.statement().position(), |pass| pass.statement);
+    let required_statement = submitted.statement;
     if basis.statement != required_statement
         || (!returned && required_statement != controller.statement().position())
     {
@@ -180,30 +178,7 @@ fn require_basis(
             head,
         },
     )?;
-    if let Some(pass) = submitted {
-        return require_submitted_outputs(snapshot, command, decision, pass);
-    }
-    let mut offered = 0;
-    for heads in offered_outputs(snapshot, &design) {
-        offered += 1;
-        let current = revision(heads);
-        if !basis.outputs.contains(&current) {
-            return Err(refusal(
-                "preparation::output-revised",
-                Some(current.task.to_string()),
-                "read the Design's current controlled outputs and decide again",
-            ));
-        }
-        require_statement_workflow_witnesses(command, heads)?;
-    }
-    if offered != basis.outputs.len() {
-        return Err(refusal(
-            "preparation::output-revised",
-            Some(design.to_string()),
-            "read the Design's current controlled outputs and decide again",
-        ));
-    }
-    Ok(())
+    require_submitted_outputs(snapshot, command, decision, submitted)
 }
 
 /// An earlier release could submit ordinary work or infer descendants from
@@ -368,6 +343,7 @@ fn commit_decision(
     request_body: &PreparationDecide,
     consequence: Consequence,
     repository: Option<Host<'_>>,
+    authority: approval::AdmittedDecision,
 ) -> Outcome<CommandAnswer> {
     let decision = &request_body.decision;
     let at = match current_instant() {
@@ -381,9 +357,12 @@ fn commit_decision(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     guard_undecided_pass(&mut write, decision);
+    let route = authority.route;
+    approval::guard_resolution(&mut write, command.actor(), request_body, authority);
     let decided = match write.fact(
         PreparationDecided {
             decision: decision.clone(),
+            route: Some(route),
         },
         FactCause::Root,
     ) {

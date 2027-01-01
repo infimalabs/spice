@@ -106,6 +106,7 @@ fn decide(lanes: &Lanes, design: &wire::TaskHandle, pass: Seq) {
                         reason: "Ask again after another pass.".to_owned(),
                     },
                 },
+                route: None,
             },
             FactCause::Root,
         )

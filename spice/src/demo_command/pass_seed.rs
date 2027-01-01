@@ -206,6 +206,9 @@ fn complete_pass(
                 proposal: Some(wire::rooms::SubmittedPass {
                     statement: round,
                     outputs,
+                    approval: Some(wire::rooms::ProposalApproval::Operator {
+                        principal: uuid(DEMO_PRINCIPAL),
+                    }),
                 }),
             },
             FactCause::Pending(arrived),
@@ -302,7 +305,10 @@ pub(super) fn seed_settled_design_pass(
     );
     let decision_fact = decided
         .fact(
-            wire::rooms::PreparationDecided { decision },
+            wire::rooms::PreparationDecided {
+                decision,
+                route: None,
+            },
             FactCause::Root,
         )
         .map_err(build_failure)?;

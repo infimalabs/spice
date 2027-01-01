@@ -481,6 +481,9 @@ pub struct BoardTask {
         deserialize_with = "crate::optional::present"
     )]
     pub design_proposal: Option<crate::rooms::SubmittedPass>,
+    /// The current reader's relation to the frozen approval route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_decision_duty: Option<crate::rooms::ProposalDuty>,
     /// Acceptance of this Design by its immediate Design parent, if any.
     #[serde(
         default,
@@ -658,6 +661,13 @@ pub enum NextWorkState {
     },
     /// A completed claim owes one room contribution or leave before allocation.
     DesignRequest { request: DesignRequest },
+    /// A private approval duty, not a claim or a new phase.
+    DesignDecision {
+        task: crate::TaskHandle,
+        pass: crate::Seq,
+        proposal: crate::rooms::SubmittedPass,
+        duty: crate::rooms::ProposalDuty,
+    },
     /// No task is eligible under this team policy and board standing.
     Dry {
         board: NextWorkCounts,
@@ -772,6 +782,7 @@ impl BoardTask {
             explicit_release: false,
             design_cycle: crate::rooms::DesignCycleFacts::default(),
             design_proposal: None,
+            design_decision_duty: None,
             nested_acceptance: None,
             design_coverage: None,
             collapse_reason: None,

@@ -170,7 +170,10 @@ pub(super) fn settle_launch(
                 Err(failure) => Err(failure),
             }
         }
-        Trigger::HeldClaim | Trigger::LooseWorktree | Trigger::DrainQueue => {
+        Trigger::HeldClaim
+        | Trigger::DesignDecision
+        | Trigger::LooseWorktree
+        | Trigger::DrainQueue => {
             if claim.is_none() && !matches!(launched, Ok(lane_surface::AutomaticWake::Started)) {
                 assert_ne!(
                     trigger,

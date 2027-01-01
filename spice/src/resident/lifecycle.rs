@@ -66,6 +66,7 @@ const RETRY_SECONDS: i64 = 5;
 pub(super) enum Trigger {
     PendingInbox,
     HeldClaim,
+    DesignDecision,
     LooseWorktree,
     DrainQueue,
 }
@@ -75,6 +76,7 @@ impl Trigger {
         match self {
             Self::PendingInbox => "pending-inbox",
             Self::HeldClaim => "held-claim",
+            Self::DesignDecision => "design-decision",
             Self::LooseWorktree => "loose-worktree",
             Self::DrainQueue => "drain-queue",
         }
@@ -115,6 +117,7 @@ struct Target<'a> {
     /// Every wake-capable pending item is a repeat peer presentation.
     inbox_reminder_only: bool,
     held_claim: Available,
+    design_decision: bool,
     /// A vacant claimless lane owed a wake for the loose work its worktree
     /// was left holding.
     loose_worktree: bool,
@@ -642,7 +645,7 @@ impl Runtime {
             ),
             // Loose work is the lane's own implicit task: a fresh occupant
             // launches under no claim, and its briefing names the work.
-            Trigger::LooseWorktree => begin_work(
+            Trigger::LooseWorktree | Trigger::DesignDecision => begin_work(
                 resident,
                 seats,
                 (trigger, lane),
@@ -937,6 +940,8 @@ fn resolve(targets: &[Target], backoff: &Backoff, now: Instant) -> Resolution {
             (Trigger::PendingInbox, Available::Ready)
         } else if target.held_claim != Available::None {
             (Trigger::HeldClaim, target.held_claim)
+        } else if target.design_decision {
+            (Trigger::DesignDecision, Available::Ready)
         } else if target.loose_worktree {
             (Trigger::LooseWorktree, Available::Ready)
         } else {
@@ -955,6 +960,7 @@ fn resolve(targets: &[Target], backoff: &Backoff, now: Instant) -> Resolution {
     for trigger in [
         Trigger::PendingInbox,
         Trigger::HeldClaim,
+        Trigger::DesignDecision,
         Trigger::LooseWorktree,
         Trigger::DrainQueue,
     ] {
@@ -1047,6 +1053,7 @@ mod tests {
             pending_inbox: false,
             inbox_reminder_only: false,
             held_claim: Available::None,
+            design_decision: false,
             loose_worktree: false,
             drain_queue: Available::None,
             last_resort: false,

@@ -15,6 +15,7 @@ type Commit = Result<Applied, CommitError>;
 mod authorization;
 mod hunks;
 mod maturity;
+mod proposal_crossing;
 
 fn write() -> JournalWrite {
     write_as(Actor::TEST_PRINCIPAL)
@@ -332,6 +333,7 @@ impl Preparation {
                 },
                 outcome,
             },
+            route: None,
         }
     }
 
@@ -738,6 +740,7 @@ fn each_output_has_one_controller_and_rehoming_keeps_room_identity() {
                 },
                 ..foreign.decision
             },
+            route: None,
         },
     );
     refused(&journal, result);
