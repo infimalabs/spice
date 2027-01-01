@@ -16,15 +16,19 @@ unrepresentable tasks refuse `doc::ledger-unrepresentable`.
 ## Completion targets
 
 `spice task target HANDLE PHASE TARGET` sets a positive distinct-lane target.
-Explicit edits are operator-only, including Draft future phases and lowering.
+The current holder can raise the target of its phase. Only the operator can
+lower a target or set one for another phase.
 An eligible lane can `spice task join HANDLE` without an invitation. A direct
 join or accepted invitation uses spare capacity first. If the phase is full,
-the target grows atomically with the claim that fills the new slot. Each lane
+the target grows atomically with the claim that fills the new slot. A free or
+lapsed claim leaves its slot open; it does not lower the target. Each lane
 counts once, including a holder whose arrival is already recorded. Registered
 lanes do not otherwise cap targets; reseating earns no extra arrival.
 
 Satisfying an existing round with no active claim applies its owed closure in
 that transaction; no further arrival is needed. Phase and verdict rules remain.
+An unsettled prerequisite gates allocation; it does not change who has
+arrived or how many arrivals the phase requires.
 Empty `task next` reports partially arrived rounds by phase, count, target and
 querying actor's arrival, distinguishing these from real dependency blockers.
 
@@ -34,10 +38,11 @@ review HANDLE` records a review verdict; `spice task done --validation TEXT`
 records a share in the other phases. Joining does not record a share, and a
 lane can record its share and ask for next work without waiting for partners.
 See the [phase-target contract](invariants/identity.md#work-a-phase-target-seats-distinct-lanes).
-Each `spice task join --invite` reaches one lane. A claim can keep one live
-offer per recipient lane; unaddressed recruitment skips those recipients.
-Accepting joins; declining, sender cancellation, and expiry retire only that
-offer.
+Each `spice task join --invite` reaches one lane. A vacant lane can join
+automatically; an offer to a running lane does not change staffing until it
+accepts. A claim can keep one live offer per recipient lane; unaddressed
+recruitment skips those recipients. Decline, cancellation, and expiry retire
+only that offer, without changing the target.
 
 ## The JSON outcome
 

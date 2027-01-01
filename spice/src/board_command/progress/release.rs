@@ -2,7 +2,7 @@ use super::*;
 struct ReleaseTransition {
     post: Entry,
     claimed: Seq,
-    retraction: Option<board::round::Retraction>,
+    restart: Option<board::round::DesignRestart>,
 }
 
 fn release_transition(
@@ -32,15 +32,11 @@ fn release_transition(
         entry.workflow().clone(),
     )
     .with_explicit_release(true);
-    let retraction = board::round::Retraction::owed(&post);
-    let post = match &retraction {
-        Some(retraction) => retraction.apply(post),
-        None => post,
-    };
+    let restart = board::round::DesignRestart::owed(&post);
     Ok(ReleaseTransition {
         post,
         claimed: held.claimed(),
-        retraction,
+        restart,
     })
 }
 
@@ -192,7 +188,7 @@ pub(in crate::board_command) fn claim_free(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
-    snapshot.guard_design_round(&mut write, entry);
+    snapshot.guard_round(&mut write, entry);
     let freed = match append_release(
         &mut write,
         entry,
@@ -203,13 +199,8 @@ pub(in crate::board_command) fn claim_free(
         Ok(freed) => freed,
         Err(outcome) => return rollback_release(parked, outcome),
     };
-    if let Some(retraction) = transition.retraction
-        && let Err(error) = retraction.append(&mut write, freed)
-    {
-        return rollback_release(
-            parked,
-            store_fault("completion::target-retract-build", error.to_string()),
-        );
+    if let Some(restart) = transition.restart {
+        restart.append(&mut write, freed);
     }
     if let Some(closure) = closure
         && let Err(error) = closure.append(&mut write, None, FactCause::Pending(freed))

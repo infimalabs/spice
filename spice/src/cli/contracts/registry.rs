@@ -674,7 +674,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     row!(
         ["task", "target"],
         "task target HANDLE PHASE TARGET",
-        Principal,
+        PrincipalOrLane,
         Command,
         [CompletionTargeted],
         [Resident],

@@ -566,11 +566,8 @@ fn a_keyed_join_on_a_lapsed_or_canceled_invitation_answers_expired() {
             "{disposition:?}"
         );
         assert_eq!(steering_disposition(&bus, key), disposition);
-        assert_eq!(
-            active_claims(&bus, epoch, &task),
-            1,
-            "a late join claims nothing"
-        );
+        assert_eq!(active_claims(&bus, epoch, &task), 1);
+        assert_eq!(target_of(&bus, epoch, &task), 1);
     }
     clean(&root, bus);
 }
@@ -759,57 +756,52 @@ fn complete(
 }
 
 #[test]
-fn a_grown_slot_leaves_with_the_participant_that_filled_it() {
-    let (root, bus, epoch, seats) = fixture("task-slot-retraction", 4);
-    prove_addresses(&bus, epoch, &seats);
-    let task = add(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        "JOIN-retract1",
-        "Withdraw a freed participant's slot",
-        Some("todo,review"),
-    );
-    claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
-    assert_committed(direct_join(&bus, epoch, &seats[1], &task));
-    assert_eq!(target_of(&bus, epoch, &task), 2);
+fn an_accepted_target_waits_for_a_replacement_after_free_or_lapse() {
+    for lapse in [false, true] {
+        let (root, bus, epoch, seats) = fixture("task-slot-survives-departure", 4);
+        let task = add(
+            &bus,
+            epoch,
+            Actor::TEST_PRINCIPAL,
+            "JOIN-keep-slot1",
+            "Keep an accepted partner's slot",
+            Some("todo,review"),
+        );
+        claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
+        for seat in &seats[1..3] {
+            assert_committed(direct_join(&bus, epoch, seat, &task));
+        }
+        for seat in &seats[..2] {
+            assert_committed(complete(&bus, epoch, seat, &task));
+        }
+        let holder = &seats[2];
+        if lapse {
+            lapse_claim(&bus, epoch, holder, &task);
+        } else {
+            free_active(&bus, epoch, &Actor::Lane(holder.lane), holder, &task);
+        }
 
-    free_active(&bus, epoch, &Actor::Lane(seats[1].lane), &seats[1], &task);
-    assert_eq!(
-        (
-            target_of(&bus, epoch, &task),
-            active_claims(&bus, epoch, &task)
-        ),
-        (1, 1),
-        "a freed joiner takes its slot with it"
-    );
-    assert_eq!(
-        allocated(&bus, epoch, &Actor::Lane(seats[2].lane)),
-        None,
-        "the withdrawn slot is no allocation demand"
-    );
-    let directive = send_invitation(&bus, epoch, &seats[0], &seats[2], &task, "1kLGp2NQx");
-    assert_committed(invited_join(
-        &bus,
-        epoch,
-        &seats[2],
-        &task,
-        "1kLGp2NQx",
-        directive,
-    ));
-    assert_eq!(target_of(&bus, epoch, &task), 2);
-
-    assert_committed(complete(&bus, epoch, &seats[0], &task));
-    let open = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    assert_eq!(at(&open, &task).workflow.body.phase.as_str(), "todo");
-    lapse_claim(&bus, epoch, &seats[2], &task);
-    let closed = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    assert_eq!(
-        at(&closed, &task).workflow.body.phase.as_str(),
-        "review",
-        "a lapsed joiner's slot leaves and the remaining arrival closes the round"
-    );
-    clean(&root, bus);
+        let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        let row = at(&view, &task);
+        assert_eq!(row.workflow.body.phase, wire::Phase::Todo);
+        assert_eq!(row.completion.body.target(&wire::Phase::Todo).get(), 3);
+        assert_eq!(row.completion.body.arrivals.len(), 2);
+        assert_eq!(active_claims(&bus, epoch, &task), 0);
+        let replacement = &seats[3];
+        let actor = Actor::Lane(replacement.lane);
+        assert_eq!(
+            allocated(&bus, epoch, &actor).map(|(handle, _)| handle),
+            Some(task.to_string())
+        );
+        claim_task(&bus, epoch, replacement, &actor, &task);
+        assert_committed(complete(&bus, epoch, replacement, &task));
+        let advanced = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_eq!(
+            at(&advanced, &task).workflow.body.phase,
+            wire::Phase::Review
+        );
+        clean(&root, bus);
+    }
 }
 
 #[test]
@@ -851,78 +843,51 @@ fn an_operator_asked_slot_outlives_the_participant_that_freed_it() {
 }
 
 #[test]
-fn a_dependency_does_not_pin_join_growth_when_the_last_holder_frees() {
-    for fixed in [false, true] {
-        let (root, bus, epoch, seats) = fixture("depend-then-free", 3);
-        prove_addresses(&bus, epoch, &seats);
-        let task = add(
-            &bus,
-            epoch,
-            Actor::TEST_PRINCIPAL,
-            "JOIN-grew0001",
-            "Contributor round",
-            Some("todo,review"),
-        );
-        let blocker =
-            super::dependencies::todo_task(&bus, epoch, "JOIN-block001", "Finish the prerequisite");
-        if fixed {
-            assert_committed(set_target(
-                &bus,
-                epoch,
-                &Actor::TEST_PRINCIPAL,
-                &task,
-                ("todo", 3),
-            ));
-        }
-        claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
-        for seat in &seats[1..] {
-            assert_committed(direct_join(&bus, epoch, seat, &task));
-        }
-        assert_eq!(target_of(&bus, epoch, &task), 3);
-        for seat in &seats[..2] {
-            assert_committed(complete(&bus, epoch, seat, &task));
-        }
-
-        let holder = &seats[2];
-        let actor = Actor::Lane(holder.lane);
-        let view = board(&bus, epoch, actor.clone());
-        assert_committed(issue(
-            &bus,
-            epoch,
-            actor.clone(),
-            CommandKind::TaskDepends,
-            super::dependencies::dependency_witnesses(
-                &view,
-                &task,
-                &[&blocker],
-                Some(holder),
-                false,
-            ),
-            &wire::intent::TaskDepends {
-                task: task.clone(),
-                after: vec![blocker.clone()],
-                remove: false,
-            },
-        ));
-        free_active(&bus, epoch, &actor, holder, &task);
-
-        let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-        let post = at(&view, &task);
-        assert_eq!(post.statement.body.dependencies, [blocker.born().unwrap()]);
-        assert_eq!(
-            post.workflow.body.phase,
-            if fixed {
-                wire::Phase::Todo
-            } else {
-                wire::Phase::Review
-            }
-        );
-        if fixed {
-            assert_eq!(post.completion.body.arrivals.len(), 2);
-            assert_eq!(post.completion.body.target(&wire::Phase::Todo).get(), 3);
-        }
-        clean(&root, bus);
+fn adding_a_dependency_before_free_keeps_the_accepted_target_and_arrivals() {
+    let (root, bus, epoch, seats) = fixture("depend-then-free", 3);
+    prove_addresses(&bus, epoch, &seats);
+    let task = add(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        "JOIN-grew0001",
+        "Contributor round",
+        Some("todo,review"),
+    );
+    let blocker =
+        super::dependencies::todo_task(&bus, epoch, "JOIN-block001", "Finish the prerequisite");
+    claim_task(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &task);
+    for seat in &seats[1..] {
+        assert_committed(direct_join(&bus, epoch, seat, &task));
     }
+    for seat in &seats[..2] {
+        assert_committed(complete(&bus, epoch, seat, &task));
+    }
+
+    let holder = &seats[2];
+    let actor = Actor::Lane(holder.lane);
+    let view = board(&bus, epoch, actor.clone());
+    assert_committed(issue(
+        &bus,
+        epoch,
+        actor.clone(),
+        CommandKind::TaskDepends,
+        super::dependencies::dependency_witnesses(&view, &task, &[&blocker], Some(holder), false),
+        &wire::intent::TaskDepends {
+            task: task.clone(),
+            after: vec![blocker.clone()],
+            remove: false,
+        },
+    ));
+    free_active(&bus, epoch, &actor, holder, &task);
+
+    let view = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let post = at(&view, &task);
+    assert_eq!(post.statement.body.dependencies, [blocker.born().unwrap()]);
+    assert_eq!(post.workflow.body.phase, wire::Phase::Todo);
+    assert_eq!(post.completion.body.arrivals.len(), 2);
+    assert_eq!(post.completion.body.target(&wire::Phase::Todo).get(), 3);
+    clean(&root, bus);
 }
 
 /// Lanes whose claims on `task` are active, in claim order.

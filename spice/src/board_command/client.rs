@@ -697,13 +697,13 @@ fn client_wake(
     })
 }
 
-/// Set an explicit completion target with operator authority.
+/// Set a phase target, binding the holder's claim if one supplies authority.
 fn client_target(
     repository: Host<'_>,
     contract: &Contract,
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
-    mutate_task_from_board(repository, contract, matches, |_board, task, heads| {
+    mutate_task_from_board(repository, contract, matches, |board, task, heads| {
         let phase = required(matches, "PHASE")
             .parse::<wire::Phase>()
             .map_err(|error| {
@@ -722,7 +722,10 @@ fn client_target(
                     "name a positive count of distinct lanes",
                 )
             })?;
-        let expected = vec![workflow_witness(heads)];
+        let mut expected = vec![workflow_witness(heads)];
+        if let Some(held) = heads.held_by(&board.principal) {
+            expected.push(held.witness(&heads.statement.body.born));
+        }
         Ok((
             CommandKind::TaskTarget,
             expected,

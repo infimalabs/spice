@@ -4,7 +4,7 @@ use super::*;
 use crate::board_command::tests::completion_target::set_target;
 
 #[test]
-fn a_surviving_researcher_can_submit_their_existing_empty_pass_rationale() {
+fn a_surviving_researcher_keeps_their_empty_pass_rationale_after_authorized_retargeting() {
     for departure in ["arrive", "free", "lapse"] {
         let (root, bus, epoch, seats) = fixture("shared-design-evidence", 2);
         let design = add_controller(&bus, epoch, "Shared Design", wire::TaskIntent::Design, None);
@@ -43,6 +43,18 @@ fn a_surviving_researcher_can_submit_their_existing_empty_pass_rationale() {
         let held = at(&board_before, &design);
         assert!(held.held_by(&researcher).is_some());
         assert_eq!(held.design_cycle.horizon, None, "{departure}");
+        assert_eq!(held.completion.body.target(&wire::Phase::Design).get(), 2);
+        if departure != "arrive" {
+            assert_committed(set_target(
+                &bus,
+                epoch,
+                &Actor::TEST_PRINCIPAL,
+                &design,
+                ("design", 1),
+            ));
+            let retargeted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+            assert!(at(&retargeted, &design).design_cycle.pass.is_none());
+        }
         assert_committed(complete_share(&bus, epoch, &seats[1], &design));
         let submitted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
         let pass = &at(&submitted, &design).design_cycle;
@@ -162,11 +174,14 @@ fn only_a_validated_arrival_submits_after_design_staffing_interruptions() {
             "{event} never offers a decision"
         );
         assert!(pass.workflow.body.status.is_pending());
-        assert_ne!(
-            pass.completion.body.round, round,
-            "{event} leaves a free seat"
-        );
-        assert!(pass.completion.body.arrivals.is_empty());
+        if matches!(event, "free" | "lapse") {
+            assert_eq!(pass.completion.body.round, round);
+            assert_eq!(pass.completion.body.arrivals.len(), 1);
+            assert_eq!(pass.completion.body.target(&wire::Phase::Design).get(), 2);
+        } else {
+            assert_ne!(pass.completion.body.round, round);
+            assert!(pass.completion.body.arrivals.is_empty());
+        }
         let draft = &at(&resumed, &output).workflow.body;
         assert!(draft.is_draft() && draft.status.is_pending());
         assert_eq!(room_head(&bus, &design), room);

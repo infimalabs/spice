@@ -533,9 +533,10 @@ trying the next when one cannot bind, and asks exactly one occupied teammate
 only when none did; it never reaches another team. =ADDR may name a lane on any
 team. A vacant lane joins at once: the result is `joined`, it receives the
 claim, and the phase target grows if needed, before its launch. An occupied
-lane is `invited`: the result names its steering KEY, cancellation directive
-UUID and ten-minute expiry. ACK or `task join KEY` joins; NAK declines; either
-answer is relayed to you. A claim can keep one live offer per recipient lane.
+lane is `invited`: its offer does not change staffing. The result names its
+steering KEY, cancellation directive UUID and ten-minute expiry. ACK or
+`task join KEY` joins; NAK declines; either answer is relayed to you. A claim
+can keep one live offer per recipient lane.
 An addressed duplicate refuses naming the live offer; without an address,
 recruitment skips recipients with live offers from this claim.
 `spice steer cancel UUID` cancels your own offer immediately; canceled keys
@@ -544,12 +545,14 @@ offer. Vacant joins fill immediately and permit successive requests.
 Expiry follows ten minutes, claim/seat loss, or phase/generation change, not
 recipient reseating. `task show HANDLE` projects invited/joined/declined/expired.";
 
-/// Explicit target edits belong to the operator, not the holder.
+/// Explicit target edits and the departure boundary.
 const TASK_TARGET_HELP: &str = "\
-Only the operator may set explicit targets, including future phases or lowering.
-When a join needs more capacity, growth commits with the claim that fills it.
-Targets count distinct lanes, not replacement occupants,
-and are not capped by the number of currently registered lanes.
+The current holder may raise the target of the phase it holds. Only the
+operator may lower a target or set one for another phase.
+When a join needs more capacity, growth commits with its claim. Releasing
+or lapsing a claim leaves the target unchanged.
+Targets count distinct lanes, not replacement occupants, and are not capped
+by the number of currently registered lanes.
 
 If an edit satisfies an ordinary round and no active claim remains, it closes
 that round in the same transaction. A Design pass requires the final `task

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Set a phase target with exact operator workflow authority.
+/// Set a phase target with exact workflow authority and the actor's claim.
 pub(super) fn set_target(
     bus: &Bus,
     epoch: CanonicalUuid,
@@ -10,7 +10,10 @@ pub(super) fn set_target(
 ) -> Outcome<CommandAnswer> {
     let view = board(bus, epoch, actor.clone());
     let heads = at(&view, task);
-    let expected = vec![workflow_witness(heads)];
+    let mut expected = vec![workflow_witness(heads)];
+    if let Some(held) = heads.held_by(actor) {
+        expected.push(held.witness(&heads.statement.body.born));
+    }
     issue(
         bus,
         epoch,
@@ -79,7 +82,7 @@ fn claim_of(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHandle) -> 
 }
 
 #[test]
-fn explicit_targets_require_operator_authority_even_from_a_holder() {
+fn only_the_current_holder_can_raise_its_phase_without_operator_authority() {
     let (root, bus, epoch, seats) = fixture("completion-target", 2);
     let holder = Actor::Lane(seats[0].lane);
     let bystander = Actor::Lane(seats[1].lane);
@@ -102,20 +105,34 @@ fn explicit_targets_require_operator_authority_even_from_a_holder() {
         &serde_json::json!({ "task": task, "phase": "todo", "target": 0 }),
     );
     assert!(matches!(zero, Err(wire::CommandRejection::Fault(_))));
-    for actor in [holder, bystander] {
-        for (phase, target) in [("todo", 2), ("review", 7)] {
-            let rejected = admit_command(
-                epoch,
-                actor.clone(),
-                CommandKind::TaskTarget,
-                vec![workflow_witness(&before)],
-                &serde_json::json!({ "task": task, "phase": phase, "target": target }),
-            );
-            assert!(matches!(rejected, Err(wire::CommandRejection::Refusal(_))));
-        }
+    assert_committed(set_target(&bus, epoch, &holder, &task, ("todo", 2)));
+    for (actor, phase, target) in [
+        (&holder, "todo", 1),
+        (&holder, "review", 7),
+        (&bystander, "todo", 3),
+    ] {
+        assert_eq!(
+            refusal_reason(&set_target(&bus, epoch, actor, &task, (phase, target))),
+            "completion::target-unauthorized"
+        );
     }
     let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    assert_eq!(at(&after, &task).completion, before.completion);
+    assert_eq!(
+        at(&after, &task)
+            .completion
+            .body
+            .target(&wire::Phase::Todo)
+            .get(),
+        2
+    );
+    assert_eq!(
+        at(&after, &task)
+            .completion
+            .body
+            .target(&wire::Phase::Review)
+            .get(),
+        1
+    );
     assert_eq!(at(&after, &task).claims, before.claims);
     assert_committed(set_target(
         &bus,
@@ -151,6 +168,23 @@ fn explicit_targets_require_operator_authority_even_from_a_holder() {
     );
     assert_eq!(at(&after, &task).workflow, before.workflow);
     assert_eq!(at(&after, &task).claims, before.claims);
+
+    free_active(&bus, epoch, &holder, &seats[0], &task);
+    claim_task(&bus, epoch, &seats[0], &holder, &task);
+    assert_eq!(
+        refusal_reason(&issue(
+            &bus,
+            epoch,
+            holder.clone(),
+            CommandKind::TaskTarget,
+            vec![workflow_witness(&before), held_claim_witness(&before)],
+            &serde_json::json!({ "task": task, "phase": "todo", "target": 4 }),
+        )),
+        "completion::target-unauthorized"
+    );
+    assert_committed(set_target(&bus, epoch, &holder, &task, ("todo", 4)));
+    free_active(&bus, epoch, &holder, &seats[0], &task);
+    assert_eq!(target_of(&bus, epoch, &task, "todo"), 4);
     clean(&root, bus);
 }
 

@@ -2,8 +2,8 @@ use super::*;
 
 /// Set how many distinct lanes complete one flow phase of a pending task.
 ///
-/// Only the operator sets explicit targets. A join can grow a full phase
-/// only together with the claim that fills the new slot.
+/// The operator sets any phase target; a current holder can raise its phase.
+/// An accepted join grows a full phase only together with its filling claim.
 /// A target edits staffing, not workflow. An already-satisfied ordinary
 /// round closes; a full, unheld Design instead opens another arrival round.
 pub(in crate::board_command) fn task_target(
@@ -56,7 +56,7 @@ pub(in crate::board_command) fn task_target(
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
     guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
-    snapshot.guard_design_round(&mut write, entry);
+    snapshot.guard_round(&mut write, entry);
     let targeted = match write.fact(
         body::CompletionTargeted {
             task: entry.born().clone(),
@@ -139,9 +139,20 @@ fn admit_target(
     if command.holds(wire::principal::PrincipalRole::Operator) {
         return Ok(());
     }
+    if target.phase == workflow.phase
+        && target.target > current
+        && entry.claim_of(command.actor()).is_some_and(|held| {
+            command.expected().iter().any(|witness| {
+                matches!(witness, Witness::Claim { task, claimed: Some(claimed), head: Some(head) }
+                    if task == entry.born() && *claimed == held.claimed() && *head == held.claim().fact)
+            })
+        })
+    {
+        return Ok(());
+    }
     Err(refusal(
         "completion::target-unauthorized",
         Some(command.actor().to_string()),
-        "only the operator sets explicit completion targets; invite a partner for atomic staffing growth",
+        "only the operator can lower a target or edit another phase; raising the held phase requires its current claim",
     ))
 }

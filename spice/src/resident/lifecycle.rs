@@ -840,8 +840,8 @@ fn retained_notice(
             write!(
                 text,
                 " Freeing {handle} can close its {phase} phase using the arrivals already recorded, \
-                 even after adding a dependency. If another arrival is required, ask the operator \
-                 to set a higher fixed target (`spice task target {handle} {phase} TARGET`) before freeing."
+                 even after adding a dependency. If another arrival is required, raise the target \
+                 (`spice task target {handle} {phase} TARGET`) before freeing."
             )
             .expect("writing to a String cannot fail");
         }

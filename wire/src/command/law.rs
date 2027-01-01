@@ -274,12 +274,12 @@ impl Law {
         ],
         authority: Authority::Connected,
     };
-    /// Explicit target edits are operator authority and witness only the
-    /// workflow head. Invitation admission owns its separate atomic growth.
+    /// The operator sets any phase target. A holder raising the current
+    /// phase also witnesses its exact claim.
     pub const TARGET: Self = Self {
         required: &[WitnessKind::Workflow],
-        optional: &[],
-        authority: Authority::Operator,
+        optional: &[WitnessKind::Claim],
+        authority: Authority::Connected,
     };
     /// Exact task, workflow and claim heads, ordinary join eligibility and
     /// current lane residency. Invitation acceptance additionally witnesses

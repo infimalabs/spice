@@ -366,8 +366,7 @@ fn automatic_answer(
 ///
 /// The claim may already have replayed parked work into the lane, so the
 /// release parks the lane exactly as an ordinary task free does and the next
-/// claim replays it again. A slot the claim's own invitation grew leaves with
-/// it in the same write, as any released participant's grown slot does.
+/// claim replays it again. A committed join's target stays in place.
 pub(crate) fn release_automatic(
     bus: &Bus,
     repository: Host<'_>,
@@ -379,7 +378,7 @@ pub(crate) fn release_automatic(
         handle,
         worktree,
         opening,
-        retraction,
+        restart,
         ownership,
         authority,
     } = active_claim(bus, repository.repository, automatic)?;
@@ -423,13 +422,8 @@ pub(crate) fn release_automatic(
     next.disposition = ClaimDisposition::Freed;
     let task = automatic.task.clone();
     write.claim_head(task, freed, move |fact| ClaimHead { fact, ..next });
-    if let Some(retraction) = retraction
-        && let Err(error) = retraction.append(&mut write, freed)
-    {
-        return Err(rollback_release(
-            parked,
-            store_fault("lifecycle::claim-release-target", error.to_string()),
-        ));
+    if let Some(restart) = restart {
+        restart.append(&mut write, freed);
     }
     let answer = wire::intent::ClaimAnswer {
         parked: parked_answer(&handle, parked.as_ref()),
@@ -461,15 +455,14 @@ pub(crate) fn release_automatic(
     }
 }
 
-/// The still-active automatic claim, the lane boundary it opened, and the
-/// grown slot its release withdraws.
+/// The still-active automatic claim and the work and round it leaves behind.
 struct ActiveClaim {
     observed: journal::JournalHead<ClaimHead>,
     actor: Actor,
     handle: TaskHandle,
     worktree: String,
     opening: Option<GitBoundary>,
-    retraction: Option<board::round::Retraction>,
+    restart: Option<board::round::DesignRestart>,
     ownership: wire::intent::TaskOwnership,
     authority: ValidatedSnapshot,
 }
@@ -571,7 +564,7 @@ fn active_claim(
         )
     })?
     .with_creator_team(creator_team);
-    let retraction = board::round::Retraction::owed(&post);
+    let restart = board::round::DesignRestart::owed(&post);
     Ok(ActiveClaim {
         ownership: authority.ownership(&post),
         authority,
@@ -580,7 +573,7 @@ fn active_claim(
         handle,
         worktree,
         opening,
-        retraction,
+        restart,
     })
 }
 
