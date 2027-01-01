@@ -85,6 +85,8 @@ fn only_dispatch_delay_across_a_scan_turn_reduces_width() {
     in_flight.sample(Duration::ZERO);
     drop(third);
     let sixth = ready_slot(requests[10].start());
+    // A prompt dispatch between quiet completions is not renewed pressure.
+    limits.blocking_probe().unwrap().sample(Duration::ZERO);
     check_waiting(&mut requests[11]);
     drop(fourth);
     let seventh = ready_slot(requests[11].start());
@@ -94,6 +96,27 @@ fn only_dispatch_delay_across_a_scan_turn_reduces_width() {
         "two current quiet turns restore the fourth slot"
     );
     drop((fifth, sixth, seventh));
+}
+
+#[test]
+fn sustained_dispatch_pressure_at_the_floor_restarts_recovery() {
+    let limits = HistoryLimits::pinned_for_test(1, 5);
+    limits.policy_control().set(HistoryPolicy::Adaptive);
+    let mut requests: Vec<_> = (0..5).map(|_| limits.admit().unwrap()).collect();
+    drop(ready_slot(requests[0].start()));
+
+    let busy = ready_slot(requests[1].start());
+    let probe = limits.blocking_probe().unwrap();
+    drop(busy);
+    probe.sample(Duration::from_millis(10));
+
+    drop(ready_slot(requests[2].start()));
+    let last_quiet = ready_slot(requests[3].start());
+    check_waiting(&mut requests[4]);
+    drop(last_quiet);
+    let newest = ready_slot(requests[4].start());
+    assert_eq!(limits.idle_reads(), 1);
+    drop(newest);
 }
 
 #[test]
