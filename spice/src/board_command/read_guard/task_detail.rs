@@ -14,7 +14,7 @@ pub(in crate::board_command) fn read_task_detail(
         Err(error) => return store_fault("board::heads-unreadable", error.to_string()),
     };
     let selected = std::collections::BTreeSet::from([detail.task.clone()]);
-    let projection = expand_task_selection(&observed, vec![detail.task.clone()]);
+    let (projection, reads_acceptance) = detail_projection(&observed, &detail.task, &principal);
     let snapshot = match validated_snapshot_from_with_occupant(
         &observed,
         repository.map(|host| host.repository),
@@ -26,11 +26,11 @@ pub(in crate::board_command) fn read_task_detail(
         Ok(snapshot) => snapshot,
         Err(outcome) => return outcome,
     };
-    let Some(mut task) = snapshot
+    let Some(row) = snapshot
         .answer
         .tasks
-        .into_iter()
-        .find(|task| task.statement.body.born == detail.task)
+        .iter()
+        .position(|task| task.statement.body.born == detail.task)
     else {
         return refusal(
             "task::detail-unknown",
@@ -38,6 +38,15 @@ pub(in crate::board_command) fn read_task_detail(
             "read the board and request one current durable task identity",
         );
     };
+    let filing_acceptance = reads_acceptance
+        .then(|| draft_filing_acceptance(&snapshot.answer, &snapshot.answer.tasks[row]))
+        .flatten();
+    let mut task = snapshot
+        .answer
+        .tasks
+        .into_iter()
+        .nth(row)
+        .expect("row found");
     if let Err(outcome) = preparation::approval::decorate(
         bus,
         &observed,
@@ -87,6 +96,7 @@ pub(in crate::board_command) fn read_task_detail(
         snapshot.cursor,
         CommandAnswer::TaskDetail(Box::new(wire::intent::TaskDetailAnswer {
             task,
+            filing_acceptance,
             media,
             image_basis,
             closure,
@@ -99,6 +109,43 @@ pub(in crate::board_command) fn read_task_detail(
             description_quotes,
         })),
     )
+}
+
+fn detail_projection(
+    observed: &bus::TaskSnapshot,
+    task: &TaskStamp,
+    principal: &Actor,
+) -> (std::collections::BTreeSet<TaskStamp>, bool) {
+    let reads_acceptance = observed.task_heads(task).is_some_and(|heads| {
+        heads.workflow().body().is_draft()
+            && heads.statement().body().preparation.is_none()
+            && !substantive_term(&heads.statement().body().term)
+    });
+    let projection = if reads_acceptance {
+        super::task_selection::context_tasks(
+            observed,
+            std::slice::from_ref(task),
+            true,
+            false,
+            principal,
+        )
+    } else {
+        expand_task_selection(observed, vec![task.clone()])
+    };
+    (projection, reads_acceptance)
+}
+
+fn draft_filing_acceptance(
+    board: &BoardAnswer,
+    draft: &BoardTask,
+) -> Option<wire::intent::DraftAcceptance> {
+    let term::Term::Child(child) = term::term(board, &draft.statement.body) else {
+        return None;
+    };
+    Some(wire::intent::DraftAcceptance {
+        child: child.statement.body.handle.clone(),
+        expected: [statement_witness(child), workflow_witness(child)],
+    })
 }
 
 /// Consume one selected task's ordered history, keeping only its newest review.

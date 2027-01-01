@@ -274,6 +274,7 @@ mod tests {
         }
         let answered = TaskDetailState::Available(Rc::new(TaskDetailAnswer {
             task: off_board,
+            filing_acceptance: None,
             media: Vec::new(),
             image_basis: None,
             closure: None,

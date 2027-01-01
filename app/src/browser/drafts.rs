@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use wasm_bindgen::{JsCast, JsValue};
-use wire::intent::{BoardTask, TaskAnswer, TaskFile};
+use wire::intent::{BoardTask, DraftAcceptance, TaskAnswer, TaskFile};
 use wire::{CommandKind, TaskIntent, TaskStamp, Witness};
 use yew::prelude::*;
 
@@ -303,6 +303,7 @@ pub(super) fn render_editor(
             row={row.clone()}
             detail={detail.clone()}
             current={detail.task.statement.position == row.statement.position
+                && detail.task.workflow.position == row.workflow.position
                 && runtime.is_some_and(|runtime| matches!(
                     runtime.task_detail(&row.statement.body.born),
                     Some(crate::runtime::TaskDetailState::Available(_))
@@ -426,6 +427,9 @@ fn DraftEditor(props: &EditorProps) -> Html {
         <section class="app-sheet-section" data-draft-editor={props.row.statement.body.handle.to_string()}>
             <h3>{if controlled { "Controlled Draft" } else { "Draft" }}</h3>
             <p class="muted">{guidance}</p>
+            if let Some(acceptance) = &props.detail.filing_acceptance {
+                <p class="muted">{format!("Acceptance from {}.", acceptance.child)}</p>
+            }
             <form class="draft-form" onsubmit={submit}>
                 {content_fields(fields.fields(), &edit, context)}
                 {field_conflicts(props, &key, &form, &fields, &edit)}
@@ -540,7 +544,7 @@ pub(super) fn use_file_on_arrival(
                     automatic.set(None);
                 }
             });
-            send_filing(&controls, &sender, row, settled);
+            send_filing(&controls, &sender, row, None, settled);
         }
         (Some(AutomaticFiling::Sending(_)), Some(row))
             if !row.workflow.body.is_draft() || row.workflow.body.is_submitted_draft() =>
@@ -558,6 +562,7 @@ fn send_filing(
     controls: &Controls,
     sender: &SenderHandle,
     row: &BoardTask,
+    acceptance: Option<&DraftAcceptance>,
     settled: Callback<bool>,
 ) {
     let results = controls.results.clone();
@@ -573,7 +578,7 @@ fn send_filing(
             results.settled(format!("Created {}.", answer.task));
         }
     });
-    controls.send_settled(sender, filing_request(row), landed, settled);
+    controls.send_settled(sender, filing_request(row, acceptance), landed, settled);
 }
 
 /// Draw the editor's context composer once from the Draft's admitted
@@ -699,7 +704,13 @@ fn editor_submit(
         };
         if files(&event) {
             if form.borrow().matches_admitted(&context, &detail.media) {
-                send_filing(&controls, &sender, &row, Callback::from(|_: bool| {}));
+                send_filing(
+                    &controls,
+                    &sender,
+                    &row,
+                    detail.filing_acceptance.as_ref(),
+                    Callback::noop(),
+                );
             } else {
                 results.settled("Save Draft before handing off these changes.");
             }
@@ -935,8 +946,27 @@ fn new_draft(form: &web_sys::HtmlFormElement) -> NewDraft {
 
 /// The guarded file transition for `row`: the advance out of draft, placed by
 /// the validator from the saved topic, the router or the team's destination.
-fn filing_request(row: &BoardTask) -> DraftRequest {
+fn filing_request(row: &BoardTask, acceptance: Option<&DraftAcceptance>) -> DraftRequest {
     let task = row.statement.body.born.clone();
+    let mut expected = vec![
+        Witness::Task {
+            task: task.clone(),
+            head: row.statement.position,
+        },
+        Witness::Workflow {
+            task: task.clone(),
+            head: row.workflow.position,
+            phase: row.workflow.body.phase,
+        },
+        Witness::Deferral {
+            task,
+            head: row.workflow.position,
+            deferred: row.workflow.body.deferral.is_some(),
+        },
+    ];
+    if let Some(acceptance) = acceptance {
+        expected.extend_from_slice(&acceptance.expected);
+    }
     DraftRequest::File {
         request: TaskFile {
             task: row.statement.body.handle.clone(),
@@ -944,22 +974,7 @@ fn filing_request(row: &BoardTask) -> DraftRequest {
             claim: false,
             recover: false,
         },
-        expected: vec![
-            Witness::Task {
-                task: task.clone(),
-                head: row.statement.position,
-            },
-            Witness::Workflow {
-                task: task.clone(),
-                head: row.workflow.position,
-                phase: row.workflow.body.phase,
-            },
-            Witness::Deferral {
-                task,
-                head: row.workflow.position,
-                deferred: row.workflow.body.deferral.is_some(),
-            },
-        ],
+        expected,
     }
 }
 

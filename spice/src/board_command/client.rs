@@ -770,6 +770,9 @@ fn client_file(
             workflow_witness(heads),
             deferral_witness(heads),
         ];
+        if heads.statement.body.preparation.is_none() || matches.get_flag("recover") {
+            term_witnesses(board, heads, &mut expected);
+        }
         if claim {
             let (lane, occupant) = actor_seat(board)?;
             expected.push(Witness::Eligibility {

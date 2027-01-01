@@ -74,12 +74,17 @@ pub(super) fn file_as(
     actor: Actor,
 ) -> Outcome<CommandAnswer> {
     let current = board(bus, epoch, actor.clone());
+    let parent = at(&current, task);
+    let mut expected = file_witnesses(parent);
+    if parent.statement.body.preparation.is_none() {
+        term_witnesses(&current, parent, &mut expected);
+    }
     issue(
         bus,
         epoch,
         actor,
         CommandKind::TaskFile,
-        file_witnesses(at(&current, task)),
+        expected,
         &TaskFile {
             task: task.clone(),
             topic: None,
@@ -1471,3 +1476,5 @@ fn a_termless_plan_can_file_its_first_output_before_activating() {
     assert!(at(&current, &child).workflow.body.is_draft());
     clean(&root, bus);
 }
+
+mod acceptance;

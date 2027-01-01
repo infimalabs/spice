@@ -132,7 +132,7 @@ pub(in crate::board_command) fn in_family(handle: &wire::TaskHandle, family: &st
         .is_some_and(|(stem, _)| stem == family)
 }
 
-fn context_tasks(
+pub(super) fn context_tasks(
     observed: &bus::TaskSnapshot,
     tasks: &[wire::TaskStamp],
     dependencies: bool,

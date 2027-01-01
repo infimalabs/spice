@@ -80,12 +80,13 @@ async fn send_draft(
     respond: &crate::client_action::TaskResponse,
 ) -> Result<CanonicalUuid, String> {
     use crate::client_action::DraftRequest;
-    // The editor waits for a detail read after each Save, including images
-    // which move no journal head.
+    // Saving may move only images. A refused handoff may need a newer child
+    // contract even when the saved Draft itself did not move.
     let reread = match request {
         DraftRequest::Media { request, .. } => request.task.born().ok(),
         DraftRequest::Edit { request, .. } => request.task.born().ok(),
-        DraftRequest::Create { .. } | DraftRequest::File { .. } => None,
+        DraftRequest::File { request, .. } => request.task.born().ok(),
+        DraftRequest::Create { .. } => None,
     };
     let pending = PendingKind::Draft {
         respond: respond.clone(),

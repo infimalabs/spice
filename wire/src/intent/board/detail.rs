@@ -202,12 +202,29 @@ pub struct TaskDetailReview {
     pub text: Option<String>,
 }
 
+/// The direct child whose exact contract supports advancing a Draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftAcceptance {
+    /// Current handle of the child the resident selected.
+    pub child: crate::TaskHandle,
+    /// Its exact statement and workflow as read together.
+    pub expected: [crate::Witness; 2],
+}
+
 /// Current evidence for one selected task; its conversation is its room.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskDetailAnswer {
     /// Current task heads projected at the reply's snapshot barrier.
     pub task: BoardTask,
+    /// Child acceptance to witness when filing an uncontrolled Draft.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::optional::present"
+    )]
+    pub filing_acceptance: Option<DraftAcceptance>,
     /// Bounded browser-renderable artifacts in task citation order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<crate::Media>,

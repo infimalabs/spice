@@ -183,6 +183,13 @@ pub(in crate::board_command) fn validate(
     destination: &Destination,
     siblings: &[Sibling],
 ) -> Result<Activation, AdvanceRefusal> {
+    let acceptance = draft_acceptance(snapshot, &statement, workflow, siblings);
+    if command.kind() == CommandKind::TaskFile
+        && let Ok(Some(child)) = &acceptance
+    {
+        term::require_child_witnesses(command, &statement.handle(workflow.phase), child)
+            .map_err(AdvanceRefusal::Authority)?;
+    }
     use AdvanceRefusal::{Authority, Construction, Drive};
     let phase = workflow.flow.get(1).copied().ok_or_else(|| {
         Construction(refusal(
@@ -207,11 +214,11 @@ pub(in crate::board_command) fn validate(
     planning::admit_design_flow(statement.intent, &workflow.flow).map_err(Construction)?;
     validate_pitch(&statement.pitch).map_err(Construction)?;
     validate_term(&statement.term).map_err(Construction)?;
-    let acceptance = draft_acceptance(snapshot, &statement, workflow, siblings)?;
+    let acceptance = acceptance?;
     let mut dependency_witnesses =
         dependencies_out_of_draft(snapshot, &statement, workflow, siblings)
             .map_err(Construction)?;
-    if let Some(child) = acceptance {
+    if let Some(child) = acceptance.filter(|_| command.kind() != CommandKind::TaskFile) {
         dependency_witnesses.push(statement_witness(child));
         dependency_witnesses.push(workflow_witness(child));
     }
