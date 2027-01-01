@@ -1,3 +1,6 @@
+use std::sync::atomic::AtomicBool;
+use std::task::Wake;
+
 use super::*;
 
 fn ready_slot(future: impl Future<Output = ScanSlot>) -> ScanSlot {
@@ -52,25 +55,48 @@ fn changing_next_start_width_never_releases_slots_or_reorders_demand() {
     drop((oldest_slot, newest_slot, last_slot));
 }
 
+#[derive(Default)]
+struct ReadyNotice(AtomicBool);
+
+impl Wake for ReadyNotice {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 #[test]
-fn pin_and_reentry_change_next_start_without_reusing_old_observations() {
+fn reentering_adaptation_reads_work_that_spans_the_pin() {
     let limits = HistoryLimits::new();
     let control = limits.policy_control();
-    let stale = (limits.foreground(), limits.foreground());
+    let before_pin = limits.foreground();
     control.set(HistoryPolicy::Pinned(HistoryWidth::new(2).unwrap()));
+    let during_pin = limits.foreground();
     let mut first = limits.admit().unwrap();
     let mut second = limits.admit().unwrap();
     let mut third = limits.admit().unwrap();
     let first_slot = ready_slot(first.start());
     let second_slot = ready_slot(second.start());
     check_waiting(&mut third);
-    assert!(limits.foreground().is_none());
+    // Pinned mode allowed both starts even with two foreground operations.
     control.set(HistoryPolicy::Adaptive);
-    check_waiting(&mut {
-        // A later admission still cannot overtake the queued third request.
-        limits.admit().unwrap()
-    });
-    drop(stale);
-    let third_slot = ready_slot(third.start());
-    drop((first_slot, second_slot, third_slot));
+    check_waiting(&mut third);
+    drop(first_slot);
+    check_waiting(&mut third);
+    drop(before_pin);
+    let notice = Arc::new(ReadyNotice::default());
+    let waker = Waker::from(Arc::clone(&notice));
+    let mut pending = std::pin::pin!(third.start());
+    assert!(
+        pending
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    drop(during_pin);
+    assert!(
+        notice.0.load(Ordering::Relaxed),
+        "the drain wakes the waiting scan"
+    );
+    let third_slot = ready_slot(pending);
+    drop((second_slot, third_slot));
 }

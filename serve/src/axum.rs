@@ -282,7 +282,7 @@ impl SurfaceState {
                 command,
                 answer,
                 response_sent,
-                _foreground: self.stream.as_ref().and_then(|_| self.history.foreground()),
+                _foreground: self.stream.as_ref().map(|_| self.history.foreground()),
             },
             dark,
         );

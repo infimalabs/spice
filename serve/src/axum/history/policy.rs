@@ -39,9 +39,8 @@ const CONTENDED: usize = 2;
 #[derive(Debug)]
 pub(super) struct Adaptive {
     epoch: u64,
-    foreground: usize,
+    foreground: Option<usize>,
     sequence: u64,
-    decided: u64,
     tracker: Tracker<u64>,
 }
 
@@ -49,35 +48,20 @@ impl Adaptive {
     pub(super) const fn new(epoch: u64) -> Self {
         Self {
             epoch,
-            foreground: 0,
-            sequence: 1,
-            decided: 0,
+            foreground: None,
+            sequence: 0,
             tracker: Tracker::new(epoch),
         }
     }
 
-    pub(super) fn enter(&mut self) -> u64 {
-        self.foreground += 1;
-        self.sequence += 1;
-        self.epoch
-    }
-
-    pub(super) fn leave(&mut self, epoch: u64) -> bool {
-        if self.epoch != epoch {
-            return false;
-        }
-        self.foreground -= 1;
-        self.sequence += 1;
-        true
-    }
-
-    pub(super) fn target(&mut self, current: HistoryWidth) -> HistoryWidth {
-        if self.decided == self.sequence {
+    pub(super) fn target(&mut self, current: HistoryWidth, foreground: usize) -> HistoryWidth {
+        if self.foreground == Some(foreground) {
             return current;
         }
-        self.decided = self.sequence;
+        self.foreground = Some(foreground);
+        self.sequence += 1;
         let (target, criterion) = if current == HistoryWidth::MIN
-            || (current != HistoryWidth::MAX && self.foreground < CONTENDED)
+            || (current != HistoryWidth::MAX && foreground < CONTENDED)
         {
             (HistoryWidth::MAX, Criterion::AtMost(0))
         } else {
@@ -88,7 +72,7 @@ impl Adaptive {
             Sample {
                 scope: &self.epoch,
                 sequence: self.sequence,
-                evidence: Evidence::Exact(self.foreground),
+                evidence: Evidence::Exact(foreground),
             },
             Transition::<_, _, ()> {
                 target,
