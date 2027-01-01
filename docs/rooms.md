@@ -246,8 +246,8 @@ owns each rule summarized here.
 
   `task done --validation "..."` records one participant's arrival. The final
   arrival submits the exact filed direct Plans and Designs. A root waits for
-  the operator. An accepted nested Design's final holder releases its filed
-  outputs in the same write that records the arrival. Free, lapse, and target
+  its recorded approval route. An accepted nested Design's final holder releases
+  its filed outputs in the same write that records the arrival. Free, lapse, and target
   edits never submit or decide. A full round left without a holder resets its
   arrivals but keeps charges, discussion, and Drafts.
 
@@ -288,7 +288,7 @@ owns each rule summarized here.
   The work settles by the fact that completes it: a completing `task done`,
   operator closure or deletion, a conclusion, or the clean final review of a
   flow that ends in review, which the review fact records as its completed
-  status. Until then the Design gathers input, awaits the operator's decision,
+  status. Until then the Design gathers input, awaits a proposal decision,
   or waits on its released work, deferred work included, whatever charges
   arrive meanwhile.
 
@@ -312,8 +312,9 @@ owns each rule summarized here.
      An operator-created Design belongs to its creating operator. A team
      Design goes to an independent team peer at normal task intake, without
      a room message, claim, or round change. A contributing lane can decide
-     only when no independent peer can take it. The operator can explicitly
-     take over a team decision; it never becomes their assigned work.
+     only when no independent peer can take it. Task intake names the admitted
+     route and includes the exact proposal basis for `task decide`. The operator
+     can explicitly take over a team decision; it never becomes their assigned work.
      Acceptance releases outputs; rejection closes them. Return reopens
      research while the charges steep the Design.
   4. **Waiting on selected work**: the accepted work runs in the Design's

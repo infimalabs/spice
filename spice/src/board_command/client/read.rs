@@ -628,6 +628,21 @@ pub(in crate::board_command) fn task_show_bounded(
     lines.push(format!("environment {environment_state}"));
     if options.full {
         push_full_statement(&mut lines, statement);
+        if let Some(pass) = task
+            .design_proposal
+            .as_ref()
+            .filter(|_| task.design_cycle.pass.is_some())
+        {
+            lines.push(format!("proposal statement {}", pass.statement));
+            lines.extend(pass.outputs.iter().map(|output| {
+                format!(
+                    "offered {} · statement {} · workflow {}",
+                    stamp_name(board, &output.task),
+                    output.statement,
+                    output.workflow
+                )
+            }));
+        }
     } else {
         lines.push(crate::board_command::collapsed_description(
             &statement.handle,

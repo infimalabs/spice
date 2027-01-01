@@ -47,6 +47,7 @@ fn the_operator_queue_decides_yours_before_any_other_standing() {
     let mut deferred = task(11, "/vocab/open");
     deferred.workflow.body.deferral = deferral();
     let mut claimed_deciding = design(12, "/vocab/design");
+    claimed_deciding.design_decision_duty = Some(wire::rooms::ProposalDuty::Owner);
     claimed_deciding.claims = vec![retained(claim(&claimed_deciding, ClaimDisposition::Active))];
     let mut deferred_deciding = design(13, "/vocab/design");
     deferred_deciding.workflow.body.deferral = deferral();
@@ -179,8 +180,8 @@ fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
             }),
             design(DesignPhase::Steeped),
             design(DesignPhase::Researched),
-            design(DesignPhase::Decided),
-            design(DesignPhase::Decided),
+            design(DesignPhase::Researched),
+            design(DesignPhase::Researched),
             Some(WorkPhase::Execution("todo")),
             design(DesignPhase::Decided),
             design(DesignPhase::Concluded),
@@ -188,8 +189,7 @@ fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
             None,
             Some(WorkPhase::Execution("done")),
         ],
-        "a steeped maturity flag never lifts a gathering Design; a pass awaiting decision after accepted work, \
-         settled or still on the board, reads decided"
+        "a submitted pass awaits a decision even after earlier work has been accepted"
     );
 }
 
@@ -239,12 +239,24 @@ fn a_track_marks_exactly_its_current_step_and_lineage_reads_apart_from_prerequis
             .map(|label| ((*label).to_owned(), *label == current))
             .collect::<Vec<_>>()
     };
-    let design_track = ["input", "steeped", "researched", "decided", "concluded"];
+    let design_track = [
+        "input",
+        "steeped",
+        "awaiting decision",
+        "decided",
+        "concluded",
+    ];
 
     assert_eq!(
         track(0),
         steps(
-            &["input 1/2", "steeped", "researched", "decided", "concluded"],
+            &[
+                "input 1/2",
+                "steeped",
+                "awaiting decision",
+                "decided",
+                "concluded"
+            ],
             "input 1/2"
         ),
         "only the current input step carries its answered count"

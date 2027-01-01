@@ -1,5 +1,5 @@
-//! A Design's recorded decisions and the operator's decision surface for its
-//! completed pass, read from the Design's controlled work. Resolutions,
+//! A Design's recorded decisions and the decision surface for its
+//! completed pass, read from the resident's exact offer. Resolutions,
 //! conclusions, collapses, and returns are previewed before one atomic
 //! `task decide`.
 
@@ -9,7 +9,9 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use wire::intent::{BoardTask, TextAnswer};
-use wire::rooms::{DecisionOutcome, OutputVerdict, PreparationDecision};
+use wire::rooms::{
+    DecisionOutcome, OutputRevision, OutputVerdict, PreparationDecision, ProposalDuty,
+};
 use wire::{CommandKind, Seq, SequenceCode, TaskStamp};
 use yew::prelude::*;
 
@@ -54,6 +56,7 @@ pub(in crate::browser) fn render_pending_decision(
             .is_some_and(|standing| standing.is_open())
     })?;
     let pass = controller.design_cycle.pass?;
+    let proposal = controller.design_proposal.as_ref()?;
     let context = Context {
         runtime,
         controls,
@@ -65,23 +68,10 @@ pub(in crate::browser) fn render_pending_decision(
         tasks: &board.tasks,
         controller,
     };
-    let offered = controller.design_proposal.as_ref().map_or_else(
-        || {
-            crate::preparation_decision::offered_outputs(design, &board.tasks)
-                .map(|task| task.statement.body.born.clone())
-                .collect::<Vec<_>>()
-        },
-        |pass| {
-            pass.outputs
-                .iter()
-                .map(|revision| revision.task.clone())
-                .collect()
-        },
-    );
-    Some(if offered.is_empty() {
+    Some(if proposal.outputs.is_empty() {
         conclusion::render(&context, detail)
     } else {
-        work::render(&context, &offered, detail)
+        work::render(&context, &proposal.outputs, detail)
     })
 }
 
@@ -130,9 +120,40 @@ impl<'a> Context<'a> {
         current_task(self.runtime, stamp)
     }
 
+    fn duty(&self) -> Option<ProposalDuty> {
+        self.controller.design_decision_duty
+    }
+
     fn interactive(&self) -> bool {
         self.runtime.principal().is_principal()
             && self.runtime.offers(CommandKind::PreparationDecide)
+            && self.duty().is_some_and(ProposalDuty::can_decide)
+    }
+
+    fn heading(&self) -> &'static str {
+        if self
+            .duty()
+            .is_some_and(|duty| duty.can_decide() && !duty.takeover())
+        {
+            "Proposal decision"
+        } else {
+            "Awaiting decision"
+        }
+    }
+
+    fn approval_note(&self) -> Html {
+        html! { <p class="work-decision-summary">
+            {self.duty().map_or("Decision authority is unavailable.", ProposalDuty::explanation)}
+        </p> }
+    }
+
+    fn action_label<'b>(&self, verb: impl Into<Cow<'b, str>>) -> Cow<'b, str> {
+        let verb = verb.into();
+        if self.duty().is_some_and(ProposalDuty::takeover) {
+            format!("Take over — {verb}").into()
+        } else {
+            verb
+        }
     }
 
     /// The Design room's head as this page has folded it.
@@ -170,6 +191,14 @@ fn with_items<R>(context: &Context<'_>, read: impl FnOnce(&wire::rooms::DesignIt
 /// The exact term-net evidence the pass gate used, rendered before the
 /// operator decides the completed pass.
 fn render_term_nets(context: &Context<'_>) -> Html {
+    if context
+        .controller
+        .design_proposal
+        .as_ref()
+        .is_some_and(|pass| pass.statement != context.controller.statement.position)
+    {
+        return Html::default();
+    }
     let statement = &context.controller.statement.body;
     let (nets, standings) = with_items(context, |items| {
         (

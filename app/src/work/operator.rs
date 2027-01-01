@@ -70,7 +70,7 @@ impl<'a> OperatorWaits<'a> {
                     .get_or_insert_with(|| OperatorWait::new(index))
                     .environment = true;
             }
-            if task.availability() == WorkAvailability::Selection {
+            if task.availability() == WorkAvailability::Selection && task.owns_proposal_decision() {
                 waits[index]
                     .get_or_insert_with(|| OperatorWait::new(index))
                     .wall = Some(DependencyWall::Selection(&task.row().statement.body.born));

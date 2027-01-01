@@ -501,14 +501,15 @@ pub(in crate::browser) fn task_tone(
         WorkAvailability::Blocked => "Blocked",
         WorkAvailability::Waiting => "Waiting",
         WorkAvailability::Passive => "Passive",
-        WorkAvailability::Selection => {
+        WorkAvailability::Selection if task.owns_proposal_decision() => {
             return Some(TaskTone {
                 availability: availability.key(),
                 disposition: None,
                 mark: Some(WorkMark::Decision.key()),
-                label: "Awaiting decision",
+                label: "Proposal decision",
             });
         }
+        WorkAvailability::Selection => "Awaiting decision",
         WorkAvailability::Held => "Held",
         WorkAvailability::Deferred => "Deferred",
         WorkAvailability::Draft => "Draft",

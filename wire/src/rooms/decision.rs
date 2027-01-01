@@ -71,12 +71,55 @@ pub enum ProposalDuty {
     LastResort,
     /// Decide explicitly as operator recovery.
     Takeover,
+    /// Takeover is available, and no independent team peer can act.
+    TakeoverWithoutPeer,
     /// Only the named owner may decide.
     AwaitingOwner,
     /// A team peer has priority.
     AwaitingPeer,
     /// No member can take the duty.
     NeedsOperator,
+}
+
+impl ProposalDuty {
+    /// Whether the decision requires explicitly taking over.
+    #[must_use]
+    pub const fn takeover(self) -> bool {
+        matches!(self, Self::Takeover | Self::TakeoverWithoutPeer)
+    }
+
+    /// Whether this actor can use the proposal decision controls.
+    #[must_use]
+    pub const fn can_decide(self) -> bool {
+        matches!(self, Self::Owner | Self::Peer | Self::LastResort) || self.takeover()
+    }
+
+    /// Whether this route can also finish an outputless root Design.
+    #[must_use]
+    pub const fn can_finish(self) -> bool {
+        matches!(self, Self::Owner) || self.takeover()
+    }
+
+    /// Actor-relative explanation shared by task detail and task intake.
+    #[must_use]
+    pub const fn explanation(self) -> &'static str {
+        match self {
+            Self::Owner => "You decide as the recorded owner.",
+            Self::Peer => "You decide as an independent team peer.",
+            Self::LastResort => {
+                "No independent team peer can act. You may decide your own proposal as a last resort."
+            }
+            Self::Takeover => "You can explicitly take over; this decision is not owed by you.",
+            Self::TakeoverWithoutPeer => {
+                "No independent team peer can act. You can explicitly take over; this decision is not owed by you."
+            }
+            Self::AwaitingOwner => "Only the recorded owner can decide this proposal.",
+            Self::AwaitingPeer => "An independent team peer has priority.",
+            Self::NeedsOperator => {
+                "You cannot decide this proposal. An operator can explicitly take over."
+            }
+        }
+    }
 }
 
 /// How the resident exercised a frozen public decision's authority.

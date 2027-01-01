@@ -40,6 +40,12 @@ fn only_execution_walls_enter_operator_waits() {
         Some("2026-09-24T06:00:00.000Z".parse().expect("deferral"));
     let mut behind_stale_deferred = task(11, "/topic/stale");
     behind_stale_deferred.statement.body.dependencies = vec![stamp(10)];
+    let mut owner = crate::work::tests::design(12, "/topic/design");
+    owner.design_decision_duty = Some(wire::rooms::ProposalDuty::Owner);
+    let mut team = crate::work::tests::design(13, "/topic/design");
+    team.design_decision_duty = Some(wire::rooms::ProposalDuty::Takeover);
+    let mut team_without_peer = crate::work::tests::design(14, "/topic/design");
+    team_without_peer.design_decision_duty = Some(wire::rooms::ProposalDuty::TakeoverWithoutPeer);
 
     let mut board = board(vec![
         claimed_design,
@@ -53,9 +59,12 @@ fn only_execution_walls_enter_operator_waits() {
         blocked_gate,
         stale_deferred,
         behind_stale_deferred,
+        owner,
+        team,
+        team_without_peer,
     ]);
     board.design_cycles.extend(
-        [stamp(1), stamp(2)].map(|task| (task, wire::rooms::DesignCycle::AwaitingDecision)),
+        [1, 2, 12, 13, 14].map(|task| (stamp(task), wire::rooms::DesignCycle::AwaitingDecision)),
     );
     board
         .blocked
@@ -63,7 +72,12 @@ fn only_execution_walls_enter_operator_waits() {
     let work = WorkProjection::from_board_and_lanes(&board, None);
     let operator_waits = OperatorWaits::new(&work);
 
-    assert_eq!(waiting(&operator_waits), [2, 5, 8, 9]);
+    assert_eq!(waiting(&operator_waits), [2, 5, 8, 9, 11]);
+    let holders = work.holders();
+    assert_eq!(holders[11].group(), crate::work::HolderGroup::Yours);
+    for holder in &holders[12..] {
+        assert_eq!(holder.group(), crate::work::HolderGroup::Waiting);
+    }
     let waits = operator_waits.waits();
     assert!(waits[0].environment());
     assert_eq!(

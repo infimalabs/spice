@@ -125,10 +125,14 @@ fn duty(
             }
         }
         ProposalApproval::Team { team, authors } => {
-            if operator {
-                return ProposalDuty::Takeover;
-            }
             let has_peer = independent(residency, *team, authors).any(|row| !held(row.lane));
+            if operator {
+                return if has_peer {
+                    ProposalDuty::Takeover
+                } else {
+                    ProposalDuty::TakeoverWithoutPeer
+                };
+            }
             if let Actor::Lane(lane) = actor
                 && residency.lanes.iter().any(|row| {
                     row.lane == *lane
@@ -165,7 +169,7 @@ fn route(
         (ProposalDuty::Owner, false) => Some(Route::Owner),
         (ProposalDuty::Peer, false) => Some(Route::Peer),
         (ProposalDuty::LastResort, false) => Some(Route::LastResort),
-        (ProposalDuty::Takeover, true) => Some(Route::OperatorTakeover),
+        (duty, true) if duty.takeover() => Some(Route::OperatorTakeover),
         _ => None,
     }
 }
@@ -221,17 +225,20 @@ fn pending(snapshot: &bus::TaskSnapshot) -> impl Iterator<Item = (&TaskHead, Seq
 }
 
 pub(in crate::board_command) fn next_duty(
+    bus: &Bus,
     snapshot: &bus::TaskSnapshot,
     actor: &Actor,
-) -> Option<NextWorkState> {
-    let residency = snapshot.residency()?.body();
-    pending(snapshot)
+) -> Result<Option<NextWorkState>, Outcome<CommandAnswer>> {
+    let Some(residency) = snapshot.residency() else {
+        return Ok(None);
+    };
+    let Some((_, pass, statement, proposal, duty)) = pending(snapshot)
         .filter_map(|(statement, pass, proposal)| {
             let kind = duty(
                 proposal.approval.as_ref()?,
                 actor,
                 false,
-                residency,
+                residency.body(),
                 |lane| snapshot.facts().lane_held(lane),
             );
             let rank = match kind {
@@ -242,14 +249,39 @@ pub(in crate::board_command) fn next_duty(
             Some((rank, pass, statement, proposal, kind))
         })
         .min_by_key(|(last_resort, pass, ..)| (*last_resort, *pass))
-        .map(
-            |(_, pass, statement, proposal, duty)| NextWorkState::DesignDecision {
-                task: statement.handle(wire::Phase::Design),
-                pass,
-                proposal: proposal.clone(),
-                duty,
-            },
-        )
+    else {
+        return Ok(None);
+    };
+    let controller = statement.born.clone();
+    let (room, decision) = bus
+        .read(move |read| {
+            let room = read.room_publication_head(&controller)?;
+            // Begin at this pass's fact code. The command still witnesses absence in its write.
+            for code in pass.get()..=u64::MAX {
+                let decision = wire::rooms::DecisionRef {
+                    controller: controller.clone(),
+                    decision: wire::SequenceCode::new(code),
+                };
+                if read
+                    .proposal_head(&ProposalRef::Decision { decision })?
+                    .is_none()
+                {
+                    return Ok((room, wire::SequenceCode::new(code)));
+                }
+            }
+            Err(GuardError::Invalid(
+                "no free proposal decision identity".to_owned(),
+            ))
+        })
+        .map_err(|error| store_fault("preparation::decision-unreadable", error.to_string()))?;
+    Ok(Some(NextWorkState::DesignDecision {
+        task: statement.handle(wire::Phase::Design),
+        pass,
+        proposal: proposal.clone(),
+        room,
+        decision,
+        duty,
+    }))
 }
 
 /// All vacant independent candidates when no occupied independent peer can

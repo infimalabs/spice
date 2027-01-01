@@ -67,10 +67,11 @@ pub(in crate::board_command) fn read_next_work_with_resources(
         environment = resources.observe(environment, &entries)?;
     }
     let now = current_instant()?;
-    let decision = held
-        .is_none()
-        .then(|| preparation::approval::next_duty(observed, &principal))
-        .flatten();
+    let decision = if held.is_none() {
+        preparation::approval::next_duty(bus, observed, &principal)?
+    } else {
+        None
+    };
     let design_request = if held.is_none() && decision.is_none() {
         project_design_request(bus, observed, &entries, residency.body(), &principal)?
     } else {

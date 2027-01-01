@@ -10,25 +10,37 @@ pub(super) fn render(context: &Context<'_>, detail: Html) -> Html {
     let draft = composer.draft(design, pass).unwrap_or(&empty);
     let waiting = draft.is_pending() || matches!(draft.notice(), Some(DraftNotice::Recorded(_)));
     let locked = composer.is_pending() || waiting || !context.interactive();
-    let can_finish = context.controller.nested_acceptance.is_none();
+    let revised = context
+        .controller
+        .design_proposal
+        .as_ref()
+        .is_some_and(|pass| pass.statement != context.controller.statement.position);
+    let can_finish = !revised
+        && context.controller.nested_acceptance.is_none()
+        && context.duty().is_some_and(ProposalDuty::can_finish);
     let fact = SequenceCode::new(pass.get()).to_string();
     html! {
         <section
             class="work-decision work-conclusion"
             data-pass={fact.clone()}
-            aria-label="Pass decision"
+            aria-label={context.heading()}
         >
             <header class="work-decision-heading">
-                <strong>{"Pass "}<code>{fact.clone()}</code></strong>
+                <strong>{context.heading()}{" · Pass "}<code>{fact.clone()}</code></strong>
                 <span data-decision-tally="">{if can_finish { "no offered output · finish or return" } else { "no offered output · return" }}</span>
             </header>
+            {context.approval_note()}
             {render_term_nets(context)}
             {render_final_word(context, true)}
             <p class="work-decision-summary">
-                {if can_finish {
+                {if revised {
+                    "The submitted statement changed. Return this pass to research to submit its new revision."
+                } else if can_finish {
                     "Finishing records the outcome, withdraws remaining Drafts, and leaves released work and history intact."
-                } else {
+                } else if context.controller.nested_acceptance.is_some() {
                     "Return this pass to research. The final holder finishes an accepted nested Design."
+                } else {
+                    "This pass offers no output."
                 }}
             </p>
             <div class="work-conclusion-evidence">
@@ -79,7 +91,7 @@ fn render_actions(
                 onclick={send(Choice::Return)}
                 disabled={locked || !reasoned}
             >
-                {"Return to the room"}
+                {context.action_label("Return to the room").into_owned()}
             </button>
             if can_finish {
                 <button
@@ -87,13 +99,13 @@ fn render_actions(
                     class="app-compact-control work-decision-verdict"
                     onclick={send(Choice::Finish(DesignOutcome::Delivered))}
                     disabled={locked}
-                >{"Finish: delivered"}</button>
+                >{context.action_label("Finish: delivered").into_owned()}</button>
                 <button
                     type="button"
                     class="app-compact-control work-decision-verdict"
                     onclick={send(Choice::Finish(DesignOutcome::Failed))}
                     disabled={locked}
-                >{"Finish: premise failed"}</button>
+                >{context.action_label("Finish: premise failed").into_owned()}</button>
             }
         </div>
     }

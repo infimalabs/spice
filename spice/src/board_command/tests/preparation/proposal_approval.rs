@@ -82,6 +82,10 @@ fn seat_peer_during_last_resort_decision(
             row.disposition = "vacant".to_owned();
         }
     });
+    assert_eq!(
+        at(&board(bus, epoch, Actor::TEST_PRINCIPAL), design).design_decision_duty,
+        Some(ProposalDuty::Takeover)
+    );
     let count = fact_count(bus);
     assert!(
         matches!(bus.commit(write).unwrap(), CommitOutcome::Refused(refusal)
@@ -216,6 +220,10 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
         })
     ));
     assert_eq!(
+        at(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &design).design_decision_duty,
+        Some(ProposalDuty::TakeoverWithoutPeer)
+    );
+    assert_eq!(
         refusal_reason(&return_pass(&bus, epoch, &design, peer.clone(), false)),
         "preparation::decision-not-authorized"
     );
@@ -239,6 +247,9 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
     let Some(NextWorkState::DesignDecision {
         task,
         pass,
+        proposal,
+        room,
+        decision: decision_code,
         duty: ProposalDuty::Peer,
         ..
     }) = next_board(&bus, epoch, peer.clone()).next
@@ -270,7 +281,14 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
         "preparation::decision-not-authorized",
         "reseating a contributing lane does not make it independent",
     );
-    let (accepted, rejected) = resolve_peer_outputs(&bus, epoch, peer.clone(), &design);
+    let (accepted, rejected) = resolve_peer_outputs(
+        &bus,
+        epoch,
+        peer.clone(),
+        &design,
+        decision_code.get(),
+        (pass, proposal, room),
+    );
     let view = board(&bus, epoch, peer.clone());
     let design_row = at(&view, &design);
     assert_eq!(design_row.completion, before);
@@ -303,8 +321,19 @@ fn resolve_peer_outputs(
     epoch: CanonicalUuid,
     peer: Actor,
     design: &TaskHandle,
+    code: u64,
+    (pass, proposal, room): (Seq, wire::rooms::SubmittedPass, Option<Seq>),
 ) -> (wire::TaskStamp, wire::TaskStamp) {
-    let source = read_pass(bus, epoch, design);
+    let source = (
+        RoomSource::Journal {
+            fact: wire::SequenceCode::new(pass.get()),
+        },
+        DecisionBasis {
+            statement: proposal.statement,
+            room,
+            outputs: proposal.outputs,
+        },
+    );
     let outputs = source
         .1
         .outputs
@@ -323,7 +352,7 @@ fn resolve_peer_outputs(
         epoch,
         (peer, false),
         design,
-        1,
+        code,
         source,
         DecisionOutcome::Resolved {
             outputs,

@@ -23,8 +23,8 @@ pub enum DesignPhase {
     /// The charges steep the current statement; a lane may claim it for a
     /// research pass.
     Steeped,
-    /// A completed research pass waits on the operator and no output was
-    /// ever accepted.
+    /// A submitted proposal is awaiting a decision.
+    /// Separate from research and from waiting on selected work.
     Researched,
     /// An output was accepted: its work runs or settled, or a conclusion
     /// waits on the operator.
@@ -49,7 +49,7 @@ impl fmt::Display for WorkPhase<'_> {
                 questions,
             }) => write!(formatter, "input {answered}/{questions}"),
             Self::Design(DesignPhase::Steeped) => formatter.write_str("steeped"),
-            Self::Design(DesignPhase::Researched) => formatter.write_str("researched"),
+            Self::Design(DesignPhase::Researched) => formatter.write_str("awaiting decision"),
             Self::Design(DesignPhase::Decided) => formatter.write_str("decided"),
             Self::Design(DesignPhase::Concluded) => formatter.write_str("concluded"),
             Self::Execution(phase) => formatter.write_str(phase),
@@ -74,8 +74,7 @@ pub enum WorkHolder<'a> {
     Working(&'a Actor),
     /// Anyone could pick it up or contribute.
     Ready,
-    /// It stands still behind these unsettled prerequisites; empty when only
-    /// a resource pool holds it.
+    /// It awaits prerequisites, a resource, or another actor's decision.
     WaitsOn(Vec<&'a TaskStamp>),
     /// It is set aside until this instant, or until woken when the instant
     /// is the indefinite horizon.
@@ -213,6 +212,10 @@ impl<'a> WorkTask<'a> {
             || lane.is_some_and(names)
     }
 
+    pub(crate) fn owns_proposal_decision(&self) -> bool {
+        self.row.design_decision_duty == Some(wire::rooms::ProposalDuty::Owner)
+    }
+
     fn holder(&self, operator: bool) -> WorkHolder<'a> {
         match self.availability {
             WorkAvailability::Terminal => WorkHolder::Settled(
@@ -222,7 +225,7 @@ impl<'a> WorkTask<'a> {
             ),
             WorkAvailability::Draft => WorkHolder::Draft,
             _ if operator => WorkHolder::Yours,
-            WorkAvailability::Selection | WorkAvailability::Held => WorkHolder::Yours,
+            WorkAvailability::Held => WorkHolder::Yours,
             WorkAvailability::Deferred => WorkHolder::Deferred(
                 self.row
                     .workflow
@@ -231,7 +234,13 @@ impl<'a> WorkTask<'a> {
                     .as_ref()
                     .expect("deferred work carries its deferral"),
             ),
-            _ if self.awaiting_selection => WorkHolder::Yours,
+            _ if self.awaiting_selection => {
+                if self.owns_proposal_decision() {
+                    WorkHolder::Yours
+                } else {
+                    WorkHolder::WaitsOn(Vec::new())
+                }
+            }
             WorkAvailability::InFlight => WorkHolder::Working(
                 self.working_claimant()
                     .expect("in-flight work carries its active claim"),
@@ -240,13 +249,15 @@ impl<'a> WorkTask<'a> {
             | WorkAvailability::Review
             | WorkAvailability::Stale
             | WorkAvailability::Passive => WorkHolder::Ready,
-            WorkAvailability::Waiting | WorkAvailability::Blocked => WorkHolder::WaitsOn(
-                self.dependencies
-                    .iter()
-                    .filter(|dependency| !dependency.satisfied())
-                    .map(super::WorkDependency::born)
-                    .collect(),
-            ),
+            WorkAvailability::Selection | WorkAvailability::Waiting | WorkAvailability::Blocked => {
+                WorkHolder::WaitsOn(
+                    self.dependencies
+                        .iter()
+                        .filter(|dependency| !dependency.satisfied())
+                        .map(super::WorkDependency::born)
+                        .collect(),
+                )
+            }
         }
     }
 }
@@ -441,6 +452,9 @@ pub(super) fn phase<'a>(
                     .any(|&output| board.tasks[output].workflow.body.status.is_pending())
             }))
         });
+    if cycle == DesignCycle::AwaitingDecision {
+        return Some(WorkPhase::Design(DesignPhase::Researched));
+    }
     // Released outputs and settled released work exist only once a decision
     // accepted an output; from then on the Design stays decided.
     if !released.is_empty()

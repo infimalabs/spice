@@ -20,6 +20,50 @@ fn decode_decision(text: &str) -> Result<PreparationDecision, Outcome<CommandAns
     })
 }
 
+/// Present the resident's exact proposal on the existing, non-claiming intake.
+pub(super) fn decision_duty_reply(
+    cursor: wire::Seq,
+    task: &TaskHandle,
+    pass: wire::Seq,
+    proposal: &wire::rooms::SubmittedPass,
+    room: Option<wire::Seq>,
+    decision: wire::SequenceCode,
+    duty: wire::rooms::ProposalDuty,
+) -> Outcome<CommandAnswer> {
+    let source = wire::SequenceCode::new(pass.get());
+    let mut template = serde_json::json!({
+        "decision": {"controller": task.born().expect("projected Design handle"), "decision": decision},
+        "source": {"kind": "journal", "fact": source},
+        "basis": {"statement": proposal.statement, "room": room, "outputs": proposal.outputs},
+        "outcome": {"kind": "returned", "reason": "<replace with feedback>"},
+    });
+    let flag = if duty.takeover() { " --takeover" } else { "" };
+    let mut guidance =
+        format!("Return with specific feedback:\nspice task decide{flag} '{template}'");
+    if !proposal.outputs.is_empty() {
+        template["outcome"] = serde_json::json!({
+            "kind": "resolved",
+            "outputs": proposal.outputs.iter().map(|revision| serde_json::json!({
+                "output": revision.task,
+                "verdict": "<accepted or rejected>",
+            })).collect::<Vec<_>>(),
+        });
+        guidance.push_str(&format!(
+            "\nOr set a verdict for each output:\nspice task decide{flag} '{template}'",
+        ));
+    }
+    Outcome::Reply(Reply {
+        position: ReplyPosition::Snapshot(cursor),
+        body: CommandAnswer::Text(TextAnswer {
+            text: format!(
+                "Proposal decision: {task}, exact pass {source}. {}\n\
+                 No claim changed.\n{guidance}",
+                duty.explanation()
+            ),
+        }),
+    })
+}
+
 /// Submit a decision for the authenticated actor, witnessing the exact heads
 /// its basis names so a later edit refuses it as stale.
 pub(super) fn client_preparation_decide(
@@ -51,7 +95,7 @@ pub(super) fn client_preparation_decide(
         let revised_return = matches!(
             decision.outcome,
             wire::rooms::DecisionOutcome::Returned { .. }
-        ) && controller.design_proposal.is_some();
+        );
         for revision in decision.basis.outputs.iter().filter(|_| !revised_return) {
             expected.push(Witness::Task {
                 task: revision.task.clone(),

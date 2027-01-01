@@ -797,10 +797,10 @@ fn principal_owners_read_as_their_short_name_alone() {
 
 #[test]
 fn a_tab_marks_only_its_partitions_most_actionable_state() {
-    let counts = |blocked, held, selection, pass_ready, deferred| WorkCounts {
+    let counts = |blocked, held, decisions_owed, pass_ready, deferred| WorkCounts {
         blocked,
         held,
-        selection,
+        decisions_owed,
         pass_ready,
         deferred,
         ..WorkCounts::default()
@@ -835,7 +835,11 @@ fn topic_marks(
         by_topic
             .entry(projection.task_topic(task).unwrap_or("unplaced").to_owned())
             .or_default()
-            .record(task.availability, task.pass_ready);
+            .record(
+                task.availability,
+                task.pass_ready,
+                task.owns_proposal_decision(),
+            );
     }
     by_topic
         .into_iter()
@@ -864,12 +868,15 @@ fn each_partition_marks_exactly_its_own_operator_transitions() {
         EnvironmentRequirement::journal_schema(2).expect("fixture requirement"),
     );
     let blocked = task(8, "/delta/wall");
-    let selection = design(9, "/alpha/design");
+    let mut selection = design(9, "/alpha/design");
+    selection.design_decision_duty = Some(wire::rooms::ProposalDuty::Owner);
     let ungrouped = design(10, "/beta/design");
     let decided = design(11, "/gamma/design");
     let proposing = design(12, "/alpha/design");
     let mut claimed = design(13, "/epsilon/design");
     claimed.claims = vec![retained(claim(&claimed, ClaimDisposition::Active))];
+    let mut team_selection = design(14, "/alpha/design");
+    team_selection.design_decision_duty = Some(wire::rooms::ProposalDuty::TakeoverWithoutPeer);
     let mut board = board(vec![
         in_flight,
         stale,
@@ -884,12 +891,13 @@ fn each_partition_marks_exactly_its_own_operator_transitions() {
         decided,
         proposing,
         claimed,
+        team_selection,
     ]);
     board.workflow_waiting.insert(stamp(5));
     board.blocked.insert(stamp(8));
     board
         .design_cycles
-        .insert(stamp(9), wire::rooms::DesignCycle::AwaitingDecision);
+        .extend([9, 14].map(|task| (stamp(task), wire::rooms::DesignCycle::AwaitingDecision)));
     for ready in [10, 11, 12, 13] {
         board
             .design_cycles
@@ -946,8 +954,7 @@ fn each_partition_marks_exactly_its_own_operator_transitions() {
     assert_eq!(
         rail,
         [stamp(7), stamp(8), stamp(9)],
-        "the rail lists exactly the held, blocked, and selection work the blocked and \
-         decision marks count, and never the deferral or a Design ready for a pass"
+        "the rail and tab count include only the owner's proposal, not optional team takeover"
     );
 }
 
