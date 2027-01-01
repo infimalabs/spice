@@ -348,6 +348,26 @@ pub(super) fn decide_read(
     (source, basis): (RoomSource, DecisionBasis),
     outcome: DecisionOutcome,
 ) -> Outcome<CommandAnswer> {
+    decide_as(
+        bus,
+        epoch,
+        (Actor::TEST_PRINCIPAL, false),
+        controller,
+        sequence,
+        (source, basis),
+        outcome,
+    )
+}
+
+fn decide_as(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    (actor, takeover): (Actor, bool),
+    controller: &TaskHandle,
+    sequence: u64,
+    (source, basis): (RoomSource, DecisionBasis),
+    outcome: DecisionOutcome,
+) -> Outcome<CommandAnswer> {
     let born = controller.born().expect("controller stamp");
     let decision = DecisionRef {
         controller: born.clone(),
@@ -389,7 +409,7 @@ pub(super) fn decide_read(
     issue(
         bus,
         epoch,
-        Actor::TEST_PRINCIPAL,
+        actor,
         CommandKind::PreparationDecide,
         expected,
         &PreparationDecide {
@@ -399,6 +419,7 @@ pub(super) fn decide_read(
                 basis,
                 outcome,
             },
+            takeover,
         },
     )
 }
@@ -619,6 +640,7 @@ mod linked_acceptance;
 mod nested;
 mod ordinary_output;
 mod pass;
+mod proposal_approval;
 mod returned;
 mod selected_plan;
 mod selection;

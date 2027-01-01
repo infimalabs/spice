@@ -361,6 +361,7 @@ impl DecisionDraft {
                     basis,
                     outcome,
                 },
+                takeover: false,
             },
             expected,
         })

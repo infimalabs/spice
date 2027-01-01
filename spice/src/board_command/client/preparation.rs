@@ -20,8 +20,8 @@ fn decode_decision(text: &str) -> Result<PreparationDecision, Outcome<CommandAns
     })
 }
 
-/// Submit the operator's decision, witnessing exactly the heads its basis
-/// read, so any edit since refuses it as stale.
+/// Submit a decision for the authenticated actor, witnessing the exact heads
+/// its basis names so a later edit refuses it as stale.
 pub(super) fn client_preparation_decide(
     repository: Host<'_>,
     contract: &Contract,
@@ -31,6 +31,7 @@ pub(super) fn client_preparation_decide(
         Ok(decision) => decision,
         Err(outcome) => return outcome,
     };
+    let takeover = matches.get_flag("takeover");
     let design = decision.decision.controller.clone();
     let mut tasks = vec![design.clone()];
     tasks.extend(decision.outcome.accepted_outputs().cloned());
@@ -68,7 +69,7 @@ pub(super) fn client_preparation_decide(
         Ok((
             CommandKind::PreparationDecide,
             expected,
-            PreparationDecide { decision },
+            PreparationDecide { decision, takeover },
         ))
     });
     with_cycle(repository, &design, outcome)

@@ -56,6 +56,43 @@ pub(super) fn require_contribution_receipt(write: &JournalWrite) -> Result<(), C
     Ok(())
 }
 
+pub(super) fn require_public_decision_receipt(write: &JournalWrite) -> Result<(), CommitError> {
+    let mut decisions = write.facts.iter().filter_map(|proposed| {
+        proposed
+            .fact
+            .read::<wire::rooms::PreparationDecided>()
+            .filter(|fact| fact.route.is_some())
+    });
+    let receipt = write
+        .receipt
+        .as_ref()
+        .filter(|receipt| receipt.command.kind == wire::CommandKind::PreparationDecide);
+    let decision = decisions.next();
+    if decision.is_none() && receipt.is_none() {
+        return Ok(());
+    }
+    let mismatch = || {
+        room_refusal(Refusal::Unsound(
+            "a root Design decision requires the command receipt for its exact proposal and route"
+                .to_owned(),
+        ))
+    };
+    let (Some(decision), Some(receipt)) = (decision, receipt) else {
+        return Err(mismatch());
+    };
+    let request =
+        serde_json::from_value::<wire::rooms::PreparationDecide>(receipt.command.body.clone())
+            .map_err(|_| mismatch())?;
+    if decisions.next().is_some()
+        || decision.decision != request.decision
+        || request.takeover
+            != (decision.route == Some(wire::rooms::ProposalDecisionRoute::OperatorTakeover))
+    {
+        return Err(mismatch());
+    }
+    Ok(())
+}
+
 /// Admit every room-authority consequence against stored authority before any
 /// head moves, so an unsound reference refuses the whole write.
 pub(super) fn admit_rooms(

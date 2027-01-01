@@ -1,4 +1,4 @@
-//! A lane may decide only the pass its final arrival just closed.
+//! Immediate final-holder decisions are available only to accepted nested Designs.
 
 use wire::{
     Actor, AnyFact, Phase, Seq,
@@ -10,6 +10,18 @@ use wire::{
 };
 
 use super::{Authority, Refusal, unsound};
+
+pub(super) fn admit_public_route(
+    actor: &Actor,
+    route: wire::rooms::ProposalDecisionRoute,
+) -> Result<(), Refusal> {
+    use wire::rooms::ProposalDecisionRoute as Route;
+    match (actor, route) {
+        (Actor::Principal(_), Route::Owner | Route::OperatorTakeover)
+        | (Actor::Lane(_), Route::Peer | Route::LastResort) => Ok(()),
+        _ => unsound("a root Design decision route must name the authenticated actor kind"),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Row<'a> {
@@ -31,11 +43,20 @@ impl Row<'_> {
 pub(crate) struct Recent<'a> {
     last: Option<Row<'a>>,
     prior: Option<Row<'a>>,
+    public_decision: Option<Row<'a>>,
 }
 
 impl<'a> Recent<'a> {
     pub(crate) fn observe(&mut self, row: Row<'a>) {
         self.prior = self.last.replace(row);
+        if row.fact.kind() == wire::FactKind::PreparationDecided
+            && row
+                .fact
+                .read::<PreparationDecided>()
+                .is_some_and(|fact| fact.route.is_some())
+        {
+            self.public_decision = Some(row);
+        }
     }
 
     pub(super) fn admit_decision(
@@ -86,6 +107,16 @@ impl<'a> Recent<'a> {
         row: Row<'_>,
         authorization: &ExecutionAuthorization,
     ) -> Result<(), Refusal> {
+        if self.public_decision.is_some_and(|source| {
+            row.cause == Some(source.seq)
+                && row.actor == source.actor
+                && source
+                    .fact
+                    .read::<PreparationDecided>()
+                    .is_some_and(|decided| decided.decision.decision == authorization.decision)
+        }) {
+            return Ok(());
+        }
         if self.last.is_some_and(|previous| {
             matches!(row.actor, Actor::Lane(_))
                 && row.directly_follows(previous)
@@ -96,7 +127,7 @@ impl<'a> Recent<'a> {
         }) {
             return Ok(());
         }
-        unsound("a lane authorization must immediately follow its own nested Design decision")
+        unsound("a lane authorization must belong to its own admitted Design decision")
     }
 }
 
@@ -147,7 +178,7 @@ pub(crate) fn require_consequence(row: Row<'_>, next: Option<Row<'_>>) -> Result
     let Some(decision) = row
         .fact
         .read::<PreparationDecided>()
-        .filter(|_| matches!(row.actor, Actor::Lane(_)))
+        .filter(|decided| decided.route.is_none() && matches!(row.actor, Actor::Lane(_)))
         .map(|fact| fact.decision)
     else {
         return Ok(());

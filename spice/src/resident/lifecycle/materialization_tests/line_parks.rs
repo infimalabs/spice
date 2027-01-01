@@ -648,6 +648,7 @@ fn target(reminder_only: bool) -> Target<'static> {
         pending_inbox: true,
         inbox_reminder_only: reminder_only,
         held_claim: Available::Ready,
+        design_decision: false,
         loose_worktree: false,
         drain_queue: Available::None,
         last_resort: false,

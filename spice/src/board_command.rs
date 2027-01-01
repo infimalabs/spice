@@ -190,6 +190,7 @@ use mutation::*;
 mod planning;
 use planning::*;
 mod preparation;
+pub(crate) use preparation::approval as design_approval;
 use preparation::*;
 mod progress;
 use progress::*;

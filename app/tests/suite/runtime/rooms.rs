@@ -163,6 +163,7 @@ fn decided(position: u64, decision: u64, outcome: DecisionOutcome) -> serde_json
                 },
                 outcome,
             },
+            route: None,
         },
     )
 }

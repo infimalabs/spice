@@ -138,6 +138,7 @@ fn retained_offers_outside_the_design_boundary_can_only_return() {
                 tasks[0].design_proposal = Some(wire::rooms::SubmittedPass {
                     statement: tasks[0].statement.position,
                     outputs: tasks[1..3].iter().map(super::revision).collect(),
+                    approval: None,
                 });
             }
             let mut draft = DecisionDraft::new(stamp(1), pass());
@@ -186,6 +187,7 @@ fn only_the_pinned_offer_enters_preview_when_a_draft_is_filed_late() {
     tasks[0].design_proposal = Some(wire::rooms::SubmittedPass {
         statement: tasks[0].statement.position,
         outputs: vec![pinned.clone()],
+        approval: None,
     });
     let mut draft = DecisionDraft::new(stamp(1), pass());
     draft.set_output_verdict(stamp(3), OutputVerdict::Accepted);

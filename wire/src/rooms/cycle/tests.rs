@@ -236,6 +236,7 @@ fn decided(sequence: u64, outcome: DecisionOutcome) -> AnyFact {
             },
             outcome,
         },
+        route: None,
     })
 }
 

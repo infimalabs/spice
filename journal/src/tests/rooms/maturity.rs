@@ -351,9 +351,9 @@ fn crossing_drops_run_only_item_keys_to_the_folded_shape() {
         .expect("store corrupt schema three row");
     journal
         .connection
-        .execute(
-            "UPDATE journal_schema SET version = 3 WHERE singleton = 1",
-            [],
+        .execute_batch(
+            "DROP TABLE normalized_design_proposals;
+             UPDATE journal_schema SET version = 3 WHERE singleton = 1;",
         )
         .expect("name schema three");
     journal

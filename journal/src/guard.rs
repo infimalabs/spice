@@ -713,7 +713,10 @@ impl JournalWrite {
             fact: wire::SequenceCode::new(u64::MAX),
         };
         let pending = self.fact(
-            wire::rooms::PreparationDecided { decision },
+            wire::rooms::PreparationDecided {
+                decision,
+                route: None,
+            },
             FactCause::Pending(pass),
         )?;
         self.facts[pending.index].bind_decision_source = true;

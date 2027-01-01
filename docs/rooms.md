@@ -308,11 +308,14 @@ owns each rule summarized here.
      readiness does not imply full question coverage. The final arrival
      completes the pass. Until the last holder leaves, another holder’s
      arrival, free, or lapse does not reset the pass’s research evidence.
-  3. **Awaiting decision**: the operator decides the completed pass from the
-     Design's controlled work with `task decide`. It releases accepted outputs
-     and closes rejected ones. With none offered the operator can finish or
-     return. After a return or rejection, the Design is ready again while its
-     charges steep it, and gathers input otherwise.
+  3. **Awaiting decision**: `task decide` resolves the exact completed pass.
+     An operator-created Design belongs to its creating operator. A team
+     Design goes to an independent team peer at normal task intake, without
+     a room message, claim, or round change. A contributing lane can decide
+     only when no independent peer can take it. The operator can explicitly
+     take over a team decision; it never becomes their assigned work.
+     Acceptance releases outputs; rejection closes them. Return reopens
+     research while the charges steep the Design.
   4. **Waiting on selected work**: the accepted work runs in the Design's
      lifecycle wait set. Once it settles, the next pass is ready while the
      Design's charges, including those recorded during the wait, steep it.
@@ -398,8 +401,8 @@ owns each rule summarized here.
   readies exactly as any Design does, from charges that steep it; a report is
   a prepared Plan, not input, so reports alone ready no pass.
   `spice task capture` names a gathering OOPS Design to open its pass at once.
-  The operator decides that pass like any other, Return included, and reports
-  arriving meanwhile wait for the next pass. Its intent and topic cannot be
+  The operator explicitly takes over that pass with `task decide --takeover`;
+  new reports wait for the next pass. Its intent and topic cannot be
   edited; its statement text can. The operator may collapse the Design; the
   next report then opens a new generation.
 

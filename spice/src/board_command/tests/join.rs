@@ -6,7 +6,7 @@ use wire::intent::TaskJoin;
 use wire::{Disposition, SeatAddress, TaskInviteBinding, TaskInviteControl};
 
 mod capture;
-mod invite;
+pub(super) mod invite;
 mod resource_join;
 
 fn target_of(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle) -> u32 {

@@ -376,7 +376,7 @@ impl Law {
         optional: &[WitnessKind::Workflow],
         authority: Authority::Connected,
     };
-    /// Exact operator disposition of one completed Design pass. Every decision
+    /// Exact disposition of one completed Design pass. Every decision
     /// witnesses its absent decision head, the Design's statement and room
     /// heads, and each offered output's statement and workflow heads;
     /// selection additionally witnesses claim absence and prior authorization
@@ -390,7 +390,7 @@ impl Law {
             WitnessKind::Room,
             WitnessKind::Authorization,
         ],
-        authority: Authority::Operator,
+        authority: Authority::Connected,
     };
     /// Pending, unclaimed output and its exact preparation task.
     pub const ADOPT: Self = Self {

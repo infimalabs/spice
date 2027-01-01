@@ -45,7 +45,7 @@ fn a_design_cannot_prepare_executable_work_directly() {
 
 #[test]
 fn a_retained_offer_of_execution_or_descendants_can_return_but_cannot_resolve() {
-    for (pinned, direct) in [(true, true), (false, true), (true, false), (false, false)] {
+    for direct in [true, false] {
         let (root, bus, epoch, seats) = fixture("retained-design-offer", 1);
         let design = add_controller(&bus, epoch, "Status design", wire::TaskIntent::Design, None);
         let output = crate::board_command::tests::draft_filing::add_draft(
@@ -62,7 +62,7 @@ fn a_retained_offer_of_execution_or_descendants_can_return_but_cannot_resolve() 
             add_plan_output(&bus, epoch, &design, "Direct plan")
         };
         retain_output(&bus, &design, &parent, &output);
-        retain_completed_pass(&bus, epoch, &seats[0], &design, pinned);
+        retain_completed_pass(&bus, epoch, &seats[0], &design);
         assert_eq!(
             refusal_reason(&select_outputs(&bus, epoch, &design, &[&output], 1)),
             "preparation::offer-needs-return",
@@ -149,16 +149,18 @@ pub(super) fn retain_completed_pass(
     epoch: CanonicalUuid,
     seat: &Seat,
     design: &TaskHandle,
-    pinned: bool,
 ) {
     let current = board(bus, epoch, Actor::TEST_PRINCIPAL);
     let heads = at(&current, design);
     let task = heads.statement.body.born.clone();
     let round = heads.completion.body.round;
     let phase = wire::Phase::Design;
-    let proposal = pinned.then(|| wire::rooms::SubmittedPass {
+    let proposal = Some(wire::rooms::SubmittedPass {
         statement: heads.statement.position,
         outputs: offered(&current, &task),
+        approval: Some(wire::rooms::ProposalApproval::Operator {
+            principal: wire::principal::actor_principal(&Actor::TEST_PRINCIPAL).unwrap(),
+        }),
     });
     let actor = Actor::Lane(seat.lane);
     let mut write = JournalWrite::new(

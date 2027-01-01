@@ -491,9 +491,10 @@ pub(super) const CONTRACTS: &[Contract] = &[
         Reply,
         "design::show"
     ),
-    operator!(
+    row!(
         ["task", "decide"],
-        "task decide DECISION_JSON",
+        "task decide DECISION_JSON [--takeover]",
+        PrincipalOrLane,
         Command,
         [
             PreparationDecided,
@@ -501,6 +502,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
             TaskConcluded,
             TaskDeleted
         ],
+        [Resident],
         Reply,
         "preparation::decide"
     ),

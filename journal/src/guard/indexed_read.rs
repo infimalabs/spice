@@ -13,6 +13,7 @@ use wire::body::SourceBoundary;
 mod bounds;
 mod checkpoint;
 mod decisions;
+mod design_proposal;
 mod head_page;
 mod hold;
 mod occupancy;

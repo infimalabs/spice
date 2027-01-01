@@ -25,13 +25,18 @@ pub(super) fn decide(
         .outcome
         .accepted_outputs()
         .chain(decision.outcome.rejected_outputs());
-    for output in decision
+    let basis = decision
         .basis
         .outputs
         .iter()
-        .map(|revision| &revision.task)
-        .chain(ruled)
-    {
+        .filter(|_| {
+            !matches!(
+                decision.outcome,
+                wire::rooms::DecisionOutcome::Returned { .. }
+            )
+        })
+        .map(|revision| &revision.task);
+    for output in basis.chain(ruled) {
         match authority.task(output)? {
             Some(Some(preparation))
                 if if local {

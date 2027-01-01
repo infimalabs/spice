@@ -417,7 +417,13 @@ fn fold_preparation(
     let pass::Row {
         seq, actor, fact, ..
     } = row;
-    if let Some(PreparationDecided { decision }) = fact.read() {
+    if let Some(PreparationDecided { decision, route }) = fact.read() {
+        if let Some(route) = route {
+            return Some(
+                pass::admit_public_route(actor, route)
+                    .and_then(|()| preparation::decide(authority, seq, decision, false)),
+            );
+        }
         if is_principal(actor) {
             return Some(preparation::decide(authority, seq, decision, false));
         }

@@ -4,6 +4,7 @@ use wire::rooms::{
     PreparationDecide, PreparationDecided, ProposalRef,
 };
 
+pub(crate) mod approval;
 mod decision;
 pub(super) mod local;
 pub(super) mod nesting;
@@ -42,18 +43,6 @@ fn require_statement_workflow_witnesses(
         require_witness(command, &witness)?;
     }
     Ok(())
-}
-
-/// Passes recorded before submission pinned a shortlist use the current
-/// acceptance-bearing Drafts of the recorded controller.
-pub(super) fn legacy_offer_includes(design: &TaskStamp, output: &impl TermRow) -> bool {
-    let workflow = output.workflow();
-    workflow.status.is_pending()
-        && workflow.is_draft()
-        && !output.term().is_empty()
-        && output.preparation().is_some_and(|preparation| {
-            preparation.controller == *design && !preparation.filing_required
-        })
 }
 
 fn design_controller(
@@ -308,10 +297,12 @@ pub(super) fn prepare_pass(
             "reread the latest room input before ending the pass",
         ));
     }
+    let approval = approval::freeze(&snapshot, heads, &offered, actor)?;
     Ok(PassCheckout {
         proposal: wire::rooms::SubmittedPass {
             statement: heads.statement().position(),
             outputs: offered.into_iter().map(decision::revision).collect(),
+            approval,
         },
         task_barrier: read_guard::task_projection_barrier(snapshot.task_projection_cursor()),
         room: Witness::Room {
