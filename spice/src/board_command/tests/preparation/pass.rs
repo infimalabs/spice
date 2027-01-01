@@ -128,7 +128,7 @@ fn charge(
 }
 
 /// Withdraw an offered output, as `spice task delete` does.
-fn withdraw(bus: &Bus, epoch: CanonicalUuid, output: &TaskHandle) {
+pub(super) fn withdraw(bus: &Bus, epoch: CanonicalUuid, output: &TaskHandle) {
     let visible = board(bus, epoch, Actor::TEST_PRINCIPAL);
     assert_committed(issue(
         bus,
@@ -138,7 +138,7 @@ fn withdraw(bus: &Bus, epoch: CanonicalUuid, output: &TaskHandle) {
         transition_witnesses(at(&visible, output)),
         &TaskDelete {
             task: output.clone(),
-            reason: "The pass's term nets refuse it.".to_owned(),
+            reason: "Withdraw this candidate from the pass.".to_owned(),
             force_claimed: false,
         },
     ));

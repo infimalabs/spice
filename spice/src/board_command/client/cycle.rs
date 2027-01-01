@@ -39,9 +39,9 @@ pub(super) fn design_cycle(
             && task.workflow.body.deferral.is_none()
         {
             presentation.actor = wire::rooms::DesignCycleActor::Lane;
-            presentation.action = if task.design_availability()
-                == wire::rooms::DesignAvailability::Claimed
-            {
+            presentation.action = if task.design_incomplete_candidate.is_some() {
+                "an editor repairs or withdraws the incomplete filed candidate".to_owned()
+            } else if task.design_availability() == wire::rooms::DesignAvailability::Claimed {
                 "the holding lane prepares and files a qualifying child".to_owned()
             } else {
                 let handle = &task.statement.body.handle;

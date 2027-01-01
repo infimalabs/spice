@@ -324,13 +324,20 @@ impl TaskProjection<'_> {
             parked_handoffs,
             capture_failures,
         );
+        let handle_of = |heads: &journal::TaskHeads| {
+            heads
+                .statement()
+                .body()
+                .handle(heads.workflow().body().phase)
+        };
+        let (design_acceptance_child, design_incomplete_candidate) = match child {
+            Some(term::DesignChild::Supporting(heads)) => (Some(handle_of(heads)), None),
+            Some(term::DesignChild::Blocking(heads)) => (None, Some(handle_of(heads))),
+            None => (None, None),
+        };
         let task = BoardTask {
-            design_acceptance_child: child.map(|heads| {
-                heads
-                    .statement()
-                    .body()
-                    .handle(heads.workflow().body().phase)
-            }),
+            design_acceptance_child,
+            design_incomplete_candidate,
             design_proposal: self.facts.design_proposal(&statement_born).cloned(),
             ..task
         };

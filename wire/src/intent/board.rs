@@ -493,6 +493,9 @@ pub struct BoardTask {
     /// The filed direct candidate supporting a termless Design pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design_acceptance_child: Option<TaskHandle>,
+    /// The first filed candidate that needs substantive acceptance before submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_incomplete_candidate: Option<TaskHandle>,
     /// The current Design pass's submitted evidence, if recorded.
     #[serde(
         default,
@@ -806,6 +809,7 @@ impl BoardTask {
             explicit_release: false,
             design_cycle: crate::rooms::DesignCycleFacts::default(),
             design_acceptance_child: None,
+            design_incomplete_candidate: None,
             design_proposal: None,
             design_decision_duty: None,
             nested_acceptance: None,
@@ -869,6 +873,11 @@ impl BoardTask {
     #[must_use]
     pub fn design_research(&self) -> Option<String> {
         if self.statement.body.is_termless_design() && self.design_coverage.is_some() {
+            if let Some(candidate) = &self.design_incomplete_candidate {
+                return Some(format!(
+                    "Filed candidate {candidate} needs substantive acceptance. Edit its terms or withdraw it before submitting the pass."
+                ));
+            }
             return Some(self.design_acceptance_child.as_ref().map_or_else(
                 || "File a direct Plan or nested Design with substantive acceptance before submitting a pass.".to_owned(),
                 |child| format!("Filed candidate {child} supplies acceptance. Submit the pass for its existing decision; filing alone does not release the child."),
