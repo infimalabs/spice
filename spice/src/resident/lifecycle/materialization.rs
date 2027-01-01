@@ -84,6 +84,13 @@ impl Projection {
         &self.entries
     }
 
+    pub(super) fn entry(&self, task: &TaskStamp) -> Option<&Entry> {
+        self.entries
+            .binary_search_by(|row| row.born().cmp(task))
+            .ok()
+            .map(|index| &self.entries[index])
+    }
+
     pub(super) const fn selection(&self) -> &board::SelectionIndex {
         &self.selection
     }
@@ -463,12 +470,10 @@ impl Projection {
         entries: &'a BTreeMap<TaskStamp, EntryUpdate>,
         task: &TaskStamp,
     ) -> Option<&'a Entry> {
-        entries.get(task).map(|update| &update.entry).or_else(|| {
-            self.entries
-                .binary_search_by(|row| row.born().cmp(task))
-                .ok()
-                .map(|index| &self.entries[index])
-        })
+        entries
+            .get(task)
+            .map(|update| &update.entry)
+            .or_else(|| self.entry(task))
     }
 
     fn projected_heads<'a>(
