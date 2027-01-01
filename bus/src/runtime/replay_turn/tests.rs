@@ -1,5 +1,6 @@
 use super::super::{
     BusReader, REQUEST_CAPACITY, ReplayPage, Request, TransactionCompletion, run_writer,
+    writer_requests,
 };
 use super::*;
 use journal::crossing::{Actor, Producer, Seq, TrustHead, TrustState, body};
@@ -41,7 +42,7 @@ fn a_late_arrival_does_not_extend_the_completed_page() {
 fn writer_attributes_replay_to_waiting_heads_in_dispatch_order() {
     let journal = retained_fact();
     std::thread::scope(|scope| {
-        let (requests, receiver) = mpsc::sync_channel(REQUEST_CAPACITY);
+        let (requests, receiver) = writer_requests::channel(REQUEST_CAPACITY);
         let (broadcasts, _) = tokio::sync::broadcast::channel(1);
         let replay = Arc::new(ReplayObserver::default());
         let reader = BusReader {
@@ -78,7 +79,24 @@ fn writer_attributes_replay_to_waiting_heads_in_dispatch_order() {
         let busy = enqueue_page(&reader);
         let behind = reader.enqueue_app_heads(true).unwrap();
         let quiet = enqueue_page(&reader);
+        let background = reader.enqueue_app_heads(false).unwrap();
         release.send(()).unwrap();
+
+        let (approaching, before_admit) = mpsc::channel();
+        let (admit, can_admit) = mpsc::channel();
+        let producer = reader.clone();
+        let foreground = scope.spawn(move || {
+            approaching.send(()).unwrap();
+            can_admit.recv().unwrap();
+            producer.foreground_app_heads().unwrap()
+        });
+        before_admit.recv().unwrap();
+        let before_admission = enqueue_page(&reader);
+        let (unchanged, turn) = before_admission.recv().unwrap().unwrap();
+        assert_eq!(turn.unwrap().foreground_wait, Duration::ZERO);
+        assert_eq!(unchanged.rows, first_page.rows);
+        admit.send(()).unwrap();
+        assert_eq!(foreground.join().unwrap().cursor, Some(Seq::FIRST));
 
         assert_eq!(ahead.recv().unwrap().unwrap().cursor, Some(Seq::FIRST));
         let (busy_page, busy_turn) = busy.recv().unwrap().unwrap();
@@ -88,6 +106,7 @@ fn writer_attributes_replay_to_waiting_heads_in_dispatch_order() {
         assert_eq!(behind.recv().unwrap().unwrap().cursor, Some(Seq::FIRST));
         let (quiet_page, quiet_turn) = quiet.recv().unwrap().unwrap();
         assert_eq!(quiet_turn.unwrap().foreground_wait, Duration::ZERO);
+        assert_eq!(background.recv().unwrap().unwrap().cursor, Some(Seq::FIRST));
         assert_eq!(busy_page.rows, first_page.rows);
         assert_eq!(quiet_page.rows, first_page.rows);
     });
