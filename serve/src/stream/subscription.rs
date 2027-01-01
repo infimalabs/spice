@@ -13,7 +13,7 @@ use super::policy::{
     app_visible_fact, pack_unique, present_facts, protocol_fault, refusal, required_horizon,
     trust_rows,
 };
-use super::{Failure, Source};
+use super::{Failure, HeadsCause, Source};
 
 /// One bounded live-delivery transaction awaiting successful socket sends.
 #[derive(Debug)]
@@ -142,7 +142,7 @@ impl Subscription {
             {
                 return Ok(None);
             }
-            let heads = source.heads()?;
+            let heads = source.heads(HeadsCause::DurableUpdate)?;
             let horizon = required_horizon(&heads)?;
             if self.cursor.is_some_and(|cursor| horizon <= cursor) {
                 return Ok(None);
