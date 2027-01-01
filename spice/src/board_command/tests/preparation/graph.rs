@@ -151,6 +151,80 @@ fn changing_an_offered_flow_or_dependencies_refuses_a_stale_decision() {
 }
 
 #[test]
+fn only_changed_candidate_deferral_retires_a_design_offer() {
+    let (root, bus, epoch, seats) = fixture("preparation-deferral", 1);
+    let design = add_controller(
+        &bus,
+        epoch,
+        "Deferral Design",
+        wire::TaskIntent::Design,
+        None,
+    );
+    capture_design(&bus, epoch, &seats[0], &design);
+    let candidate = add_plan_output(&bus, epoch, &design, "Deferrable Plan");
+    assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+    let until = Instant::indefinite();
+    for (wait, changes) in [
+        (None, false),
+        (Some(until), true),
+        (Some(until), false),
+        (None, true),
+    ] {
+        let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        let design_before = at(&current, &design);
+        assert!(design_before.design_cycle.pass.is_some());
+        assert_eq!(
+            design_before.design_decision_duty,
+            Some(wire::rooms::ProposalDuty::Owner),
+        );
+        let task = at(&current, &candidate);
+        let expected = vec![workflow_witness(task), deferral_witness(task)];
+        let (kind, intent) = match wait {
+            Some(wait) => (
+                CommandKind::TaskDefer,
+                serde_json::to_value(TaskDefer {
+                    task: candidate.clone(),
+                    wait,
+                })
+                .unwrap(),
+            ),
+            None => (
+                CommandKind::TaskWake,
+                serde_json::to_value(TaskWake {
+                    task: candidate.clone(),
+                    claim: false,
+                })
+                .unwrap(),
+            ),
+        };
+        let outcome = issue(&bus, epoch, Actor::TEST_PRINCIPAL, kind, expected, &intent);
+        let updated = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        let design_after = at(&updated, &design);
+        if changes {
+            assert_committed(outcome);
+            assert_eq!(at(&updated, &candidate).workflow.body.deferral, wait);
+            assert_eq!(design_after.design_cycle.pass, None);
+            assert_eq!(design_after.design_decision_duty, None);
+            if wait.is_some() {
+                assert_committed(end_pass(&bus, epoch, &seats[0], &design));
+            }
+        } else {
+            assert_eq!(refusal_reason(&outcome), "task::deferral-unchanged");
+            assert_eq!(at(&updated, &candidate).workflow, task.workflow);
+            assert_eq!(
+                design_after.design_cycle.pass,
+                design_before.design_cycle.pass
+            );
+            assert_eq!(
+                design_after.design_decision_duty,
+                design_before.design_decision_duty
+            );
+        }
+    }
+    clean(&root, bus);
+}
+
+#[test]
 fn ambient_construction_keeps_incomplete_work_in_draft_without_association_dependencies() {
     let (root, bus, epoch, seats) = fixture("preparation-ambient-draft", 1);
     authorize_lane_creation(&bus, epoch, &seats[0]);

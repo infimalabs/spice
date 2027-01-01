@@ -286,7 +286,8 @@ owns each rule summarized here.
   including an actual change to its ordered images, retires the undecided
   proposal. The Design returns to research readiness under its current
   questions. Room observations, edits elsewhere, and unchanged saves leave the
-  offer in place. A decision already recorded keeps its effect.
+  offer in place, including waking an already-awake candidate or repeating its
+  current deferral. A decision already recorded keeps its effect.
   A Design waits for its accepted nested Designs and the execution its Plans
   release, including adopted work. The wait follows the immediate Plan and
   Design even if older preparation names an outer controller.
