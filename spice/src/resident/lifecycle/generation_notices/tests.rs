@@ -21,7 +21,8 @@ fn trailing_generations_project_private_claimant_notices_without_steering() {
         .expect("claim head")
         .body();
 
-    let projected = notices(&bus, &snapshot).expect("private notices project");
+    let projected =
+        notices(&bus, &snapshot, &design_children(&snapshot)).expect("private notices project");
     assert_eq!(
         projected
             .iter()
@@ -66,7 +67,8 @@ fn trailing_generations_project_private_claimant_notices_without_steering() {
         ],
     );
     assert_eq!(
-        notices(&bus, &snapshot).expect("duplicate observation projects"),
+        notices(&bus, &snapshot, &design_children(&snapshot))
+            .expect("duplicate observation projects"),
         projected,
         "the occupant driver can deduplicate a stable authority identity",
     );
@@ -102,13 +104,13 @@ fn acknowledgement_clears_prior_generations_and_a_later_edit_gets_a_new_identity
     wake(&bus, &task, Actor::TEST_PRINCIPAL);
     wake(&bus, &task, Actor::TEST_PRINCIPAL);
     let before = bus.task_snapshot().expect("changed snapshot reads");
-    let prior = notices(&bus, &before).expect("prior notices project");
+    let prior = notices(&bus, &before, &design_children(&before)).expect("prior notices project");
     assert_eq!(prior.len(), 2);
 
     acknowledge(&bus, &task);
     let acknowledged = bus.task_snapshot().expect("acknowledged snapshot reads");
     assert!(
-        notices(&bus, &acknowledged)
+        notices(&bus, &acknowledged, &design_children(&acknowledged))
             .expect("acknowledged notices project")
             .is_empty(),
         "successful acknowledgement retires every prior reminder",
@@ -116,7 +118,7 @@ fn acknowledgement_clears_prior_generations_and_a_later_edit_gets_a_new_identity
 
     wake(&bus, &task, Actor::TEST_PRINCIPAL);
     let changed = bus.task_snapshot().expect("later snapshot reads");
-    let [(_, later)] = notices(&bus, &changed)
+    let [(_, later)] = notices(&bus, &changed, &design_children(&changed))
         .expect("later notice projects")
         .try_into()
         .expect("one later notice");
@@ -130,7 +132,7 @@ fn acknowledgement_clears_prior_generations_and_a_later_edit_gets_a_new_identity
     end_claim(&bus, &task);
     let released = bus.task_snapshot().expect("released snapshot reads");
     assert!(
-        notices(&bus, &released)
+        notices(&bus, &released, &design_children(&released))
             .expect("released notices project")
             .is_empty(),
         "a released claim receives no authority reminder",
@@ -229,7 +231,8 @@ fn resident_minted_claim_projects_one_occupant_scoped_assignment() {
     )
     .to_string();
 
-    let projected = assignment_notices(&snapshot);
+    let children = design_children(&snapshot);
+    let projected = assignment_notices(&snapshot, &children);
     assert_eq!(
         projected
             .iter()
@@ -243,7 +246,7 @@ fn resident_minted_claim_projects_one_occupant_scoped_assignment() {
         )],
     );
     assert_eq!(
-        assignment_notices(&snapshot),
+        assignment_notices(&snapshot, &children),
         projected,
         "stable authority can be retried until the occupant driver receives it",
     );
@@ -252,7 +255,7 @@ fn resident_minted_claim_projects_one_occupant_scoped_assignment() {
     end_claim(&bus, &task);
     let released = bus.task_snapshot().expect("released snapshot reads");
     assert!(
-        assignment_notices(&released).is_empty(),
+        assignment_notices(&released, &design_children(&released)).is_empty(),
         "ended possession is not announced as an assignment",
     );
     assert_eq!(

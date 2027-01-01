@@ -8,7 +8,7 @@ use super::*;
 fn projected(bus: &Bus, task: &TaskHandle) -> Option<String> {
     let snapshot = bus.task_snapshot().expect("task snapshot reads");
     let born = task.born().expect("fixture handle carries a birth stamp");
-    let mut held = claim_contracts(&snapshot)
+    let mut held = claim_contracts(&snapshot, &design_children(&snapshot))
         .into_iter()
         .filter(|held| held.task.born().ok() == Some(born.clone()));
     let found = held.next();

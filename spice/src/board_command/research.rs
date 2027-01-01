@@ -22,11 +22,18 @@ pub(crate) fn design_research(
     statement: &wire::TaskHead,
     workflow: &wire::WorkflowHead,
     items: Option<&DesignItems>,
+    child: Option<super::term::DesignChild<'_>>,
 ) -> Option<String> {
     if super::term::termless_design(statement.intent, &statement.term)
         && wire::intent::is_open_design(statement.intent, workflow)
     {
-        return Some("Prepare and file a substantive direct Plan or nested Design before submitting this pass.".to_owned());
+        let (supporting, blocking) = child
+            .map(super::term::DesignChild::handles)
+            .unwrap_or_default();
+        return Some(wire::rooms::design_candidate_guidance(
+            supporting.as_ref(),
+            blocking.as_ref(),
+        ));
     }
     design_coverage(statement.intent, workflow, &statement.term, items).map(|coverage| {
         let handle = statement.handle(workflow.phase);

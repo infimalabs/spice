@@ -228,9 +228,20 @@ fn read_design_research(
     read: &JournalRead<'_>,
     statement: &wire::TaskHead,
     workflow: &wire::WorkflowHead,
+    construction: &[journal::TaskHeads],
 ) -> Result<Option<String>, AuthorityReadError> {
     if !statement.intent.is_some_and(wire::TaskIntent::is_design) {
         return Ok(None);
+    }
+    if statement.intent == Some(wire::TaskIntent::Design)
+        && !crate::board_command::substantive_term(&statement.term)
+    {
+        return Ok(crate::board_command::design_research(
+            statement,
+            workflow,
+            None,
+            crate::board_command::design_child_for(&statement.born, construction.iter()),
+        ));
     }
     let maturity = read
         .design_maturity(&statement.born)
@@ -239,6 +250,7 @@ fn read_design_research(
         statement,
         workflow,
         Some(&maturity.items),
+        None,
     ))
 }
 
@@ -357,7 +369,8 @@ fn read_authorities(
                     statement.intent,
                     std::iter::once(&heads).chain(&construction),
                 );
-                let research = read_design_research(read, statement, heads.workflow().body())?;
+                let research =
+                    read_design_research(read, statement, heads.workflow().body(), &construction)?;
                 let bodies = heads.into_bodies();
                 Entry::new(
                     bodies.statement,

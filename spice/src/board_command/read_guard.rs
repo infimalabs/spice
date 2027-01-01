@@ -324,17 +324,8 @@ impl TaskProjection<'_> {
             parked_handoffs,
             capture_failures,
         );
-        let handle_of = |heads: &journal::TaskHeads| {
-            heads
-                .statement()
-                .body()
-                .handle(heads.workflow().body().phase)
-        };
-        let (design_acceptance_child, design_incomplete_candidate) = match child {
-            Some(term::DesignChild::Supporting(heads)) => (Some(handle_of(heads)), None),
-            Some(term::DesignChild::Blocking(heads)) => (None, Some(handle_of(heads))),
-            None => (None, None),
-        };
+        let (design_acceptance_child, design_incomplete_candidate) =
+            child.map(term::DesignChild::handles).unwrap_or_default();
         let task = BoardTask {
             design_acceptance_child,
             design_incomplete_candidate,

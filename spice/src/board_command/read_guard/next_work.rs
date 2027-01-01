@@ -55,7 +55,7 @@ pub(in crate::board_command) fn read_next_work_with_resources(
             ),
         });
     }
-    let (entries, satisfied, origin_threads, frontier_heads, _work) =
+    let (entries, satisfied, origin_threads, frontier_heads, _work, design_children) =
         project_frontier(observed, residency.body())?;
 
     let held = held_index(&entries, &principal)?;
@@ -86,8 +86,9 @@ pub(in crate::board_command) fn read_next_work_with_resources(
     };
     let match_score = |entry: &Entry| matcher.as_ref().map_or(0.0, |matcher| matcher.score(entry));
     let state = if let Some(index) = held {
+        let (heads, entry) = (frontier_heads[index], &entries[index]);
         NextWorkState::Active {
-            task: next_task(frontier_heads[index], &principal, &entries[index], owners),
+            task: next_task(heads, &principal, entry, owners, Some(&design_children)),
         }
     } else if let Some(decision) = decision {
         decision
@@ -114,7 +115,7 @@ pub(in crate::board_command) fn read_next_work_with_resources(
                 "selected task position is absent from the live frontier",
             )
         })?;
-        let task = next_task(heads, &principal, entry, owners);
+        let task = next_task(heads, &principal, entry, owners, None);
         match independent_handoff_awaits_peer(
             &entries,
             &satisfied,
@@ -240,6 +241,7 @@ type FrontierProjection<'a> = (
     Vec<String>,
     Vec<&'a journal::TaskHeads>,
     bus::AllocationWork,
+    term::DesignChildren<'a>,
 );
 
 /// Every open Design's cycle among a scoped read's rows, judged against the
@@ -365,7 +367,14 @@ pub(in crate::board_command) fn project_frontier<'a>(
             .map(|heads| (heads.statement().body(), heads.workflow().body()))
     });
     let work = allocation.work();
-    Ok((entries, satisfied, origin_threads, frontier_heads, work))
+    Ok((
+        entries,
+        satisfied,
+        origin_threads,
+        frontier_heads,
+        work,
+        design_children,
+    ))
 }
 
 fn next_task(
@@ -373,15 +382,29 @@ fn next_task(
     principal: &wire::Actor,
     entry: &Entry,
     owners: &board::OwnershipSnapshot,
+    design_children: Option<&term::DesignChildren<'_>>,
 ) -> NextWorkTask {
     let mut statement = positioned(heads.statement());
     withhold_taste_findings(principal, &mut statement.body.taste);
     let ownership = owners.owners(entry);
+    let design_research = design_children.and_then(|children| {
+        let statement = heads.statement().body();
+        if !term::termless_design(statement.intent, &statement.term) {
+            return None;
+        }
+        design_research(
+            statement,
+            entry.workflow(),
+            None,
+            children.get(entry.born()).copied(),
+        )
+    });
     NextWorkTask {
         ownership: Some(wire::intent::TaskOwnership {
             teams: ownership.teams.clone(),
             reserved: ownership.reserved,
         }),
+        design_research,
         statement,
         workflow: positioned(heads.workflow()),
         completion: positioned(heads.completion()),
