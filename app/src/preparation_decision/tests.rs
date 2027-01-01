@@ -1,6 +1,6 @@
 use wire::body::DesignOutcome;
 use wire::intent::{BoardTask, TextAnswer};
-use wire::rooms::{DecisionOutcome, OutputDecision, OutputVerdict};
+use wire::rooms::{DecisionOutcome, OutputDecision, OutputVerdict, ProposalDuty, SubmittedPass};
 use wire::{Seq, SequenceCode, Witness};
 
 use super::{Choice, DecisionComposer, DecisionDraft, DraftNotice, DraftPhase};
@@ -10,7 +10,17 @@ use crate::work::tests::{stamp, task};
 fn design() -> BoardTask {
     let mut design = crate::work::tests::design(1, "/rooms/design");
     design.design_cycle.pass = Seq::new(30);
+    design.design_decision_duty = Some(ProposalDuty::Owner);
+    pin(&mut design, &[]);
     design
+}
+
+fn pin(design: &mut BoardTask, outputs: &[BoardTask]) {
+    design.design_proposal = Some(SubmittedPass {
+        statement: design.statement.position,
+        outputs: outputs.iter().map(super::revision).collect(),
+        approval: None,
+    });
 }
 
 /// The completed pass `design` awaits a decision on.
@@ -48,11 +58,15 @@ fn board() -> Vec<BoardTask> {
     unaccepted.statement.body.term.clear();
     let mut released = output(6);
     released.workflow.body.phase = "todo".parse().expect("fixture phase");
-    vec![design(), output(3), output(4), unaccepted, released]
+    let offered = [output(3), output(4)];
+    let mut design = design();
+    pin(&mut design, &offered);
+    let [first, second] = offered;
+    vec![design, first, second, unaccepted, released]
 }
 
 fn preview(draft: &mut DecisionDraft, tasks: &[BoardTask], choice: Choice) {
-    draft.preview(&design(), Seq::new(40), SequenceCode::new(2), tasks, choice);
+    draft.preview(&tasks[0], Seq::new(40), SequenceCode::new(2), tasks, choice);
 }
 
 fn submitted(draft: &DecisionDraft) -> &super::Submission {
@@ -124,46 +138,39 @@ fn a_resolution_offers_exactly_the_controlled_drafts_and_witnesses_their_heads()
 
 #[test]
 fn retained_offers_outside_the_design_boundary_can_only_return() {
-    for pinned in [false, true] {
-        for direct in [false, true] {
-            let mut tasks = board();
-            let invalid = &mut tasks[1];
-            if direct {
-                invalid.statement.body.intent = None;
-                invalid.workflow.body.flow = vec![wire::Phase::Draft, wire::Phase::Todo];
-            } else {
-                invalid.statement.body.preparation.as_mut().unwrap().parent = stamp(7);
-            }
-            if pinned {
-                tasks[0].design_proposal = Some(wire::rooms::SubmittedPass {
-                    statement: tasks[0].statement.position,
-                    outputs: tasks[1..3].iter().map(super::revision).collect(),
-                    approval: None,
-                });
-            }
-            let mut draft = DecisionDraft::new(stamp(1), pass());
-            draft.set_output_verdict(stamp(3), OutputVerdict::Rejected);
-            draft.set_output_verdict(stamp(4), OutputVerdict::Accepted);
-            draft.set_comment("Revise the work under a direct Plan.".to_owned());
-            let preview = |draft: &mut DecisionDraft, choice| {
-                draft.preview(
-                    &tasks[0],
-                    Seq::new(40),
-                    SequenceCode::new(2),
-                    &tasks,
-                    choice,
-                );
-            };
-            preview(&mut draft, Choice::Resolve);
-            assert_eq!(refusal(&draft), "preparation::offer-needs-return");
-            preview(&mut draft, Choice::Return);
-            let returned = &submitted(&draft).request.decision;
-            assert!(matches!(returned.outcome, DecisionOutcome::Returned { .. }));
-            assert_eq!(
-                returned.basis.outputs,
-                tasks[1..3].iter().map(super::revision).collect::<Vec<_>>()
-            );
+    for direct in [false, true] {
+        let mut tasks = board();
+        let invalid = &mut tasks[1];
+        if direct {
+            invalid.statement.body.intent = None;
+            invalid.workflow.body.flow = vec![wire::Phase::Draft, wire::Phase::Todo];
+        } else {
+            invalid.statement.body.preparation.as_mut().unwrap().parent = stamp(7);
         }
+        let (design, candidates) = tasks.split_at_mut(1);
+        pin(&mut design[0], &candidates[..2]);
+        let mut draft = DecisionDraft::new(stamp(1), pass());
+        draft.set_output_verdict(stamp(3), OutputVerdict::Rejected);
+        draft.set_output_verdict(stamp(4), OutputVerdict::Accepted);
+        draft.set_comment("Revise the work under a direct Plan.".to_owned());
+        let preview = |draft: &mut DecisionDraft, choice| {
+            draft.preview(
+                &tasks[0],
+                Seq::new(40),
+                SequenceCode::new(2),
+                &tasks,
+                choice,
+            );
+        };
+        preview(&mut draft, Choice::Resolve);
+        assert_eq!(refusal(&draft), "preparation::offer-needs-return");
+        preview(&mut draft, Choice::Return);
+        let returned = &submitted(&draft).request.decision;
+        assert!(matches!(returned.outcome, DecisionOutcome::Returned { .. }));
+        assert_eq!(
+            returned.basis.outputs,
+            tasks[1..3].iter().map(super::revision).collect::<Vec<_>>()
+        );
     }
 }
 
@@ -179,11 +186,6 @@ fn only_the_pinned_offer_enters_preview_when_a_draft_is_filed_late() {
         .unwrap()
         .filing_required = true;
     late.workflow.body.submitted = true;
-    assert!(
-        super::offered_outputs(&stamp(1), &tasks)
-            .map(|row| &row.statement.body.born)
-            .eq(std::iter::once(&pinned.task))
-    );
     tasks[0].design_proposal = Some(wire::rooms::SubmittedPass {
         statement: tasks[0].statement.position,
         outputs: vec![pinned.clone()],
@@ -199,6 +201,19 @@ fn only_the_pinned_offer_enters_preview_when_a_draft_is_filed_late() {
         Choice::Resolve,
     );
     assert_eq!(submitted(&draft).request.decision.basis.outputs, [pinned]);
+
+    draft.set_comment("Keep the second approach.".to_owned());
+    tasks[0].design_decision_duty = Some(ProposalDuty::TakeoverWithoutPeer);
+    preview(&mut draft, &tasks, Choice::Return);
+    assert!(submitted(&draft).request.takeover);
+    tasks[0].design_decision_duty = Some(ProposalDuty::AwaitingOwner);
+    preview(&mut draft, &tasks, Choice::Return);
+    assert_eq!(refusal(&draft), "preparation::decision-not-authorized");
+    tasks[0].design_decision_duty = Some(ProposalDuty::TakeoverWithoutPeer);
+    tasks[0].design_cycle.pass = Seq::new(50);
+    preview(&mut draft, &tasks, Choice::Return);
+    assert_eq!(refusal(&draft), "preparation::pass-moved");
+    assert_eq!(draft.comment(), "Keep the second approach.");
 }
 
 #[test]

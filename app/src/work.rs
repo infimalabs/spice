@@ -297,6 +297,8 @@ pub struct WorkCounts {
     workflow_waiting: usize,
     passive: usize,
     selection: usize,
+    /// Overlaps `selection`; only owner decisions mark the operator's tab.
+    decisions_owed: usize,
     held: usize,
     deferred: usize,
     terminal: usize,
@@ -305,7 +307,7 @@ pub struct WorkCounts {
 }
 
 impl WorkCounts {
-    fn record(&mut self, availability: WorkAvailability, pass_ready: bool) {
+    fn record(&mut self, availability: WorkAvailability, pass_ready: bool, owns_decision: bool) {
         self.pass_ready += usize::from(pass_ready);
         match availability {
             WorkAvailability::InFlight => self.in_flight += 1,
@@ -315,7 +317,10 @@ impl WorkCounts {
             WorkAvailability::Blocked => self.blocked += 1,
             WorkAvailability::Waiting => self.workflow_waiting += 1,
             WorkAvailability::Passive => self.passive += 1,
-            WorkAvailability::Selection => self.selection += 1,
+            WorkAvailability::Selection => {
+                self.selection += 1;
+                self.decisions_owed += usize::from(owns_decision);
+            }
             WorkAvailability::Held => self.held += 1,
             WorkAvailability::Deferred => self.deferred += 1,
             WorkAvailability::Terminal => self.terminal += 1,
@@ -379,8 +384,8 @@ impl WorkCounts {
         let blocked = self.blocked + self.held;
         if blocked > 0 {
             Some((WorkMark::Blocked, blocked))
-        } else if self.selection > 0 {
-            Some((WorkMark::Decision, self.selection))
+        } else if self.decisions_owed > 0 {
+            Some((WorkMark::Decision, self.decisions_owed))
         } else if self.pass_ready > 0 {
             Some((WorkMark::Pass, self.pass_ready))
         } else if self.deferred > 0 {
@@ -405,7 +410,11 @@ impl<'p, 'a> FromIterator<&'p WorkTask<'a>> for WorkCounts {
     fn from_iter<I: IntoIterator<Item = &'p WorkTask<'a>>>(tasks: I) -> Self {
         let mut counts = Self::default();
         for task in tasks {
-            counts.record(task.availability, task.pass_ready);
+            counts.record(
+                task.availability,
+                task.pass_ready,
+                task.owns_proposal_decision(),
+            );
         }
         counts
     }
@@ -786,7 +795,11 @@ impl<'a> WorkProjection<'a> {
         for task in &self.tasks {
             if self.in_scope(task, scope) {
                 matched = true;
-                counts.record(task.availability, task.pass_ready);
+                counts.record(
+                    task.availability,
+                    task.pass_ready,
+                    task.owns_proposal_decision(),
+                );
             }
         }
         if matched {
@@ -926,9 +939,12 @@ impl<'a> WorkProjection<'a> {
         let mut counts = WorkCounts::default();
         let mut topic_builders = BTreeMap::<Option<&'a str>, TopicBuilder>::new();
         for (index, task) in rows.iter().enumerate() {
-            counts.record(availability[index], pass_ready[index]);
+            let owns_decision = task.design_decision_duty == Some(wire::rooms::ProposalDuty::Owner);
+            counts.record(availability[index], pass_ready[index], owns_decision);
             let topic = topic_builders.entry(row_topic(task)).or_default();
-            topic.counts.record(availability[index], pass_ready[index]);
+            topic
+                .counts
+                .record(availability[index], pass_ready[index], owns_decision);
             topic.tasks.push(index);
         }
 

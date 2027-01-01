@@ -675,6 +675,11 @@ pub enum NextWorkState {
         task: crate::TaskHandle,
         pass: crate::Seq,
         proposal: crate::rooms::SubmittedPass,
+        /// Current room publication witness to include in the decision basis.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        room: Option<crate::Seq>,
+        /// An unused decision identity under this controller.
+        decision: crate::SequenceCode,
         duty: crate::rooms::ProposalDuty,
     },
     /// No task is eligible under this team policy and board standing.

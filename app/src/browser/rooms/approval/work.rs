@@ -3,21 +3,33 @@
 
 use super::*;
 
-pub(super) fn render(context: &Context<'_>, offered: &[TaskStamp], detail: Html) -> Html {
+pub(super) fn render(context: &Context<'_>, offered: &[OutputRevision], detail: Html) -> Html {
     let (design, pass) = (context.design, context.pass);
     let empty = DecisionDraft::new(design.clone(), pass);
     let composer = &context.controls.decision.0;
     let draft = composer.draft(design, pass).unwrap_or(&empty);
     let waiting = draft.is_pending() || matches!(draft.notice(), Some(DraftNotice::Recorded(_)));
     let locked = composer.is_pending() || waiting || !context.interactive();
+    let current = |revision: &OutputRevision| {
+        context
+            .task(&revision.task)
+            .filter(|row| crate::preparation_decision::matches_revision(row, revision))
+    };
     let invalid = crate::preparation_decision::invalid_design_output(
         design,
-        offered.iter().filter_map(|stamp| context.task(stamp)),
+        offered.iter().filter_map(current),
     );
+    let revised = context
+        .controller
+        .design_proposal
+        .as_ref()
+        .is_some_and(|pass| pass.statement != context.controller.statement.position)
+        || offered.iter().any(|revision| current(revision).is_none());
+    let return_only = invalid.is_some() || revised;
     let count = |verdict| {
         offered
             .iter()
-            .filter(|output| draft.verdict(output) == Some(verdict))
+            .filter(|output| draft.verdict(&output.task) == Some(verdict))
             .count()
     };
     let (accepted, rejected) = (
@@ -46,11 +58,12 @@ pub(super) fn render(context: &Context<'_>, offered: &[TaskStamp], detail: Html)
         send_prepared(context, &prepare_submission(context, draft, Choice::Return));
     let fact = SequenceCode::new(pass.get()).to_string();
     html! {
-        <section class="work-decision" data-pass={fact.clone()} aria-label="Pass decision">
+        <section class="work-decision" data-pass={fact.clone()} aria-label={context.heading()}>
             <header class="work-decision-heading">
-                <strong>{"Pass "}<code>{fact.clone()}</code></strong>
+                <strong>{context.heading()}{" · Pass "}<code>{fact.clone()}</code></strong>
                 <span data-decision-tally="">{tally}{if draft.comment().trim().is_empty() { "" } else { " · with comment" }}</span>
             </header>
+            {context.approval_note()}
             {render_term_nets(context)}
             {render_final_word(context, false)}
             if let Some(output) = invalid {
@@ -58,13 +71,18 @@ pub(super) fn render(context: &Context<'_>, offered: &[TaskStamp], detail: Html)
                     {format!("{} is not a direct Plan or Design. Return this pass to research.", output.statement.body.handle)}
                 </p>
             }
+            if revised {
+                <p class="work-decision-return-note">
+                    {"The submitted revisions changed. Return this pass to research to submit the new revisions."}
+                </p>
+            }
             <div class="work-decision-outputs">
                 <ol aria-label="Offered outputs">
-                    {for offered.iter().enumerate().map(|(index, output)| render_output(context, offered.len(), output, index, draft, locked, invalid.is_some()))}
+                    {for offered.iter().enumerate().map(|(index, output)| render_output(context, total, output, index, draft, locked, return_only))}
                 </ol>
             </div>
-            if total > 1 && invalid.is_none() {
-                {render_every_output_verdict(offered, locked, &edit)}
+            if total > 1 && !return_only {
+                {render_every_output_verdict(&offered.iter().map(|revision| revision.task.clone()).collect::<Vec<_>>(), locked, &edit)}
             }
             <label class="work-decision-comment">
                 <span>{"Comment"}</span>
@@ -84,10 +102,10 @@ pub(super) fn render(context: &Context<'_>, offered: &[TaskStamp], detail: Html)
             }
             {render_notice(draft.notice())}
             <div class="work-decision-actions">
-                <button type="button" class="app-compact-control" onclick={return_to_room} disabled={locked || draft.comment().trim().is_empty()}>{"Return to the room"}</button>
-                if invalid.is_none() {
+                <button type="button" class="app-compact-control" onclick={return_to_room} disabled={locked || draft.comment().trim().is_empty()}>{context.action_label("Return to the room").into_owned()}</button>
+                if !return_only {
                     <button type="button" class="app-compact-control work-decision-verdict" onclick={resolve} disabled={locked || accepted + rejected != total}>
-                        {if waiting { "Sending…".to_owned() } else { label }}
+                        {if waiting { "Sending…".to_owned() } else { context.action_label(label).into_owned() }}
                     </button>
                 }
             </div>
@@ -104,12 +122,13 @@ pub(super) fn render(context: &Context<'_>, offered: &[TaskStamp], detail: Html)
 fn render_output(
     context: &Context<'_>,
     total: usize,
-    output: &TaskStamp,
+    revision: &OutputRevision,
     index: usize,
     draft: &DecisionDraft,
     locked: bool,
     return_only: bool,
 ) -> Html {
+    let output = &revision.task;
     let verdict = |verdict| {
         let output = output.clone();
         let change = editor(context)(Rc::new(move |draft| {
@@ -133,7 +152,8 @@ fn render_output(
         || html! { <code>{output.to_string()}</code> },
         |task| task_handle_link(context.open_task, output, &task.statement.body.handle),
     );
-    let title = task.map(|task| task.presentation_title().to_owned());
+    let current = task.filter(|task| crate::preparation_decision::matches_revision(task, revision));
+    let title = current.map(|task| task.presentation_title().to_owned());
     html! {
         <li class="work-decision-output" key={output.to_string()} data-approval-output={output.to_string()}>
             <div class="work-decision-output-heading">
@@ -148,12 +168,16 @@ fn render_output(
                         )}
                     }
                 </span>
-                {task.map_or_else(Html::default, |task| html! { <span>{output_kind(task).into_owned()}</span> })}
+                {current.map_or_else(Html::default, |task| html! { <span>{output_kind(task).into_owned()}</span> })}
             </div>
-            <p>{task.map_or("Output unavailable on the current board", |task| task.statement.body.pitch.as_str())}</p>
-            <div class="work-decision-output-acceptance" aria-label={format!("Acceptance for {handle}")}>
-                {render_term(context, output)}
-            </div>
+            if let Some(task) = current {
+                <p>{task.statement.body.pitch.as_str()}</p>
+                <div class="work-decision-output-acceptance" aria-label={format!("Acceptance for {handle}")}>
+                    {render_term(context, task)}
+                </div>
+            } else {
+                <p>{format!("Submitted statement {} · workflow {}. That revision is not on the current board.", revision.statement, revision.workflow)}</p>
+            }
             <div class="work-decision-output-comment">
                 <label for={comment_id.clone()}>{"Comment (optional)"}</label>
                 <div class="work-decision-output-decision">
@@ -170,15 +194,8 @@ fn render_output(
     }
 }
 
-fn render_term(context: &Context<'_>, output: &TaskStamp) -> Html {
-    let Some(task) = context.task(output) else {
-        return html! {
-            <>
-                <strong>{"Acceptance · "}<code>{output.to_string()}</code></strong>
-                <p>{"Acceptance unavailable on the current board."}</p>
-            </>
-        };
-    };
+fn render_term(context: &Context<'_>, task: &BoardTask) -> Html {
+    let output = &task.statement.body.born;
     let items = wire::StatementItem::each(&task.statement.body.term).collect::<Vec<_>>();
     html! {
         <>

@@ -47,22 +47,22 @@ pub(super) fn design_cycle(
         if is_team {
             presentation.actor = DesignCycleActor::Lane;
         }
-        let instruction = match duty {
-            ProposalDuty::Owner => "decide as the recorded owner with `spice task decide`",
-            ProposalDuty::Peer => "decide as an independent team peer with `spice task decide`",
-            ProposalDuty::LastResort => "decide as last resort with `spice task decide`",
-            ProposalDuty::Takeover if !is_team => {
-                "explicitly recover with `spice task decide --takeover`"
+        let command = match duty {
+            ProposalDuty::Owner | ProposalDuty::Peer | ProposalDuty::LastResort => {
+                " Use `spice task decide DECISION_JSON`."
             }
-            ProposalDuty::Takeover | ProposalDuty::AwaitingPeer => {
-                "await a team decision at task intake"
-            }
-            ProposalDuty::AwaitingOwner => "await the recorded owner’s decision",
-            ProposalDuty::NeedsOperator => {
-                "no eligible teammate can decide; explicit operator recovery is available"
-            }
+            duty if duty.takeover() => " Use `spice task decide DECISION_JSON --takeover`.",
+            _ => "",
         };
-        presentation.action = format!("pass {pass}: {instruction}");
+        let label = if duty.can_decide() && !duty.takeover() {
+            "Proposal decision"
+        } else {
+            "Awaiting decision"
+        };
+        presentation.action = format!(
+            "{label}, exact pass {pass}. {}{command}",
+            duty.explanation()
+        );
     }
     Some(presentation)
 }

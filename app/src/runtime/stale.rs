@@ -55,9 +55,14 @@ impl Stale {
         if wire::rooms::DesignCycles::concerns(kind) {
             self.board = true;
         }
-        // Membership changes can change ownership and exclusive reservations
-        // even when no task head moved.
-        if matches!(kind, FactKind::LaneSeated | FactKind::LaneRemoved) {
+        // Residency and role changes can change who can act without moving a task head.
+        if matches!(
+            kind,
+            FactKind::LaneSeated
+                | FactKind::LaneRemoved
+                | FactKind::LaneHeld
+                | FactKind::LaneResumed
+        ) {
             self.board = true;
         }
         match kind.as_str().split_once("::") {
@@ -84,6 +89,7 @@ impl Stale {
             // The settings read carries every principal's display identity,
             // and the principal listing their roles and capabilities.
             Some(("principal", _)) => {
+                self.board = true;
                 self.settings = true;
                 self.principals = true;
             }

@@ -364,22 +364,22 @@ fn client_next(repository: Host<'_>, contract: &Contract) -> TaskNext {
                 return Outcome::Reply(design_request_reply(&board, request));
             }
             NextWorkState::DesignDecision {
-                task, pass, duty, ..
+                task,
+                pass,
+                proposal,
+                room,
+                decision,
+                duty,
             } => {
-                let eligible = if *duty == wire::rooms::ProposalDuty::LastResort {
-                    "No independent team peer can take this proposal; you may decide as last resort."
-                } else {
-                    "You may decide this proposal as an independent team peer."
-                };
-                return Outcome::Reply(Reply {
-                    position: ReplyPosition::Snapshot(board.cursor),
-                    body: CommandAnswer::Text(TextAnswer {
-                        text: format!(
-                            "Design {task} awaits a decision on exact pass {pass}. {eligible}\n\
-                             No claim changed. Read `spice task show {task} --full` before using `spice task decide`."
-                        ),
-                    }),
-                });
+                return preparation::decision_duty_reply(
+                    board.cursor,
+                    task,
+                    *pass,
+                    proposal,
+                    *room,
+                    *decision,
+                    *duty,
+                );
             }
             NextWorkState::Dry {
                 board: counts,

@@ -40,11 +40,11 @@ retained decision history, resolved through the Design's birth
 stamp under its current handle. The **Conversation** disclosure starts
 collapsed and shows its publication count; expanding it reveals the complete
 newest-first history. Live updates preserve that expansion; another Design
-starts collapsed. A completed pass awaiting the operator's decision opens in
-its **Yours** row in Work rather than in a separate panel. The
-conversation stays readable in every standing. Reading neither joins,
-acknowledges, authorizes, nor wakes anything. It commits no
-journal fact. Operator decision controls appear only on an open Design.
+starts collapsed. A completed pass opens its proposal in the ordinary Work
+row. Only the recorded owner's pending decision appears under **Yours**.
+Team decisions remain under waiting work in the browser, even when the
+operator can explicitly take over. The conversation stays readable in every
+standing. Reading neither joins, acknowledges, authorizes, nor wakes anything.
 Lanes refine a Design's statement through ordinary task edit authority, `spice
 task modify --pitch` for its problem sentence (the why), `task modify
 --description` or a `spice://task/HANDLE/description` write for the how, never
@@ -52,12 +52,11 @@ from the browser, which hosts only principal sessions.
 
 ## Finishing a Design
 
-The operator finishes a Design. A completed pass that offers no output opens
-in the Design's **Yours** row. It shows the pass fact, accepted decisions and
+The operator finishes a root Design. A completed pass that offers no output
+opens in its usual Work row. It shows the pass fact, accepted decisions and
 comments, released output commits and final reviews, and Drafts finishing
-withdraws. The statement, workflow, and claim witnesses follow in one compact
-row. Choose **Delivered** or **Premise failed**, enter a **Note**, and select
-**Finish**. **Return to the room** uses the same note but needs no outcome.
+withdraws. Choose **Finish: delivered** or **Finish: premise failed**. A
+comment is optional for Finish. **Return to the room** requires feedback.
 
 The board's recent-finished window remains capped at 20. Every accepted output
 of the mounted Design hydrates through the existing bounded targeted
@@ -84,10 +83,10 @@ board authority moves the row.
 
 ## Deciding a Design pass
 
-A completed pass whose Design offers outputs opens in its **Yours** row in
-Work. The final `task done` pins the revisions of the Design's filed direct
-Drafts. Saved or later-filed Drafts wait for another pass. The row names the
-pass and its tally: undecided, or accepted and rejected counts, plus
+A completed pass whose Design offers outputs opens in its ordinary Work row.
+The final `task done` pins the revisions of the Design's filed direct Drafts.
+Saved or later-filed Drafts wait for another pass. The row names who can act,
+the exact pass, and its tally: undecided, or accepted and rejected counts, plus
 **with comment** when the overall comment has text. Each output card keeps its handle-linked
 acceptance criteria directly between its pitch and its Accept/Reject controls,
 so every criterion and verdict are visible together without selecting an
@@ -120,6 +119,12 @@ output transitions, and absence of the new decision. An edit or room
 publication after that read refuses the decision as stale. The GUI keeps the serialized
 request internal. Resolution records verdicts, comments, and authorizations in
 one write; no later Authorize action exists.
+
+The workstation browser does not act as a lane. For team-owned work, an
+independent peer sees the exact proposal and how to decide through `spice task
+next`. If no independent peer can act, an admitted author sees the last-resort
+route there instead. Browser takeover is labeled **Take over** on the decision
+action; it does not make a proposal the operator's duty.
 
 Submission marks the Design's decision pending before the socket write and locks
 the decision fields beneath a dashed sending notice. Phone width pins the

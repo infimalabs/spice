@@ -45,6 +45,25 @@ pub(in crate::browser) fn render_standing_line(runtime: &AppRuntime, row: &Board
             </p>
         };
     };
+    if cycle.cycle == wire::rooms::DesignCycle::AwaitingDecision {
+        use wire::rooms::ProposalApproval;
+        let actor = match row
+            .design_proposal
+            .as_ref()
+            .and_then(|pass| pass.approval.as_ref())
+        {
+            Some(ProposalApproval::Operator { .. }) => "recorded owner",
+            Some(ProposalApproval::Team { .. }) => "owning team",
+            _ => "operator recovery",
+        };
+        return html! {
+            <p class="work-standing-line" data-room-standing=""
+                data-design-cycle={cycle.cycle.key()} data-cycle-actor={actor}>
+                {"Awaiting decision · "}<strong>{actor}</strong>{" · "}
+                {row.design_decision_duty.map_or("No public decision is available for this pass.", wire::rooms::ProposalDuty::explanation)}
+            </p>
+        };
+    }
     let action = design_next_action(false, Some(&cycle), target);
     html! {
         <p

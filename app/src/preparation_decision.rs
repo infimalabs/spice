@@ -1,9 +1,9 @@
-//! One operator decision over one Design's completed pass, read from its
+//! One decision over one Design's completed pass, read from its
 //! controlled graph: resolve each offered output, conclude or collapse a pass
 //! that offers none, or return the pass with material feedback; preview the
 //! effect; then submit once.
 //!
-//! A pass retains its exact offer; older offers are reconstructed for return.
+//! Every decision uses the resident's pinned offer.
 //! No verdict is assumed. An offer outside the current direct planning
 //! boundary can return for another pass, but cannot resolve.
 //!
@@ -310,21 +310,35 @@ impl DecisionDraft {
         let Some(pass) = design.design_cycle.pass else {
             return Err("preparation::pass-open: decide after the Design's pass ends".to_owned());
         };
-        let submitted = design.design_proposal.as_ref();
+        if pass != self.pass {
+            return Err(
+                "preparation::pass-moved: this draft belongs to an earlier pass".to_owned(),
+            );
+        }
+        let submitted = design.design_proposal.as_ref().ok_or_else(|| {
+            "preparation::exact-proposal-required: read the submitted proposal first".to_owned()
+        })?;
+        let duty = design
+            .design_decision_duty
+            .filter(|duty| duty.can_decide())
+            .ok_or_else(|| {
+                "preparation::decision-not-authorized: you cannot decide this proposal".to_owned()
+            })?;
+        if matches!(choice, Choice::Finish(_)) && !duty.can_finish() {
+            return Err(
+                "preparation::finish-authority: resolve or return this proposal".to_owned(),
+            );
+        }
         let basis = DecisionBasis {
-            statement: submitted.map_or(design.statement.position, |pass| pass.statement),
+            statement: submitted.statement,
             room,
-            outputs: submitted.map_or_else(
-                || offered_outputs(design_stamp, tasks).map(revision).collect(),
-                |pass| pass.outputs.clone(),
-            ),
+            outputs: submitted.outputs.clone(),
         };
         let outcome = self.decision_outcome(&basis.outputs, choice)?;
-        if submitted.is_some()
-            && !matches!(outcome, DecisionOutcome::Returned { .. })
+        if !matches!(outcome, DecisionOutcome::Returned { .. })
             && (basis.statement != design.statement.position
                 || basis.outputs.iter().any(|pinned| {
-                    find_task(tasks, &pinned.task).is_none_or(|row| revision(row) != *pinned)
+                    find_task(tasks, &pinned.task).is_none_or(|row| !matches_revision(row, pinned))
                 }))
         {
             return Err(
@@ -361,7 +375,7 @@ impl DecisionDraft {
                     basis,
                     outcome,
                 },
-                takeover: false,
+                takeover: duty.takeover(),
             },
             expected,
         })
@@ -459,23 +473,14 @@ pub(crate) fn invalid_design_output<'a>(
     })
 }
 
-/// The Design's offered work on `tasks`: every pending, acceptance-bearing
-/// Draft it controls.
-pub fn offered_outputs<'a>(
-    design: &'a TaskStamp,
-    tasks: &'a [BoardTask],
-) -> impl Iterator<Item = &'a BoardTask> {
-    tasks.iter().filter(move |task| {
-        let statement = &task.statement.body;
-        task.workflow.body.status.is_pending()
-            && task.workflow.body.is_draft()
-            && !statement.term.is_empty()
-            && statement.preparation.as_ref().is_some_and(|preparation| {
-                preparation.controller == *design && !preparation.filing_required
-            })
-    })
+pub(crate) fn matches_revision(task: &BoardTask, pinned: &OutputRevision) -> bool {
+    task.statement.body.born == pinned.task
+        && task.statement.position == pinned.statement
+        && task.workflow.position == pinned.workflow
+        && task.statement.body.dependencies == pinned.dependencies
 }
 
+#[cfg(test)]
 fn revision(task: &BoardTask) -> OutputRevision {
     OutputRevision {
         task: task.statement.body.born.clone(),
@@ -511,8 +516,7 @@ fn decision_witnesses(
         room: design.statement.body.born.clone(),
         head: basis.room,
     });
-    let revised_return =
-        design.design_proposal.is_some() && matches!(outcome, DecisionOutcome::Returned { .. });
+    let revised_return = matches!(outcome, DecisionOutcome::Returned { .. });
     for revision in basis.outputs.iter().filter(|_| !revised_return) {
         expected.push(Witness::Task {
             task: revision.task.clone(),
