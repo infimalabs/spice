@@ -362,8 +362,26 @@ fn spelled_board_task() -> serde_json::Value {
 fn task_detail_answer_round_trips_through_its_registered_shape() {
     let task: BoardTask =
         serde_json::from_value(spelled_board_task()).expect("board task fixture decodes");
+    let child: wire::TaskStamp = "1kKRRsDPx".parse().expect("fixture stamp");
     let expected = TaskDetailAnswer {
         task,
+        filing_acceptance: Some(wire::intent::DraftAcceptance {
+            child: wire::TaskHandle::for_topic(
+                &"/work/task".parse::<wire::Topic>().expect("fixture topic"),
+                &child,
+            ),
+            expected: [
+                wire::Witness::Task {
+                    task: child.clone(),
+                    head: seq(4),
+                },
+                wire::Witness::Workflow {
+                    task: child,
+                    head: seq(7),
+                    phase: wire::Phase::Todo,
+                },
+            ],
+        }),
         media: vec![
             wire::Media::from_base64("capture.png", "image/png", "iVBORw0KGgo=")
                 .expect("fixture media admits"),

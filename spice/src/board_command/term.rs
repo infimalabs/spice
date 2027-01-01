@@ -22,7 +22,10 @@ pub(crate) enum Term<'a, T = BoardTask> {
     Missing,
 }
 
-fn term<'a>(board: &'a BoardAnswer, statement: &wire::intent::BoardStatement) -> Term<'a> {
+pub(super) fn term<'a>(
+    board: &'a BoardAnswer,
+    statement: &wire::intent::BoardStatement,
+) -> Term<'a> {
     project_term(
         &statement.term,
         &statement.born,
@@ -290,6 +293,23 @@ pub(super) fn term_witnesses(board: &BoardAnswer, task: &BoardTask, expected: &m
     }
 }
 
+/// Refuse a child contract the caller did not read at these exact heads.
+pub(super) fn require_child_witnesses(
+    command: &wire::AdmittedCommand,
+    task: &TaskHandle,
+    child: &BoardTask,
+) -> Result<(), Outcome<CommandAnswer>> {
+    let expected = command.expected();
+    if expected.contains(&statement_witness(child)) && expected.contains(&workflow_witness(child)) {
+        return Ok(());
+    }
+    Err(refusal(
+        "task::term-witness-missing",
+        Some(task.to_string()),
+        "read the current task and the child carrying its acceptance, then retry",
+    ))
+}
+
 /// Admit a successful completion of `task` only on an acceptance contract:
 /// its own statement, or a qualifying direct child whose statement and
 /// workflow the command witnessed.
@@ -300,22 +320,13 @@ pub(super) fn require_term(
     task: &wire::TaskStamp,
 ) -> Result<(), Outcome<CommandAnswer>> {
     let row = visible_task(snapshot, task)?;
-    let witnessed = |work: &BoardTask| {
-        let expected = command.expected();
-        expected.contains(&statement_witness(work)) && expected.contains(&workflow_witness(work))
-    };
-    let handle = row.statement.body.handle.to_string();
+    let handle = &row.statement.body.handle;
     match term(&snapshot.answer, &row.statement.body) {
         Term::Own => Ok(()),
-        Term::Child(child) if witnessed(child) => Ok(()),
-        Term::Child(_) => Err(refusal(
-            "task::term-witness-missing",
-            Some(handle),
-            "read the current task and the child carrying its acceptance, then retry",
-        )),
+        Term::Child(child) => require_child_witnesses(command, handle, child),
         Term::Missing => Err(refusal(
             "task::term-missing",
-            Some(handle.clone()),
+            Some(handle.to_string()),
             format!(
                 "a task completes only on an acceptance contract: add one with `spice task \
                  modify {handle} --term TEXT`, or file a direct child with substantive acceptance; \

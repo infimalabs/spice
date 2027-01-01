@@ -87,11 +87,24 @@ fn working_task_selection(
     observed: &bus::TaskSnapshot,
     roots: &[wire::TaskStamp],
 ) -> std::collections::BTreeSet<wire::TaskStamp> {
-    let pending = observed
+    let mut pending = observed
         .allocation_frontier()
         .map(|heads| heads.statement().body().born.clone())
         .chain(roots.iter().cloned())
         .collect::<Vec<_>>();
+    for root in roots {
+        if observed.task_heads(root).is_some_and(|heads| {
+            heads.workflow().body().is_draft()
+                && heads.statement().body().intent == Some(wire::TaskIntent::Plan)
+                && !substantive_term(&heads.statement().body().term)
+        }) {
+            pending.extend(
+                planning::plan_outputs(root, observed.tasks().iter())
+                    .into_iter()
+                    .map(|heads| heads.statement().body().born.clone()),
+            );
+        }
+    }
     expand_task_selection(observed, pending)
 }
 

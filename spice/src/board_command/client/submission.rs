@@ -990,7 +990,10 @@ pub(in crate::board_command) fn mutation_read(
         .collect();
     // Completion and edit witnesses inspect linked graph context, including
     // settled prerequisites and preparation controllers.
-    let mut dependencies = matches!(contract.path, ["task", "done" | "review" | "modify"]);
+    let mut dependencies = matches!(
+        contract.path,
+        ["task", "done" | "file" | "review" | "modify"]
+    );
     // Every handle an option names joins the scoped read.
     for (argument, invalid, graph) in [
         ("AFTER", "task::dependency-invalid", true),
