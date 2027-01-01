@@ -398,6 +398,7 @@ pub(super) async fn run_surface(
     )
     .await?
     else {
+        wakes.lifecycle.release_power(progress);
         return stop_surface(publication, shutdown, server_task).await;
     };
     let _ = progress.write_all(&message_startup.diagnostic);
@@ -558,6 +559,7 @@ async fn await_message_startup(
                 accept_continuation(command_surface, seats, wakes, controls, diagnostic, continued)
                     .await?;
             }
+            () = wakes.lifecycle.wait_power_idle() => wakes.lifecycle.release_power(diagnostic),
             ending = &mut *server_task => return Err(server_outcome(ending)),
         }
     }
@@ -691,6 +693,7 @@ impl LiveSurface<'_, '_> {
                 self.diagnostic,
             )?;
         }
+        self.wakes.lifecycle.release_power(self.diagnostic);
         self.wakes.timers.synchronize(self.bus)?;
         stop_surface(publication, shutdown, self.server_task).await
     }
@@ -726,6 +729,9 @@ impl LiveSurface<'_, '_> {
             () = narration::wait(narration_deadline) => accept_narration_turn(
                 bus, epoch, self.seats, command_surface, self.message_state.as_ref(), self.diagnostic,
             )?,
+            () = self.wakes.lifecycle.wait_power_idle() => {
+                self.wakes.lifecycle.release_power(self.diagnostic);
+            }
             completed = receive_judgment(&mut self.taste_completions) => accept_judgment(
                 bus, epoch, command_surface, self.taste_submitter.as_deref_mut(), completed?,
             )?,

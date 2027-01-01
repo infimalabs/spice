@@ -123,7 +123,7 @@ pub(super) async fn dispatch_control(
     let (outcome, effects) = match dispatched {
         CommandDispatch::Complete { outcome, effects } => (outcome, effects),
         CommandDispatch::Launch(launch) => {
-            lifecycle.begin_external_launch(launch.lane);
+            lifecycle.begin_external_launch(launch.lane, diagnostic);
             launches.start_command(launch, request, lifecycle_released, command, epoch);
             return Ok(ControlDispatch::default());
         }

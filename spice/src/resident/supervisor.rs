@@ -471,19 +471,28 @@ pub(super) fn adopt(
     }
 }
 
-/// The exact claim owned by an idle live occupant, when its durable supervisor
-/// state proves one.
-pub(super) fn idle_claim(
+/// Phase of the exact occupant from its supervisor, not its seating or claim.
+pub(super) enum OccupantActivity {
+    Running,
+    Idle(terminal::ServiceClaim),
+    Inactive,
+}
+
+pub(super) fn occupant_activity(
     paths: &RuntimePaths,
     lane: CanonicalUuid,
     occupant: CanonicalUuid,
-) -> CommandResult<Option<terminal::ServiceClaim>> {
+) -> CommandResult<OccupantActivity> {
     let Some((_, state)) = ending::durable_state(paths, lane, occupant)? else {
-        return Ok(None);
+        return Ok(OccupantActivity::Inactive);
     };
-    Ok((state.phase == Phase::Idle)
-        .then_some(state.claim)
-        .flatten())
+    Ok(match state.phase {
+        Phase::Running => OccupantActivity::Running,
+        Phase::Idle => state
+            .claim
+            .map_or(OccupantActivity::Inactive, OccupantActivity::Idle),
+        Phase::Starting | Phase::Exited | Phase::Failed => OccupantActivity::Inactive,
+    })
 }
 
 /// Whether the supervisor record beneath `supervisors` for this seated

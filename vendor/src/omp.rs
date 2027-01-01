@@ -475,6 +475,9 @@ fn render(
 /// config cannot loosen them. These are settings and command gates, not
 /// containment: a process eval spawns, an omp binary named by path, or a
 /// hand-written network call is outside them.
+///
+/// On macOS the resident owns idle-system power; the RPC session may stay
+/// alive while parked and therefore must not own its own sleep assertion.
 #[must_use]
 pub fn config_overlay(auto_compact_threshold_tokens: u64, lsp: bool) -> String {
     let mut overlay = format!("compaction:\n  thresholdTokens: {auto_compact_threshold_tokens}\n");
@@ -486,6 +489,9 @@ pub fn config_overlay(auto_compact_threshold_tokens: u64, lsp: bool) -> String {
     overlay.push_str(
         "eval:\n  tools:\n    enabled: false\n  autoBackground:\n    enabled: true\ncommit:\n  enabled: false\ntask:\n  maxRecursionDepth: 0\n  crossInstance: false\ntodo:\n  reminders: false\nproviders:\n  openaiLiveSteering: false\ntools:\n  intentTracing: true\n",
     );
+    if cfg!(target_os = "macos") {
+        overlay.push_str("power:\n  sleepPrevention: \"off\"\n");
+    }
     overlay.push_str(
         "collab:\n  autoStart: \"off\"\nimages:\n  urls:\n    enabled: false\nspotlight:\n  experiment:\n    enabled: false\ndev:\n  autoqa: false\nbash:\n  patterns:\n",
     );

@@ -42,6 +42,7 @@ fn an_unfinished_regular_job_holds_claim_continuation_but_not_urgent_steering() 
     assert_eq!(targets[0].drain_queue, Available::None);
     let job = Some(wire::body::LanePark::Job { until: delivered });
     assert_eq!(targets[0].park, job, "the deferred continuation is parked");
+    assert!(!dispatchable(&targets, &Backoff::default(), instant(10)));
     assert_eq!(
         held(&targets, instant(10)),
         Resolution::Wait {
@@ -69,6 +70,7 @@ fn an_unfinished_regular_job_holds_claim_continuation_but_not_urgent_steering() 
     );
 
     targets[0].pending_inbox = true;
+    assert!(dispatchable(&targets, &Backoff::default(), instant(10)));
     assert_eq!(
         held(&targets, instant(10)),
         Resolution::Attempt {
@@ -82,6 +84,7 @@ fn an_unfinished_regular_job_holds_claim_continuation_but_not_urgent_steering() 
     let mut targets = [vacant_holder()];
     await_regular_jobs(&mut targets, delivered, |_| Some(delivered));
     assert_eq!(targets[0].park, None, "an expired job parks nothing");
+    assert!(dispatchable(&targets, &Backoff::default(), delivered));
     assert_eq!(
         held(&targets, delivered),
         Resolution::Attempt {
