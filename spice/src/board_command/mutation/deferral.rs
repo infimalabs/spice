@@ -194,10 +194,8 @@ fn append_deferral_release(
         fact: position,
         ..released
     });
-    if let Some(retraction) = board::round::Retraction::after_design_deferral(entry, actor) {
-        retraction
-            .append(write, freed)
-            .map_err(|error| store_fault("task::defer-release-target", error.to_string()))?;
+    if let Some(restart) = board::round::DesignRestart::after_deferral(entry, actor) {
+        restart.append(write, freed);
     }
     Ok(())
 }

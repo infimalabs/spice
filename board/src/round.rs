@@ -7,7 +7,6 @@
 use std::borrow::Borrow;
 use std::error::Error;
 use std::fmt;
-use std::num::NonZeroU32;
 
 use journal::{BuildError, FactCause, JournalWrite, PendingFact};
 use wire::{AnyFact, Instant, Phase, Seq, TaskStamp, body};
@@ -132,11 +131,7 @@ impl Closure {
     where
         B: Borrow<AnyFact>,
     {
-        if !closure_ready(
-            post,
-            post.completion().target(&post.workflow().phase),
-            post.is_held(),
-        ) {
+        if !closure_ready(post, post.is_held()) {
             return Ok(None);
         }
         let evidence = RoundEvidence::read(post, fact)?;
@@ -156,12 +151,7 @@ impl Closure {
         {
             return false;
         }
-        let completion = entry.completion();
-        let phase = &entry.workflow().phase;
-        let target = completion
-            .retraction(phase, completion.arrivals.len())
-            .unwrap_or_else(|| completion.target(phase));
-        closure_ready(entry, target, false)
+        closure_ready(entry, false)
     }
 
     /// Close `entry`'s current round with `evidence`, advancing its ladder as
@@ -265,8 +255,11 @@ fn is_design_pass(entry: &Entry) -> bool {
     wire::intent::is_open_design(entry.statement().intent, entry.workflow())
 }
 
-fn closure_ready(entry: &Entry, target: NonZeroU32, held: bool) -> bool {
-    !held && !is_design_pass(entry) && entry.completion().arrivals.len() >= target.get() as usize
+fn closure_ready(entry: &Entry, held: bool) -> bool {
+    !held
+        && !is_design_pass(entry)
+        && entry.completion().arrivals.len()
+            >= entry.completion().target(&entry.workflow().phase).get() as usize
 }
 
 /// Whether a staffing change would leave a Design with no final holder
@@ -282,97 +275,43 @@ fn full_unheld_design(entry: &Entry, completion: &wire::CompletionHead, held: bo
         && completion.arrivals.len() >= completion.target(&entry.workflow().phase).get() as usize
 }
 
-/// Withdraw a join-grown target slot on release. If that or an earlier
-/// target edit leaves a Design's round full but unsubmitted, reopen its
-/// arrivals without losing its room evidence or work.
+/// Reopen an unsubmitted Design's full arrival round when its final holder
+/// leaves. The phase target and room evidence stay in place.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Retraction {
+pub struct DesignRestart {
     task: TaskStamp,
-    phase: Phase,
-    target: Option<NonZeroU32>,
     completion: wire::CompletionHead,
-    restart: bool,
 }
 
-impl Retraction {
-    /// What staffing the entry owes once a claim has ended.
+impl DesignRestart {
+    /// Decide from the entry after the claim has ended.
     #[must_use]
     pub fn owed(post: &Entry) -> Option<Self> {
-        Self::with_active(post, post.active_claims().count())
+        Self::when_unheld(post, post.is_held())
     }
 
-    /// What a Design owes when its deferring holder releases a claim.
+    /// Decide from the entry before the deferring holder's claim ends.
     #[must_use]
-    pub fn after_design_deferral(entry: &Entry, actor: &wire::Actor) -> Option<Self> {
-        if !is_design_pass(entry) {
-            return None;
-        }
-        let active = entry
+    pub fn after_deferral(entry: &Entry, actor: &wire::Actor) -> Option<Self> {
+        let other_holder = entry
             .active_claims()
-            .filter(|held| held.claim().actor != *actor)
-            .count();
-        Self::with_active(entry, active)
+            .any(|held| held.claim().actor != *actor);
+        Self::when_unheld(entry, other_holder)
     }
 
-    fn with_active(post: &Entry, active: usize) -> Option<Self> {
-        let phase = post.workflow().phase;
-        let held = active != 0;
-        let occupied = active + post.completion().arrivals.len();
-        let target = post.completion().retraction(&phase, occupied);
-        if target.is_none() && !full_unheld_design(post, post.completion(), held) {
-            return None;
-        }
-        let mut completion = post.completion().clone();
-        if let Some(target) = target {
-            completion.set_target(phase, target);
-        }
-        let restart = full_unheld_design(post, &completion, held);
-        if restart {
-            completion.arrivals.clear();
-        }
-        Some(Self {
-            task: post.born().clone(),
-            phase,
-            target,
-            completion,
-            restart,
+    fn when_unheld(entry: &Entry, held: bool) -> Option<Self> {
+        let completion = entry.completion();
+        full_unheld_design(entry, completion, held).then(|| Self {
+            task: entry.born().clone(),
+            completion: completion.clone(),
         })
     }
 
-    /// `post` with the resulting staffing and arrivals.
-    #[must_use]
-    pub fn apply(&self, post: Entry) -> Entry {
-        post.with_completion(self.completion.clone())
-    }
-
-    /// Append the resulting completion head, recording any target reduction
-    /// as a consequence of the release.
-    ///
-    /// # Errors
-    ///
-    /// Returns the journal's build error when the fact cannot be staged.
-    pub fn append(self, write: &mut JournalWrite, released: PendingFact) -> Result<(), BuildError> {
-        let fact = match self.target {
-            Some(target) => write.fact(
-                body::CompletionTargeted {
-                    task: self.task.clone(),
-                    phase: self.phase,
-                    target,
-                },
-                FactCause::Pending(released),
-            )?,
-            None => released,
-        };
-        let completion = self.completion;
-        let restart = self.restart;
-        write.completion_head(self.task, fact, move |fact| {
-            if restart {
-                completion.reopened(fact)
-            } else {
-                completion
-            }
+    /// Use the claim-ending fact as the new arrival round's boundary.
+    pub fn append(self, write: &mut JournalWrite, released: PendingFact) {
+        write.completion_head(self.task, released, move |fact| {
+            self.completion.reopened(fact)
         });
-        Ok(())
     }
 }
 

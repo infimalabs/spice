@@ -120,10 +120,6 @@ flowchart LR
 - `task free`, self-deferral and plan completion park work. Peer deferral changes
   scheduling, never possession; deferring another holder's open Design
   [asks it to free](invariants/identity.md#work-deferral-stops-an-open-design).
-  A final holder's `task free` can close an ordinary round using earlier
-  arrivals if a join-grown target retracts far enough. Adding a prerequisite
-  does not keep that round open. If another arrival is required, the operator
-  sets a fixed phase target before the holder frees.
 - [Handoffs after lapse or steal](model/boundaries.md#claim-handoff-recovery)
   preserve the outgoing lane and keep a failed capture independently recoverable.
 - A refused guarded write restores claim and lane, including staged/worktree

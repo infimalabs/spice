@@ -708,8 +708,8 @@ pub struct TaskDepends {
 
 /// Set how many distinct lanes complete one flow phase of a task.
 ///
-/// Only the operator edits explicit targets. A join can grow a full phase
-/// atomically with the claim that fills its new slot.
+/// The operator can set any phase target. A holder can raise the phase it
+/// currently holds. An accepted join may raise a full target with its claim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskTarget {

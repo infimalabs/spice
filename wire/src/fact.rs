@@ -240,8 +240,8 @@ macro_rules! vocabulary {
             /// A lane's invitation through the command door admits the
             /// message its captured URL write carried in the same write, so
             /// the invitation and its message stand or fall together.
-            /// A lease lapse withdraws the lapsed participant's grown slot
-            /// and closes its round in the timer's own transaction.
+            /// A lease lapse can close an already-satisfied round in the
+            /// timer's transaction.
             /// A peer input that lapses, is dead-lettered or is cancelled ends
             /// its open line in the write that retires it.
             #[must_use]
@@ -255,9 +255,7 @@ macro_rules! vocabulary {
                             crate::Actor::Spice | crate::Actor::Lane(_)
                         ) | (Self::SteerLapsed, Producer::AckScanner, crate::Actor::Lane(_))
                             | (
-                                Self::TaskRoundCompleted
-                                    | Self::TaskPhased
-                                    | Self::CompletionTargeted,
+                                Self::TaskRoundCompleted | Self::TaskPhased,
                                 Producer::BusTimer,
                                 _,
                             )

@@ -21,9 +21,8 @@ pub struct CompletionHead {
     /// Completion target of each phase that needs more than one lane.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub targets: BTreeMap<Phase, NonZeroU32>,
-    /// The part of each target the operator asked for. A target above its
-    /// ask grew by joins, and each grown slot leaves with the participant
-    /// that filled it.
+    /// Explicit staffing requests retained alongside the admitted targets.
+    /// Departures use the admitted target, not this historical floor.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub asked: BTreeMap<Phase, NonZeroU32>,
     /// Fact that opened the current round: the task's creation, or its
@@ -63,12 +62,6 @@ impl CompletionHead {
         self.targets.get(phase).copied().unwrap_or(NonZeroU32::MIN)
     }
 
-    /// Distinct lanes the operator asked `phase` for; one when never asked.
-    #[must_use]
-    pub fn asked(&self, phase: &Phase) -> NonZeroU32 {
-        self.asked.get(phase).copied().unwrap_or(NonZeroU32::MIN)
-    }
-
     /// Set `phase`'s target, storing only targets above one.
     pub fn set_target(&mut self, phase: Phase, target: NonZeroU32) {
         if target == NonZeroU32::MIN {
@@ -78,7 +71,7 @@ impl CompletionHead {
         }
     }
 
-    /// Set `phase`'s target as the operator's ask, storing only asks above one.
+    /// Set `phase`'s explicit target, storing only asks above one.
     pub fn ask(&mut self, phase: Phase, target: NonZeroU32) {
         if target == NonZeroU32::MIN {
             self.asked.remove(&phase);
@@ -86,18 +79,6 @@ impl CompletionHead {
             self.asked.insert(phase, target);
         }
         self.set_target(phase, target);
-    }
-
-    /// The target `phase` falls back to once only `occupied` claims and
-    /// arrivals remain: the operator's ask or the occupancy, whichever is
-    /// higher. None when the current target already stands there.
-    #[must_use]
-    pub fn retraction(&self, phase: &Phase, occupied: usize) -> Option<NonZeroU32> {
-        let occupied = u32::try_from(occupied).ok()?;
-        let floor = self
-            .asked(phase)
-            .max(NonZeroU32::new(occupied).unwrap_or(NonZeroU32::MIN));
-        (floor < self.target(phase)).then_some(floor)
     }
 
     /// Whether `lane` already completed the current round.

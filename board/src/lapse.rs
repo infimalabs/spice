@@ -13,7 +13,7 @@ use wire::{
 };
 
 use crate::Entry;
-use crate::round::{Closure, Retraction, RoundError};
+use crate::round::{Closure, DesignRestart, RoundError};
 
 const CHANGED: &str = "lapse inputs changed before expiry could commit";
 
@@ -229,7 +229,7 @@ struct Observation {
     claim: JournalHead<wire::ClaimHead>,
     lease: JournalHead<wire::LeaseHead>,
     residency: JournalHead<wire::ResidencyHead>,
-    retraction: Option<Retraction>,
+    restart: Option<DesignRestart>,
     closure: Option<Closure>,
 }
 
@@ -293,11 +293,7 @@ fn observe(
         bodies.claims,
     )
     .map_err(|error| GuardError::Invalid(format!("task {task} is invalid: {error}")))?;
-    let retraction = Retraction::owed(&post);
-    let post = match &retraction {
-        Some(retraction) => retraction.apply(post),
-        None => post,
-    };
+    let restart = DesignRestart::owed(&post);
     let closure = Closure::owed(&post, request.at, |seq| {
         read.room_fact(seq)
             .map(|found| found.map(|envelope| envelope.fact))
@@ -319,7 +315,7 @@ fn observe(
         claim,
         lease,
         residency,
-        retraction,
+        restart,
         closure,
     })
 }
@@ -424,10 +420,8 @@ fn build_write(
         next.fact = position;
         next
     });
-    if let Some(retraction) = observed.retraction.take() {
-        retraction
-            .append(&mut write, fact)
-            .map_err(LapseError::Build)?;
+    if let Some(restart) = observed.restart.take() {
+        restart.append(&mut write, fact);
     }
     let closed = match observed.closure.take() {
         Some(closure) => {

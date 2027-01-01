@@ -14,6 +14,20 @@ impl ValidatedSnapshot {
             guard(write, vec![completion_witness(row), claim_witness(row)]);
         }
     }
+
+    /// Settlement uses the phase's entire staffing, not just the acting claim.
+    pub(in crate::board_command) fn guard_round(&self, write: &mut JournalWrite, entry: &Entry) {
+        let row = task_heads_by_stamp(&self.answer, entry.born())
+            .expect("validated entry has a corresponding task row");
+        guard(
+            write,
+            vec![
+                super::super::client::workflow_witness(row),
+                completion_witness(row),
+                claim_witness(row),
+            ],
+        );
+    }
 }
 
 /// Refuse an allocator write when its exact witnesses, residency, compact

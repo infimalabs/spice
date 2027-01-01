@@ -155,7 +155,7 @@ fn todo_row(target: u32, holder: Option<CanonicalUuid>, team: CanonicalUuid) -> 
 }
 
 #[test]
-fn held_claim_guidance_distinguishes_join_growth_from_required_arrivals() {
+fn held_claim_guidance_warns_only_when_arrivals_already_satisfy_the_target() {
     let holder = uuid(1);
     let actor = Actor::Lane(holder);
     let entry = todo_row(3, Some(holder), uuid(4));
@@ -169,20 +169,20 @@ fn held_claim_guidance_distinguishes_join_growth_from_required_arrivals() {
             lane: uuid(index),
         })
         .collect();
-    let entry = entry.with_completion(completion.clone());
+    let unsatisfied = entry.clone().with_completion(completion.clone());
+    let notice = retained_notice(REPEAT_GUIDANCE_FROM, None, Some((&unsatisfied, &actor)));
+    assert!(notice.contains("`spice task depends` on it, then `spice task free`"));
+    assert!(!notice.contains("can close") && !notice.contains("spice task target"));
+
     let phase = entry.workflow().phase;
-    let notice = retained_notice(REPEAT_GUIDANCE_FROM, None, Some((&entry, &actor)));
+    completion.ask(phase, std::num::NonZeroU32::new(2).unwrap());
+    let satisfied = entry.with_completion(completion);
+    let notice = retained_notice(REPEAT_GUIDANCE_FROM, None, Some((&satisfied, &actor)));
     assert!(notice.contains("using the arrivals already recorded, even after adding a dependency"));
     assert!(notice.contains(&format!(
         "spice task target {} {phase} TARGET",
-        entry.handle()
+        satisfied.handle()
     )));
-
-    completion.ask(phase, std::num::NonZeroU32::new(3).unwrap());
-    let fixed = entry.with_completion(completion);
-    let notice = retained_notice(REPEAT_GUIDANCE_FROM, None, Some((&fixed, &actor)));
-    assert!(notice.contains("`spice task depends` on it, then `spice task free`"));
-    assert!(!notice.contains("can close") && !notice.contains("spice task target"));
 }
 
 #[test]
