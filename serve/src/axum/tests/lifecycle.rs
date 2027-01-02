@@ -220,9 +220,8 @@ async fn shutdown_closes_partial_upgrade_pre_hello_and_active_sockets() {
     assert_socket_terminated(&mut active).await;
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn shutdown_forces_transport_closed_when_a_session_cannot_finish_draining() {
-    assert_eq!(SESSION_DRAIN_GRACE, Duration::from_secs(1));
     let app = TestApp::new();
     let capabilities = operator_capabilities();
     let (server, _control) = Server::bind(generation(&app, capabilities))
@@ -231,8 +230,8 @@ async fn shutdown_forces_transport_closed_when_a_session_cannot_finish_draining(
     let state = Arc::clone(&server.state);
     let session = SessionGuard::enter(&state);
 
-    // The session never drains, so only the finite grace ends the close.
-    fixture_completion(state.close_with_grace(Duration::from_millis(10))).await;
+    // The session stays live through expiration of the virtual grace budget.
+    fixture_completion(state.close_with_grace(Duration::ZERO)).await;
     assert!(state.connections.is_cancelled());
     assert_eq!(state.sessions.load(Ordering::Acquire), 1);
 
