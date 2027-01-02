@@ -324,10 +324,18 @@ impl DecisionDraft {
             .ok_or_else(|| {
                 "preparation::decision-not-authorized: you cannot decide this proposal".to_owned()
             })?;
-        if matches!(choice, Choice::Finish(_)) && !duty.can_finish() {
-            return Err(
-                "preparation::finish-authority: resolve or return this proposal".to_owned(),
-            );
+        if matches!(choice, Choice::Finish(_)) {
+            if !duty.can_finish() {
+                return Err(
+                    "preparation::finish-authority: return the pass under operator recovery"
+                        .to_owned(),
+                );
+            }
+            if !submitted.outputs.is_empty() {
+                return Err(
+                    "preparation::finish-offer-pending: resolve or return the offer".to_owned(),
+                );
+            }
         }
         let basis = DecisionBasis {
             statement: submitted.statement,

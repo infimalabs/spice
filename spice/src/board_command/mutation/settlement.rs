@@ -204,12 +204,13 @@ pub(in crate::board_command) struct DecisionWrite<'a> {
 }
 
 /// Stage an accepted pass recommendation into the decision's own write,
-/// through the same admission and heads as `task finish`.
+/// with the proposal's admitted authority and the root settlement guards.
 pub(in crate::board_command) fn stage_conclusion(
     bus: &Bus,
     command: &wire::AdmittedCommand,
     conclude: &TaskConclude,
     decision: DecisionWrite<'_>,
+    route: wire::rooms::ProposalDecisionRoute,
 ) -> Result<Vec<TaskHandle>, Outcome<CommandAnswer>> {
     let DecisionWrite {
         write,
@@ -226,7 +227,8 @@ pub(in crate::board_command) fn stage_conclusion(
     )?;
     guard_task_projection(write, snapshot.answer.task_barrier.clone());
     let entry = admitted_entry(&snapshot, settlement)?;
-    guard_operator_finish(write, entry);
+    require_finishable_pass(&snapshot, entry, Some(route))?;
+    guard_root_finish(write, entry);
     let oops_generation = prepare_oops_settlement(write, &snapshot, entry)?;
     stage_with_controlled(
         write,
@@ -367,6 +369,11 @@ fn settle(
         Ok(entry) => entry,
         Err(outcome) => return outcome,
     };
+    if matches!(settlement, Settlement::Conclude(_))
+        && let Err(outcome) = require_finishable_pass(&snapshot, entry, None)
+    {
+        return outcome;
+    }
     if entry.is_draft() && !matches!(settlement, Settlement::Delete(_)) {
         return refusal(
             "task::draft-settlement-refused",
@@ -390,7 +397,7 @@ fn settle(
     snapshot.guard_ownership(&mut write);
     guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
     if matches!(settlement, Settlement::Conclude(_)) {
-        guard_operator_finish(&mut write, entry);
+        guard_root_finish(&mut write, entry);
     }
     let oops_generation = match prepare_oops_settlement(&mut write, &snapshot, entry) {
         Ok(generation) => generation,
@@ -706,15 +713,13 @@ fn admitted_entry<'a>(
         let (reason, remedy) = settlement.claimed_refusal();
         return Err(refusal(reason, Some(claim.actor.to_string()), remedy));
     }
-    if matches!(settlement, Settlement::Conclude(_)) {
-        require_finishable_pass(snapshot, entry)?;
-    }
     Ok(entry)
 }
 
 fn require_finishable_pass(
     snapshot: &ValidatedSnapshot,
     entry: &Entry,
+    route: Option<wire::rooms::ProposalDecisionRoute>,
 ) -> Result<(), Outcome<CommandAnswer>> {
     if task_heads_by_stamp(&snapshot.answer, entry.born())?
         .nested_acceptance
@@ -739,9 +744,15 @@ fn require_finishable_pass(
             ));
         };
         if submitted.outputs.is_empty()
-            && matches!(submitted.approval,
-                Some(wire::rooms::ProposalApproval::Operator { principal })
-                    if snapshot.answer.principal == Actor::Principal(principal))
+            && (matches!(
+                route,
+                Some(
+                    wire::rooms::ProposalDecisionRoute::Peer
+                        | wire::rooms::ProposalDecisionRoute::LastResort
+                )
+            ) || matches!(submitted.approval,
+                    Some(wire::rooms::ProposalApproval::Operator { principal })
+                        if snapshot.answer.principal == Actor::Principal(principal)))
         {
             return Ok(());
         }
@@ -756,7 +767,7 @@ fn require_finishable_pass(
 
 /// The projection guard protects the containment and intent heads. Also
 /// refuse if the parent accepted the Design since the settlement was planned.
-fn guard_operator_finish(write: &mut JournalWrite, entry: &Entry) {
+fn guard_root_finish(write: &mut JournalWrite, entry: &Entry) {
     let Some(preparation) = &entry.statement().preparation else {
         return;
     };

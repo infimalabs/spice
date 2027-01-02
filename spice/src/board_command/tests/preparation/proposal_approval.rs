@@ -1,4 +1,5 @@
 use super::*;
+use crate::board_command::tests::completion_target::set_target;
 use crate::board_command::tests::join::invite::reseat;
 use wire::rooms::{ProposalDecisionRoute, ProposalDuty};
 
@@ -114,7 +115,7 @@ fn return_pass(
     )
 }
 
-fn awaiting_design(bus: &Bus, epoch: CanonicalUuid, author: &Seat, team: bool) -> TaskHandle {
+fn start_design(bus: &Bus, epoch: CanonicalUuid, author: &Seat, team: bool) -> TaskHandle {
     let actor = if team {
         Actor::Lane(author.lane)
     } else {
@@ -142,6 +143,11 @@ fn awaiting_design(bus: &Bus, epoch: CanonicalUuid, author: &Seat, team: bool) -
     ));
     let design = TaskHandle::for_topic(&topic, &born);
     capture_design(bus, epoch, author, &design);
+    design
+}
+
+fn awaiting_design(bus: &Bus, epoch: CanonicalUuid, author: &Seat, team: bool) -> TaskHandle {
+    let design = start_design(bus, epoch, author, team);
     add_plan_output(bus, epoch, &design, "Proposed plan");
     if team {
         add_plan_output(bus, epoch, &design, "Alternate plan");
@@ -230,7 +236,8 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
     seat_peer_during_last_resort_decision(&bus, epoch, &seats, &design);
     crate::resident::assert_design_decision_wake(
         &bus.task_snapshot().unwrap(),
-        [seats[1].lane, seats[2].lane],
+        seats[1].lane,
+        Some(seats[2].lane),
     );
     let count = fact_count(&bus);
     assert_eq!(
@@ -382,6 +389,18 @@ fn a_team_root_records_only_explicit_last_resort_or_operator_recovery() {
         };
         let count = fact_count(&bus);
         assert_eq!(
+            refusal_reason(&decide_as(
+                &bus,
+                epoch,
+                (Actor::Lane(seats[0].lane), false),
+                &design,
+                1,
+                read_pass(&bus, epoch, &design),
+                DecisionOutcome::Concluded { note: None },
+            )),
+            "preparation::finish-offer-pending"
+        );
+        assert_eq!(
             refusal_reason(&return_pass(
                 &bus,
                 epoch,
@@ -405,6 +424,184 @@ fn a_team_root_records_only_explicit_last_resort_or_operator_recovery() {
             .find_map(|row| row.fact.read::<wire::rooms::PreparationDecided>())
             .unwrap();
         assert_eq!(decision.route, Some(route));
+        clean(&root, bus);
+    }
+}
+
+fn submit_empty_team_pass(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seats: &[Seat],
+    participants: &[Seat],
+) -> TaskHandle {
+    let vacate = |row: &mut wire::LaneResidency| {
+        row.occupant = None;
+        row.session = None;
+        row.capabilities.clear();
+        row.disposition = "vacant".to_owned();
+    };
+    reseat(bus, epoch, |residency| {
+        for row in &mut residency.lanes {
+            row.team = seats[0].team;
+        }
+        for row in &mut residency.lanes[participants.len()..] {
+            vacate(row);
+        }
+    });
+    let design = start_design(bus, epoch, &seats[0], true);
+    assert_committed(set_target(
+        bus,
+        epoch,
+        &Actor::TEST_PRINCIPAL,
+        &design,
+        ("design", u32::try_from(participants.len()).unwrap()),
+    ));
+    for seat in &participants[1..] {
+        capture_for(bus, epoch, seat, &design);
+    }
+    for seat in participants {
+        assert_committed(end_pass(bus, epoch, seat, &design));
+    }
+    let submitter = Actor::Lane(participants.last().unwrap().lane);
+    let immediate = next_board(bus, epoch, submitter).next;
+    if participants.len() < seats.len() {
+        assert!(!matches!(
+            immediate,
+            Some(NextWorkState::DesignDecision { .. })
+        ));
+    } else {
+        assert!(matches!(
+            immediate,
+            Some(NextWorkState::DesignDecision { task, duty: ProposalDuty::LastResort, .. })
+                if task == design
+        ));
+        assert!(design_approval::vacant_deciders(&bus.task_snapshot().unwrap()).is_empty());
+        reseat(bus, epoch, |residency| {
+            for row in &mut residency.lanes {
+                vacate(row);
+            }
+        });
+    }
+    design
+}
+
+#[test]
+fn an_empty_team_pass_wakes_and_finishes_under_its_frozen_route() {
+    for (route, duty, delivered) in [
+        (ProposalDecisionRoute::Peer, ProposalDuty::Peer, true),
+        (
+            ProposalDecisionRoute::LastResort,
+            ProposalDuty::LastResort,
+            false,
+        ),
+    ] {
+        let (root, bus, epoch, seats) = fixture("team-finish-empty-proposal", 3);
+        let peer = duty == ProposalDuty::Peer;
+        let selected = &seats[2];
+        let participants = if peer { &seats[..2] } else { &seats[..] };
+        let design = submit_empty_team_pass(&bus, epoch, &seats, participants);
+        let proposal = read_pass(&bus, epoch, &design);
+        let outcome = if delivered {
+            DecisionOutcome::Concluded { note: None }
+        } else {
+            DecisionOutcome::Collapsed {
+                reason: "The premise did not hold.".to_owned(),
+            }
+        };
+        let finish = |actor, code| {
+            decide_as(
+                &bus,
+                epoch,
+                (actor, false),
+                &design,
+                code,
+                proposal.clone(),
+                outcome.clone(),
+            )
+        };
+        let count = fact_count(&bus);
+        assert_eq!(
+            refusal_reason(&finish(Actor::TEST_PRINCIPAL, 1)),
+            "preparation::decision-not-authorized"
+        );
+        assert_eq!(
+            refusal_reason(&decide_as(
+                &bus,
+                epoch,
+                (Actor::TEST_PRINCIPAL, true),
+                &design,
+                1,
+                proposal.clone(),
+                outcome.clone(),
+            )),
+            "preparation::finish-offer-pending"
+        );
+        assert_eq!(fact_count(&bus), count);
+        crate::resident::assert_design_decision_wake(
+            &bus.task_snapshot().unwrap(),
+            selected.lane,
+            None,
+        );
+        if peer {
+            let count = fact_count(&bus);
+            for seat in participants {
+                assert_eq!(
+                    refusal_reason(&finish(Actor::Lane(seat.lane), 1)),
+                    "preparation::decision-not-authorized"
+                );
+            }
+            assert_eq!(fact_count(&bus), count);
+        }
+        reseat(&bus, epoch, |residency| {
+            let row = &mut residency.lanes[2];
+            row.occupant = Some(selected.occupant);
+            row.disposition = "occupied".to_owned();
+        });
+        let actor = Actor::Lane(selected.lane);
+        let count = fact_count(&bus);
+        let Some(NextWorkState::DesignDecision {
+            task,
+            pass,
+            duty: actual,
+            proposal: offered,
+            room,
+            decision,
+        }) = next_board(&bus, epoch, actor.clone()).next
+        else {
+            panic!("the selected lane receives the exact decision without a claim");
+        };
+        assert_eq!(task, design);
+        assert_eq!(actual, duty);
+        assert_eq!(offered.statement, proposal.1.statement);
+        assert_eq!(offered.outputs, proposal.1.outputs);
+        assert_eq!(room, proposal.1.room);
+        assert_eq!(fact_count(&bus), count);
+        assert_committed(finish(actor.clone(), decision.get()));
+        let board = board(&bus, epoch, actor.clone());
+        let settled = &at(&board, &design).workflow.body;
+        assert!(settled.status.is_completed());
+        assert_eq!(settled.concluded_positively(), delivered);
+        let snapshot = bus.task_snapshot().unwrap();
+        let decided = snapshot
+            .facts()
+            .after(Some(pass))
+            .find(|row| {
+                row.actor == actor
+                    && row
+                        .fact
+                        .read::<wire::rooms::PreparationDecided>()
+                        .is_some_and(|decision| {
+                            decision.route == Some(route) && decision.decision.outcome == outcome
+                        })
+            })
+            .expect("the team actor recorded the decision");
+        assert!(snapshot.facts().after(Some(decided.seq)).any(|row| {
+            row.cause == Some(decided.seq)
+                && row
+                    .fact
+                    .read::<body::TaskConcluded>()
+                    .is_some_and(|conclusion| conclusion.task == design.born().unwrap())
+        }));
         clean(&root, bus);
     }
 }

@@ -2,7 +2,8 @@ use super::*;
 
 pub(crate) fn assert_design_decision_wake(
     snapshot: &bus::TaskSnapshot,
-    [first, second]: [CanonicalUuid; 2],
+    first: CanonicalUuid,
+    second: Option<CanonicalUuid>,
 ) {
     let now = instant(50);
     let mut projection = Projection::new();
@@ -27,6 +28,8 @@ pub(crate) fn assert_design_decision_wake(
     let mut backoff = Backoff::default();
     let vacant = targets(&holds);
     assert_eq!(resolve(&vacant, &backoff, now), wake(first));
+
+    let Some(second) = second else { return };
 
     backoff.timed.insert(first, instant(55));
     assert_eq!(resolve(&vacant, &backoff, now), wake(second));

@@ -94,10 +94,10 @@ impl ProposalDuty {
         matches!(self, Self::Owner | Self::Peer | Self::LastResort) || self.takeover()
     }
 
-    /// Whether this route can also finish an outputless root Design.
+    /// Whether this actor may finish an exact, outputless root proposal.
     #[must_use]
     pub const fn can_finish(self) -> bool {
-        matches!(self, Self::Owner) || self.takeover()
+        matches!(self, Self::Owner | Self::Peer | Self::LastResort)
     }
 
     /// Actor-relative explanation shared by task detail and task intake.

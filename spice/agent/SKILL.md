@@ -102,11 +102,10 @@ this occupant reuse one submission; successors are separate.
   honestly, not toward a regime. Term nets (+ less - lanes) bound outputs:
   all positive, work should exist; all negative, none; no terms, a zero or
   >64-lane term, Plans/Designs; mixed, judgment. Explain an eligible empty
-  offer in the final `task done --validation` note. Low agreement, high
-  cancellation favor Plans/Designs/research; high agreement narrows tied scope,
-  backs mixed concrete work. The operator selects
-  outputs with `task decide`; rejection closes their controlled subtree. Only
-  the operator concludes a Design; stop checkpoints.
+  offer in `task done --validation`. Low agreement favors research;
+  high agreement narrows tied scope. The admitted `task decide` route
+  selects, returns, or finishes an empty root pass. Rejection closes its
+  subtree. Standalone Finish is operator-only. Stop checkpoints.
 - A selected statement is its contract. To narrow a Design output, first `task
   modify` and get fresh operator authority. Validation notes, disclosure,
   agreement, and silence give none. Done cites the selected construction and

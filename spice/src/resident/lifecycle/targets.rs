@@ -40,7 +40,7 @@ pub(super) fn project_targets<'a>(
     };
     let matcher = RetainedMatch::open(profiles, projected_residency, projection.entries())
         .map_err(super::typed_outcome)?;
-    let decision_peers = crate::board_command::design_approval::vacant_peers(snapshot);
+    let decision_lanes = crate::board_command::design_approval::vacant_deciders(snapshot);
     let mut targets = Vec::new();
     for row in &projected_residency.lanes {
         if row.occupant.is_some() || row.disposition == "occupied" || !holds.seats(row.lane) {
@@ -88,7 +88,7 @@ pub(super) fn project_targets<'a>(
             pending_inbox: inbox.pending,
             inbox_reminder_only: inbox.reminder_only,
             held_claim,
-            design_decision: !held_parked && decision_peers.contains(&row.lane),
+            design_decision: !held_parked && decision_lanes.contains(&row.lane),
             loose_worktree: false,
             drain_queue: work.drain_queue,
             last_resort: work.last_resort,

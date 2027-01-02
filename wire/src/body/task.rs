@@ -778,7 +778,7 @@ impl DesignConclusion {
 pub struct TaskConcluded {
     /// Concluded Design.
     pub task: TaskStamp,
-    /// The operator's conclusion.
+    /// The recorded terminal outcome.
     pub conclusion: DesignConclusion,
 }
 

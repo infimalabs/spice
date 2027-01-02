@@ -83,3 +83,57 @@ fn intake_teaches_the_same_exact_decision_for_peer_and_last_resort() {
         }
     }
 }
+
+#[test]
+fn empty_team_intake_teaches_both_terminal_outcomes_for_its_exact_pass() {
+    use wire::rooms::{DecisionOutcome, ProposalDuty, RoomSource};
+    let example = decode_decision(DECISION_EXAMPLE).unwrap();
+    let task = TaskHandle::for_topic(
+        &"/design/test".parse::<wire::Topic>().unwrap(),
+        &example.decision.controller,
+    );
+    let pass = wire::Seq::new(1203).unwrap();
+    let room = wire::Seq::new(1207);
+    let proposal = wire::rooms::SubmittedPass {
+        statement: example.basis.statement,
+        outputs: Vec::new(),
+        approval: None,
+    };
+    let Outcome::Reply(Reply {
+        body: CommandAnswer::Text(answer),
+        ..
+    }) = decision_duty_reply(
+        pass,
+        &task,
+        pass,
+        &proposal,
+        room,
+        example.decision.decision,
+        ProposalDuty::LastResort,
+    )
+    else {
+        panic!("admitted duty must produce task intake");
+    };
+    let mut delivered = false;
+    let mut failed = false;
+    for text in answer
+        .text
+        .lines()
+        .filter_map(|line| line.strip_prefix("spice task decide '")?.strip_suffix('\''))
+    {
+        let decision = decode_decision(text).unwrap();
+        assert_eq!(decision.decision, example.decision);
+        assert_eq!(
+            decision.source,
+            RoomSource::Journal {
+                fact: wire::SequenceCode::new(pass.get())
+            }
+        );
+        assert_eq!(decision.basis.statement, proposal.statement);
+        assert_eq!(decision.basis.room, room);
+        assert!(decision.basis.outputs.is_empty());
+        delivered |= matches!(decision.outcome, DecisionOutcome::Concluded { .. });
+        failed |= matches!(decision.outcome, DecisionOutcome::Collapsed { .. });
+    }
+    assert!(delivered && failed);
+}
