@@ -163,6 +163,15 @@ never interrupts a scan or reorders requests.
 A queued disconnect releases its demand; a disconnected running scan keeps
 its slot until it returns.
 
+A scan finishing during foreground dispatch wait establishes overlap, not
+causation: unrelated work on the same blocking service can delay the request.
+To test the effect of scan admission under mixed load, compare adaptive and
+pinned caps on the same workload. For a negative control, hold scan admission
+and workload fixed and vary unrelated work on the same blocking service.
+Check whether it produces the same wait-and-completion signal. Measure both
+end-to-end foreground latency and history scan time from admission to
+completion, including time queued for a slot.
+
 ### Stream ordering guarantees
 
 The [stream contract](../invariants/identity.md#identity-a-resume-cursor-belongs-to-one-exact-stream)
