@@ -235,9 +235,9 @@ fn review_follow_up_tracking_repeats_on_the_review_leaf() {
             "--finding",
             "the refusal has no fixture",
             "--then",
-            "title=Cover the refusal | topic=/task/cli",
+            "title=Cover the refusal",
             "--then",
-            "title=Cover the sentinel | topic=/task/board",
+            "title=Cover the sentinel",
             "--followup",
             "BOARD-track001",
             "--followup",
@@ -251,10 +251,7 @@ fn review_follow_up_tracking_repeats_on_the_review_leaf() {
             .expect("--then is declared on the review leaf")
             .map(String::as_str)
             .collect::<Vec<_>>(),
-        [
-            "title=Cover the refusal | topic=/task/cli",
-            "title=Cover the sentinel | topic=/task/board",
-        ],
+        ["title=Cover the refusal", "title=Cover the sentinel",],
         "a second --then replaced the first instead of accruing"
     );
     assert_eq!(
@@ -340,8 +337,6 @@ fn task_bootstrap_status_and_authored_add_fields_are_parser_owned() {
             "task",
             "add",
             "Restore the mosaic",
-            "--topic",
-            "/task/cli",
             "--description",
             "Carry the operator context",
             "--term",
@@ -453,15 +448,7 @@ fn bounded_task_read_and_ledger_export_options_are_parser_owned() {
 #[test]
 fn task_creation_repair_origins_are_parser_owned() {
     for argv in [
-        vec![
-            "spice",
-            "task",
-            "capture",
-            "--topic",
-            "/task/cli",
-            "--origin",
-            "ack:1kLGp2NJx",
-        ],
+        vec!["spice", "task", "capture", "--origin", "ack:1kLGp2NJx"],
         vec![
             "spice",
             "task",
@@ -703,7 +690,7 @@ fn contract_syntax_drives_argument_registration() {
     for argv in [
         &["spice", "doctor"][..],
         &["spice", "watch", "root"],
-        &["spice", "task", "add", "title", "--topic", "/rim/cli"],
+        &["spice", "task", "add", "title"],
         &[
             "spice",
             "task",
@@ -749,8 +736,6 @@ fn contract_syntax_drives_argument_registration() {
             "capture",
             "--title",
             "Adopt local work",
-            "--topic",
-            "/task/recovery",
             "--description",
             "Keep the complete local generation",
             "--origin",
@@ -814,15 +799,27 @@ fn contract_syntax_rejects_unregistered_arguments() {
         &["spice", "watch", "root", "--once"],
         &["spice", "task", "add"],
         &["spice", "task", "recover", "TASK-1k4Q5gJwx"],
+        &["spice", "task", "add", "title", "--topic", "/task/old"],
+        &["spice", "task", "capture", "--topic", "/task/old"],
         &[
             "spice",
             "task",
-            "add",
-            "title",
+            "modify",
+            "TASK-1k4Q5gJwx",
             "--topic",
-            "/task/recovery",
-            "--recover",
+            "/task/old",
         ],
+        &["spice", "task", "oops", "title", "--topic", "/task/old"],
+        &[
+            "spice",
+            "task",
+            "file",
+            "TASK-1k4Q5gJwx",
+            "--into",
+            "/task/old",
+        ],
+        &["spice", "task", "place", "TASK-1k4Q5gJwx", "--apply=digest"],
+        &["spice", "task", "add", "title", "--recover"],
         &["spice", "task", "depends", "TASK"],
         &["spice", "lane", "add", "--life", "Sprint"],
         &["spice", "install", "--apply=digest", "--unapply"],

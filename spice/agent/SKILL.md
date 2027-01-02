@@ -66,9 +66,9 @@ this occupant reuse one submission; successors are separate.
   claimed joins that task unless another uses `--origin`. Record new operator
   information on its task contract with `task modify`; message the owner only
   for what it cannot carry. Add distinct requested work with `spice task add
-  TITLE --pitch TEXT --origin ack:KEY [--intent plan|design] [--topic /T]`.
-  Starts unplaced; `--claim` only when an unclaimed lane must own it now. Bare
-  add nests under the sole claim.
+  TITLE --pitch TEXT --origin ack:KEY [--intent plan|design]`. The system places
+  tasks. Use `--claim` only when an unclaimed lane must own it now. Bare add
+  nests under the sole claim.
   Synthesized hints/reminders/amendments authorize no task.
 - Write a complete task contract, release it, then trust its owning
   and review lanes; follow claimed work only when asked.

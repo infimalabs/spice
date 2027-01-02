@@ -127,15 +127,7 @@ pub(crate) fn moved_uri_join_outcomes() -> MovedUriJoinOutcomes {
         &"/board/beta".parse::<wire::Topic>().expect("fixture topic"),
         &born,
     );
-    assert_committed(correct(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        &TaskEdit {
-            topic: Some("/board/beta".parse().expect("fixture topic")),
-            ..only(&named)
-        },
-    ));
+    move_topic(&bus, epoch, "/board/alpha", "/board/beta");
 
     let inviter = Actor::Lane(seats[0].lane);
     let before_claim = board(&bus, epoch, inviter.clone());

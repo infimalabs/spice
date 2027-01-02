@@ -2,14 +2,6 @@
 
 use clap::Command;
 
-/// Topic guidance shared by every command that names one.
-const TOPIC_HELP: &str = "Complete /a/b public topic, complete UUID/a/b private topic, \
-     or relative a/b tail matched and composed once with exact boundary overlap; a tail the \
-     router cannot place keeps the work unplaced with that tail; omit to leave new work \
-     unplaced through its first phase, placed by statement, origin, then path routing when \
-     that phase closes; components after a canonical lowercase private owner are \
-     [0-9a-z_]+(-[0-9a-z_]+)*; /oops is reserved for task oops";
-
 /// One command path, long option name, and its help row.
 const OPTIONS: &[(&str, &str, &str)] = &[
     ("", "json", "Answer in machine-readable JSON"),
@@ -143,7 +135,6 @@ const OPTIONS: &[(&str, &str, &str)] = &[
         "description",
         "How the work is done: need, mechanism, invariants; the why belongs in --pitch",
     ),
-    ("task add", "topic", TOPIC_HELP),
     (
         "task add",
         "intent",
@@ -152,19 +143,7 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     (
         "task review",
         "then",
-        "Create one follow-up from title, topic, description, term, flow, and intent key=value fields separated by '|' or newlines",
-    ),
-    ("task capture", "topic", TOPIC_HELP),
-    ("task modify", "topic", TOPIC_HELP),
-    (
-        "task oops",
-        "topic",
-        "Complete public or UUID-owned private topic, or relative router tail; omit for /oops; only this command may enter the /oops subtree; destinations outside it obey ordinary drive policy",
-    ),
-    (
-        "task file",
-        "into",
-        "Complete public /a/b or private UUID/a/b topic; omit to use the saved topic or route from the statement; /oops is reserved for task oops",
+        "Create one follow-up from title, description, term, flow, and intent key=value fields separated by '|' or newlines",
     ),
     (
         "task file",

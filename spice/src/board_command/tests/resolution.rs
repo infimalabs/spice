@@ -437,7 +437,6 @@ fn a_review_creates_and_links_its_follow_up_tracking() {
             then: vec![ReviewFollowup {
                 task: created_stamp,
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["the review path is covered".to_owned()],
                     ..adding(
                         "Create the missing review fixture",
@@ -628,7 +627,6 @@ fn unclean_review_blocks_downstream_until_correction_and_later_clean_review() {
             then: vec![ReviewFollowup {
                 task: followup_stamp,
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["the fixture work is verified".to_owned()],
                     flow: Some("todo".to_owned()),
                     ..adding(

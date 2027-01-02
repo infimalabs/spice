@@ -51,7 +51,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     (
         "task place",
-        "Preview the tree’s proposed filing; apply its digest to move the saved topic",
+        "Preview the router’s proposed filing without moving the task",
     ),
     ("app", "Open the console in a native window"),
     (

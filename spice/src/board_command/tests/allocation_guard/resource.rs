@@ -365,6 +365,7 @@ fn explicit_resource_creation_and_replacement_refuse_unconfigured_pools() {
         Some("todo,review"),
         &["the fixture work is verified"],
     );
+    creation.topic = None;
     creation.requirements = wire::EnvironmentRequirements::one(requirement.clone());
     let born = stamp("RESOURCE-UNKNOWN-CREATE");
     let command = fixture_command(

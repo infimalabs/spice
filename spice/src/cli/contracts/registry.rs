@@ -590,7 +590,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "add"],
-        "task add TITLE [--pitch TEXT] [--topic TOPIC] [--description DESCRIPTION] \
+        "task add TITLE [--pitch TEXT] [--description DESCRIPTION] \
          [--term TERM...] [--flow PHASES] [--depends HANDLE...] [--related HANDLE...] \
          [--intent plan|design] [--preparation HANDLE] \
          [--requires-journal-schema SCHEMA] [--requires-trust-grant DIGEST] \
@@ -605,7 +605,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "capture"],
-        "task capture [HANDLE] [--title TITLE] [--pitch TEXT] [--topic TOPIC] \
+        "task capture [HANDLE] [--title TITLE] [--pitch TEXT] \
          [--origin ORIGIN] [--description DESCRIPTION] [--term TERM...] \
          [--steal] [--restore] [--retain-settled] [--from-handoff LAPSE]",
         PrincipalOrLane,
@@ -695,7 +695,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "file"],
-        "task file HANDLE [--into TOPIC] [--claim] [--recover]",
+        "task file HANDLE [--claim] [--recover]",
         PrincipalOrLane,
         Command,
         [TaskPhased, TaskSubmitted, TaskEdited, ClaimWon],
@@ -706,12 +706,12 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "place"],
-        "task place HANDLE [--apply DIGEST]",
+        "task place HANDLE",
         PrincipalOrLane,
-        Command => SnapshotOrCommitted,
-        [TaskEdited],
-        [Resident, DigestOnMutation],
-        Plan,
+        Read,
+        [],
+        [Resident],
+        Reply,
         "board::task_place"
     ),
     row!(
@@ -727,7 +727,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
     ),
     row!(
         ["task", "oops"],
-        "task oops TEXT [--origin ORIGIN] [--topic TOPIC]",
+        "task oops TEXT [--origin ORIGIN]",
         PrincipalOrLane,
         Command,
         [TaskAdded],
@@ -749,7 +749,7 @@ pub(super) const CONTRACTS: &[Contract] = &[
         ["task", "modify"],
         "task modify HANDLE [--title TITLE] [--pitch TEXT] [--description DESCRIPTION] \
          [--term TERM...] [--replace-term HANDLE=TEXT...] \
-         [--remove-term HANDLE...] [--priority PRIORITY] [--topic TOPIC] \
+         [--remove-term HANDLE...] [--priority PRIORITY] \
          [--intent INTENT] [--clear-intent] [--flow PHASES] [--related HANDLE...]",
         PrincipalOrLane,
         Command,

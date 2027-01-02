@@ -5,21 +5,13 @@ pub(super) fn run(
     contract: &Contract,
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
-    mutate_task_from_board(repository, contract, matches, |_board, task, heads| {
-        let apply = matches
-            .get_one::<String>("apply")
-            .map(|value| value.parse::<Digest>())
-            .transpose()
-            .map_err(|error| refusal("task::place-digest-invalid", None, error.to_string()))?;
+    mutate_task(repository, contract, matches, |task, heads| {
         let expected = vec![statement_witness(heads), workflow_witness(heads)];
-        let body = wire::intent::TaskPlace {
-            task: task.clone(),
-            apply,
-        };
+        let body = wire::intent::TaskPlace { task, apply: None };
         Ok((
             CommandKind::TaskPlace,
             expected,
-            serde_json::to_value(body).expect("typed placement intent encodes"),
+            serde_json::to_value(body).expect("typed placement preview encodes"),
         ))
     })
 }

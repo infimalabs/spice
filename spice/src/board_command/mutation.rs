@@ -309,9 +309,10 @@ pub(super) fn task_add(
     add: &TaskAdd,
     repository: Option<Host<'_>>,
 ) -> Outcome<CommandAnswer> {
-    task_add_with(bus, command, add, repository, || {})
+    task_add_at(bus, command, add, repository, None, || {})
 }
 
+#[cfg(test)]
 pub(super) fn task_add_with(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -319,12 +320,40 @@ pub(super) fn task_add_with(
     repository: Option<Host<'_>>,
     after_validation: impl FnOnce(),
 ) -> Outcome<CommandAnswer> {
+    task_add_at(
+        bus,
+        command,
+        add,
+        repository,
+        add.topic.as_ref(),
+        after_validation,
+    )
+}
+
+fn task_add_at(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    add: &TaskAdd,
+    repository: Option<Host<'_>>,
+    saved_topic: Option<&wire::TopicInput>,
+    after_validation: impl FnOnce(),
+) -> Outcome<CommandAnswer> {
     if let Err(outcome) = draft_creation_admitted(add) {
         return outcome;
     }
     let mut after_validation = Some(after_validation);
     super::routing::automatic(|| {
-        create_task(bus, command, add, repository, || {
+        let admitted = match placement::admit_add_topic(
+            bus,
+            command,
+            add,
+            repository.map(|host| host.repository),
+            saved_topic,
+        ) {
+            Ok(admitted) => admitted,
+            Err(outcome) => return outcome,
+        };
+        create_task(bus, command, add, repository, admitted, || {
             if let Some(after_validation) = after_validation.take() {
                 after_validation();
             }
@@ -343,24 +372,6 @@ fn draft_creation_admitted(add: &TaskAdd) -> Result<(), Outcome<CommandAnswer>> 
         ));
     }
     Ok(())
-}
-
-/// Advances and statement edits name a complete destination, never a router tail.
-pub(super) fn exact_topic(
-    input: &wire::TopicInput,
-) -> Result<wire::TaskTopic, Outcome<CommandAnswer>> {
-    let topic = match input {
-        wire::TopicInput::Absolute(topic) | wire::TopicInput::Private(topic) => topic.clone(),
-        wire::TopicInput::Tail(_) => {
-            return Err(refusal(
-                "task::topic-must-be-explicit",
-                Some(input.to_string()),
-                "name a complete /topic or UUID/owned/path; use spice task place to preview routing",
-            ));
-        }
-    };
-    refuse_reserved_oops_topic(&topic)?;
-    Ok(topic.into())
 }
 
 pub(super) fn refuse_reserved_oops_topic(
@@ -390,61 +401,6 @@ pub(super) fn task_add_statement<'a>(
     )
 }
 
-struct AdmittedAdd {
-    placement: placement::CreationPlacement,
-    origin: CreationCause,
-    snapshot: ValidatedSnapshot,
-    flow: Vec<Phase>,
-    dependency_witnesses: Vec<Witness>,
-}
-
-/// Forecast every unnamed creation. An author-held or controlled draft reports
-/// the proposal without binding it until filing.
-fn admit_add_topic(
-    bus: &Bus,
-    command: &wire::AdmittedCommand,
-    add: &TaskAdd,
-    repository: Option<&Repository>,
-) -> Result<AdmittedAdd, Outcome<CommandAnswer>> {
-    let roots = task_add_roots(add);
-    let snapshot = validated_task_creation_snapshot_for_tasks(
-        bus,
-        repository,
-        command.actor().clone(),
-        &roots,
-    )?;
-    let origin = resolve_creation_origin(
-        add.origin.as_ref(),
-        command.actor(),
-        &snapshot,
-        operator_draft_origin(command, add.draft),
-        command.holds(wire::principal::PrincipalRole::Operator),
-    )?;
-    let (flow, dependency_witnesses) =
-        task_flow_for_dependencies(command, add, &snapshot, &origin)?;
-    let controlled = planning::preparation_parent(&snapshot.answer, add)?
-        .is_some_and(|parent| !planning::ordinary_parent(parent));
-    let mut placement = place_creation(
-        bus,
-        &snapshot,
-        command.actor(),
-        add.topic.as_ref(),
-        task_add_statement(add, &flow[1]),
-        super::routing::OriginView::of(bus, &origin.provenance)?,
-        None,
-    )?;
-    if (add.draft || controlled) && add.topic.is_none() {
-        placement.topic = wire::TaskTopic::unplaced(None);
-    }
-    Ok(AdmittedAdd {
-        placement,
-        origin,
-        snapshot,
-        flow,
-        dependency_witnesses,
-    })
-}
-
 /// Create one manually added task: place it, validate the request against
 /// the actor's board, prepare its heads in draft, decide how it leaves the
 /// write, and commit them with any claim the request takes.
@@ -453,18 +409,16 @@ fn create_task(
     command: &wire::AdmittedCommand,
     add: &TaskAdd,
     repository: Option<Host<'_>>,
+    admitted: placement::AdmittedAdd,
     after_validation: impl FnOnce(),
 ) -> Outcome<CommandAnswer> {
-    let AdmittedAdd {
+    let placement::AdmittedAdd {
         placement,
         origin,
         snapshot,
         flow,
         mut dependency_witnesses,
-    } = match admit_add_topic(bus, command, add, repository.map(|host| host.repository)) {
-        Ok(admitted) => admitted,
-        Err(outcome) => return outcome,
-    };
+    } = admitted;
     let creation = match task_creation_capture(bus, command, &snapshot) {
         Ok(creation) => creation,
         Err(outcome) => return outcome,

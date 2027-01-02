@@ -120,7 +120,7 @@ fn review_clean(
     )
 }
 
-/// The undecided close refused naming both remedies and changed nothing.
+/// The undecided close explains the routing miss and changes nothing.
 fn assert_placement_required(
     bus: &Bus,
     epoch: CanonicalUuid,
@@ -133,12 +133,7 @@ fn assert_placement_required(
     };
     assert_eq!(refusal.reason(), "task::placement-required");
     let text = format!("{refusal:?}");
-    for remedy in [
-        format!("spice task place {task}"),
-        format!("spice task modify {task} --topic"),
-    ] {
-        assert!(text.contains(&remedy), "the refusal names {remedy}: {text}");
-    }
+    assert!(text.contains(&format!("spice task place {task}")), "{text}");
     let after = board(bus, epoch, Actor::TEST_PRINCIPAL);
     let (before, after) = (at(before, task), at(&after, task));
     assert_eq!(after.statement.body.topic.path, None);

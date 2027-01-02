@@ -1372,7 +1372,7 @@ pub(super) fn resolve_creation_origin(
     let with_draft;
     let detail = if offers_draft {
         with_draft = format!(
-            "{origins}; without either, record a Draft with --draft --topic /TOPIC and file it with spice task file DRAFT"
+            "{origins}; without either, record a Draft with --draft and file it with spice task file DRAFT"
         );
         with_draft.as_str()
     } else {

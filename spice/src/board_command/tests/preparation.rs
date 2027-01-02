@@ -737,7 +737,6 @@ fn executable_output_corrections_keep_lineage_without_another_review() {
             then: vec![wire::intent::ReviewFollowup {
                 task: correction.clone(),
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("topic")),
                     term: vec!["The output behaves correctly".to_owned()],
                     ..adding(
                         "Repair executable output",

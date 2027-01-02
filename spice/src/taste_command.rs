@@ -20,13 +20,6 @@ use crate::command_fault as fault;
 
 pub(crate) mod view;
 
-/// The public topic every taste curation proposal files under.
-pub(crate) const TOPIC: &str = "/taste/policy";
-
-fn topic() -> Option<wire::TopicInput> {
-    Some(TOPIC.parse().expect("the taste topic is a public topic"))
-}
-
 /// Recent fires carried per taste.
 ///
 /// The curation view shows fires and their ages rather than an all-time count,
@@ -383,7 +376,7 @@ pub(crate) fn add(
             intent: None,
             title,
             pitch: "A correction that keeps recurring deserves a tracked taste.".to_owned(),
-            topic: topic(),
+            topic: None,
             description: Some(description),
             term: vec![
                 format!(
@@ -466,7 +459,7 @@ pub(crate) fn drop(
             intent: None,
             title: format!("Propose tracked taste retirement: {}", row.name),
             pitch: "A taste that no longer earns its corrections should retire.".to_owned(),
-            topic: topic(),
+            topic: None,
             description: Some(description),
             term: vec![
                 format!(

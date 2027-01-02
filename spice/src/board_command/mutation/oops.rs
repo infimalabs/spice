@@ -126,40 +126,15 @@ pub(in crate::board_command) fn task_oops_add(
     };
     let report_title = wire::title::fit(&add.title);
     let report_pitch = wire::pitch::derive(&report_title, None);
-    let default_topic = add.topic.is_none().then(|| {
-        wire::OOPS_TOPIC
-            .parse::<wire::TopicInput>()
-            .expect("fixed OOPS report topic")
-    });
+    let report_topic = wire::OOPS_TOPIC
+        .parse::<wire::Topic>()
+        .expect("fixed OOPS report topic");
     let origin =
         match resolve_creation_origin(add.origin.as_ref(), command.actor(), &snapshot, None, false)
         {
             Ok(origin) => origin,
             Err(outcome) => return outcome,
         };
-    let origin_view = match super::super::routing::OriginView::of(bus, &origin.provenance) {
-        Ok(view) => view,
-        Err(outcome) => return outcome,
-    };
-    let report_phase = wire::Phase::Draft;
-    let placement = match placement::place_oops_creation(
-        bus,
-        &snapshot,
-        command.actor(),
-        add.topic.as_ref().or(default_topic.as_ref()),
-        super::super::routing::Statement::new(
-            &report_title,
-            &report_pitch,
-            None,
-            &[],
-            &report_phase,
-        ),
-        origin_view.clone(),
-        None,
-    ) {
-        Ok(placement) => placement,
-        Err(outcome) => return outcome,
-    };
     let creation = match task_creation_capture(bus, command, &snapshot) {
         Ok(creation) => creation,
         Err(outcome) => return outcome,
@@ -173,7 +148,6 @@ pub(in crate::board_command) fn task_oops_add(
             add,
             origin.clone(),
             creation.clone(),
-            origin_view,
         ) {
             Ok(design) => Some(design),
             Err(outcome) => return outcome,
@@ -185,7 +159,7 @@ pub(in crate::board_command) fn task_oops_add(
         add,
         &report_title,
         &report_pitch,
-        placement.topic.clone(),
+        report_topic.into(),
         origin,
         creation,
         report_born,
@@ -205,10 +179,6 @@ pub(in crate::board_command) fn task_oops_add(
 
 /// The Design a first report of a generation opens: prepared under the fixed
 /// Design topic, placed, and run through the phase-zero validator.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one Design birth names every authority the intake witnessed"
-)]
 fn activated_oops_design(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -217,7 +187,6 @@ fn activated_oops_design(
     add: &TaskOopsAdd,
     origin: CreationCause,
     creation: TaskCreationCapture,
-    origin_view: Option<super::super::routing::OriginView>,
 ) -> Result<PreparedTask, Outcome<CommandAnswer>> {
     let design_topic = wire::OOPS_DESIGN_TOPIC
         .parse::<wire::Topic>()
@@ -229,7 +198,7 @@ fn activated_oops_design(
         command.actor(),
         design.statement.topic.named.as_ref(),
         super::super::routing::Statement::task(&design.statement, &design.workflow.phase),
-        origin_view,
+        None,
         None,
     )?;
     design.activate(snapshot, command, repository, false, placed, &[])?;

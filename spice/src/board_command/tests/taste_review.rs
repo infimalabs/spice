@@ -27,6 +27,11 @@ pub(super) fn issue_repository<B: Serialize>(
     body: &B,
 ) -> Outcome<CommandAnswer> {
     let command = fixture_command(epoch, actor, kind, expected, body);
+    if let wire::intent::Intent::TaskAdd(add) = command.body()
+        && add.topic.is_some()
+    {
+        return seed_task_add(bus, &command, add, Some(host(repository)));
+    }
     dispatch_with_repository(
         bus,
         &command,
@@ -324,13 +329,10 @@ fn compound_capture_taste_review_refuses_before_creating_task_or_claim() {
     let repository = configured_repository(&root, &["delay"]);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
+    let _tree = warm_topics(&root, &bus);
     let actor = Actor::Lane(seat.lane);
     let before = board(&bus, epoch, actor.clone());
     let born = stamp("TASTE-capture1");
-    let handle = TaskHandle::for_topic(
-        &"/board/test".parse::<wire::Topic>().expect("fixture topic"),
-        &born,
-    );
     let facts_before = bus
         .transact(|journal| {
             bus::JournalTransaction::settled(journal.fact_snapshot().expect("journal snapshot"))
@@ -345,7 +347,7 @@ fn compound_capture_taste_review_refuses_before_creating_task_or_claim() {
         actor.clone(),
         CommandKind::TaskAdd,
         vec![
-            Witness::Absence { task: born },
+            Witness::Absence { task: born.clone() },
             Witness::Eligibility {
                 rule: CAPTURE_WORK_RULE
                     .parse()
@@ -354,7 +356,6 @@ fn compound_capture_taste_review_refuses_before_creating_task_or_claim() {
             residency(&before, seat),
         ],
         &TaskAdd {
-            topic: Some("/board/test".parse().expect("fixture topic")),
             origin: Some("ack:1kLGp2NJx".parse().expect("fixture steering origin")),
             claim: true,
             ..adding(
@@ -383,7 +384,7 @@ fn compound_capture_taste_review_refuses_before_creating_task_or_claim() {
         board(&bus, epoch, actor)
             .tasks
             .iter()
-            .all(|task| task.statement.body.handle != handle),
+            .all(|task| task.statement.body.born != born),
         "refused compound capture must not leave a task",
     );
     clean(&root, bus);

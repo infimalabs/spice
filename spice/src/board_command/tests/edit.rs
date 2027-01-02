@@ -82,19 +82,7 @@ fn rehoming_rerenders_the_handle_without_migrating_identity() {
         &"/board/beta".parse::<wire::Topic>().expect("fixture topic"),
         &born,
     );
-    let CommandAnswer::Task(edited) = assert_committed(correct(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        &TaskEdit {
-            topic: Some("/board/beta".parse().expect("fixture topic")),
-            ..only(&original)
-        },
-    )) else {
-        panic!("task edit answers with a task status");
-    };
-    assert_eq!(edited.status, "edited");
-    assert_eq!(edited.task, expected);
+    move_topic(&bus, epoch, "/board/alpha", "/board/beta");
 
     let answer = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     let moved = at(&answer, &expected);
@@ -356,7 +344,6 @@ fn a_live_claimed_correction_moves_neither_claim_nor_lease() {
                 description: Some("Corrected description".to_owned()),
                 term: Some(vec!["corrected acceptance".to_owned()]),
                 priority: Some("high".to_owned()),
-                topic: Some("/board/identity".parse().expect("fixture topic")),
                 ..only(&task)
             },
         )),
@@ -366,14 +353,8 @@ fn a_live_claimed_correction_moves_neither_claim_nor_lease() {
         ),
     );
 
-    let handle = TaskHandle::for_topic(
-        &"/board/identity"
-            .parse::<wire::Topic>()
-            .expect("fixture topic"),
-        &task.born().expect("task stamp"),
-    );
     let corrected = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let moved = at(&corrected, &handle);
+    let moved = at(&corrected, &task);
     assert_holder_kept(
         moved,
         &before
@@ -740,15 +721,8 @@ fn a_priority_the_allocator_does_not_score_is_refused() {
     }
 }
 
-/// The revision and attribution a correction publishes cover the widened
-/// fields, read off the durable facts rather than the board.
-///
-/// Each correction here names one widened field and nothing else, so a
-/// revision or an editor recorded for prose alone would leave both facts
-/// missing. Two different principals make them, because one editor cannot
-/// separate recorded attribution from a constant.
 #[test]
-fn a_priority_or_topic_correction_records_its_revision_and_editor() {
+fn a_priority_correction_records_its_revision_and_editor() {
     let (_root, bus, epoch, seats) = fixture("task-edit-widened-facts", 1);
     let lane = Actor::Lane(seats[0].lane);
     let task = add(
@@ -756,7 +730,7 @@ fn a_priority_or_topic_correction_records_its_revision_and_editor() {
         epoch,
         Actor::TEST_PRINCIPAL,
         "EDITED-1kKg6RB6x",
-        "Filed at the wrong priority and under the wrong topic",
+        "Filed at the wrong priority",
         Some("todo"),
     );
     let filed = statement_head(&bus, &task);
@@ -773,39 +747,17 @@ fn a_priority_or_topic_correction_records_its_revision_and_editor() {
         )),
         "edited"
     );
-    assert_eq!(
-        edited_status(correct(
-            &bus,
-            epoch,
-            Actor::TEST_PRINCIPAL,
-            &TaskEdit {
-                topic: Some("/rim/elsewhere".parse().expect("fixture topic")),
-                ..only(&task)
-            },
-        )),
-        "edited"
-    );
 
     let editors = edit_facts(&bus, &task);
-    assert_eq!(
-        editors.iter().map(|(actor, _)| actor).collect::<Vec<_>>(),
-        vec![&lane, &Actor::TEST_PRINCIPAL],
-        "a priority correction and a topic correction each record their editor",
-    );
-    assert!(
-        editors[0].1 < editors[1].1,
-        "the recorded revision advances with each correction: {editors:?}",
-    );
+    assert_eq!(editors.len(), 1);
+    assert_eq!(editors[0].0, lane);
 
     // The head the journal carries, not the board answer, is what the
     // recorded revisions point at.
     let corrected = statement_head(&bus, &task);
     assert!(corrected.position > filed.position);
     assert_eq!(corrected.body.priority, Some(wire::TaskPriority::Critical));
-    assert_eq!(
-        corrected.body.topic.path.as_ref().map(wire::Topic::as_str),
-        Some("/rim/elsewhere")
-    );
+    assert_eq!(corrected.body.topic, filed.body.topic);
     assert_eq!(
         corrected.body.title, filed.body.title,
         "a widened correction carries the prose it did not name forward",

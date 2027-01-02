@@ -70,7 +70,6 @@ fn a_plan_review_correction_is_allocated_and_returns_when_released() {
             then: vec![wire::intent::ReviewFollowup {
                 task: correction_born,
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["the missing case is planned".to_owned()],
                     ..adding(
                         "Amend the planned contract",

@@ -16,12 +16,7 @@ fn private_creation_and_draft_advance_use_current_owner_not_public_rules() {
     );
     let born = stamp("private-owner-add");
     let command = add_command(epoch, seats[0].lane, &born, &add);
-    assert_committed(mutation::task_add(
-        &bus,
-        &command,
-        &add,
-        Some(host(&repository)),
-    ));
+    assert_committed(seed_task_add(&bus, &command, &add, Some(host(&repository))));
     let task = TaskHandle::for_topic(&topic.parse::<wire::Topic>().unwrap(), &born);
     let visible = board(&bus, epoch, Actor::Lane(seats[0].lane));
     assert_eq!(
@@ -31,12 +26,7 @@ fn private_creation_and_draft_advance_use_current_owner_not_public_rules() {
 
     let born = stamp("private-foreign-add");
     let command = add_command(epoch, seats[1].lane, &born, &add);
-    assert_committed(mutation::task_add(
-        &bus,
-        &command,
-        &add,
-        Some(host(&repository)),
-    ));
+    assert_committed(seed_task_add(&bus, &command, &add, Some(host(&repository))));
     let saved = bus.task_snapshot().unwrap();
     let saved_draft = saved
         .task_heads(&born)
@@ -89,7 +79,7 @@ fn private_work_whose_owner_stops_draining_is_blocked_on_that_drain() {
         &["Only the owner takes it"],
     );
     let born = stamp("private-drain-off");
-    assert_committed(mutation::task_add(
+    assert_committed(seed_task_add(
         &bus,
         &add_command(epoch, seats[0].lane, &born, &add),
         &add,
@@ -138,12 +128,7 @@ fn private_publication_refuses_moved_membership_and_recaptures_the_new_team() {
     assert!(matches!(outcome, Outcome::Refusal(_)), "{outcome:?}");
     assert_eq!(bus.cursor().unwrap(), moved_cursor.get());
     let command = add_command(epoch, seat.lane, &born, &add);
-    assert_committed(mutation::task_add(
-        &bus,
-        &command,
-        &add,
-        Some(host(&repository)),
-    ));
+    assert_committed(seed_task_add(&bus, &command, &add, Some(host(&repository))));
     let task = TaskHandle::for_topic(&topic.parse::<wire::Topic>().unwrap(), &born);
     let visible = board(&bus, epoch, Actor::Lane(seat.lane));
     let row = at(&visible, &task);

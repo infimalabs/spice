@@ -463,7 +463,6 @@ fn finding_review_intake_enters_design_with_its_correction_recorded() {
             then: vec![wire::intent::ReviewFollowup {
                 task: correction.clone(),
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["The failure boundary is explicit".to_owned()],
                     ..adding(
                         "Correct the Design statement",
@@ -1212,7 +1211,6 @@ fn a_plan_correction_completes_only_through_its_own_linked_output() {
             then: vec![wire::intent::ReviewFollowup {
                 task: correction_born,
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["the fixture work is verified".to_owned()],
                     ..adding(
                         "Construct missing output",

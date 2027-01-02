@@ -23,7 +23,7 @@ pub struct TaskAdd {
     /// the write refuses an absent or empty pitch.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pitch: String,
-    /// Named topic, or absent to let the router place the task.
+    /// Historical placement input; fresh task creation refuses this field.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -112,7 +112,7 @@ pub struct TaskOopsAdd {
         deserialize_with = "crate::optional::present"
     )]
     pub origin: Option<Origin>,
-    /// Named topic; omission explicitly selects `/oops`, independently of routing.
+    /// Historical placement input; fresh OOPS intake uses `/oops`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -285,7 +285,7 @@ pub struct TaskEdit {
         deserialize_with = "crate::optional::present"
     )]
     pub priority: Option<String>,
-    /// Replacement topic, when the task moves to a different audience.
+    /// Historical placement input; fresh task edits refuse this field.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -419,8 +419,7 @@ pub struct TaskWake {
 pub struct TaskFile {
     /// Draft task being advanced.
     pub task: TaskHandle,
-    /// Public topic receiving the task; omission keeps its saved topic or
-    /// lets the router decide.
+    /// Historical placement input; fresh filing uses the saved topic or router.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -435,13 +434,13 @@ pub struct TaskFile {
     pub recover: bool,
 }
 
-/// Preview or apply the router's placement of an existing task.
+/// Preview the router's placement of an existing task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskPlace {
-    /// Task whose saved topic may change.
+    /// Task whose routing is previewed.
     pub task: TaskHandle,
-    /// Exact preview to apply; absence is a read-only preview.
+    /// Historical placement approval; fresh requests must omit it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -521,13 +520,13 @@ pub struct TaskCreated {
     pub placement: Option<TaskPlacement>,
 }
 
-/// Read-only placement preview or the corresponding committed topic move.
+/// Read-only placement preview, also used when decoding historical moves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskPlaceAnswer {
-    /// Task being placed.
+    /// Task whose routing was previewed.
     pub task: TaskHandle,
-    /// Topic observed before applying placement; absent while unplaced.
+    /// Saved topic; absent while unplaced.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -543,8 +542,7 @@ pub struct TaskPlaceAnswer {
         deserialize_with = "crate::optional::present"
     )]
     pub ownership: Option<TaskOwnership>,
-    /// Workflow phase after the proposed move; placement never advances a
-    /// draft.
+    /// Current workflow phase; a preview never advances a draft.
     pub phase: crate::Phase,
     /// Policy refusal that requires this placement to remain a Draft.
     #[serde(
@@ -553,16 +551,16 @@ pub struct TaskPlaceAnswer {
         deserialize_with = "crate::optional::present"
     )]
     pub drive_refusal: Option<String>,
-    /// Digest admitting this exact preview; absent when no move is available.
+    /// Approval digest from historical previews only.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::optional::present"
     )]
     pub preview: Option<Digest>,
-    /// Whether the topic move committed.
+    /// Whether a historical topic move committed; false for fresh previews.
     pub applied: bool,
-    /// Next explicit action, such as filing a placed Draft.
+    /// Suggested next action from a historical move.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -196,7 +196,6 @@ fn finding_command_replays_once_and_allocator_selects_its_correction() {
         then: vec![ReviewFollowup {
             task: correction_stamp.clone(),
             add: TaskAdd {
-                topic: Some("/board/test".parse().expect("fixture topic")),
                 term: vec!["the fixture work is verified".to_owned()],
                 flow: Some("todo".to_owned()),
                 ..adding(
@@ -207,6 +206,19 @@ fn finding_command_replays_once_and_allocator_selects_its_correction() {
         }],
         followup: Vec::new(),
     };
+    let before = review.bus.cursor().unwrap();
+    let mut named = intent.clone();
+    named.then[0].add.topic = Some("/board/manual".parse().unwrap());
+    let command = fixture_command(
+        review.epoch,
+        review.reviewer.clone(),
+        CommandKind::TaskReview,
+        expected.clone(),
+        &named,
+    );
+    let refused = dispatch(&review.bus, &command).expect("review command dispatches");
+    assert_eq!(refusal_reason(&refused), "task::topic-managed");
+    assert_eq!(review.bus.cursor().unwrap(), before);
     let command = fixture_command(
         review.epoch,
         review.reviewer.clone(),
@@ -269,7 +281,6 @@ fn board_test_handle(stamp: &wire::TaskStamp) -> TaskHandle {
 
 fn correction_add(title: &str, flow: Option<&str>) -> TaskAdd {
     TaskAdd {
-        topic: Some("/board/test".parse().expect("fixture topic")),
         term: vec!["the fixture work is verified".to_owned()],
         flow: flow.map(str::to_owned),
         ..adding(title.to_owned(), "This work keeps the fixture honest.")
@@ -323,6 +334,12 @@ fn a_defaulted_correction_omits_review_while_an_explicit_flow_keeps_it() {
 #[test]
 fn manually_linked_review_origin_work_uses_the_parent_review() {
     let review = AssignedReview::new("review-manual-origin");
+    fs::write(
+        review.root.join("spice.toml"),
+        "[team.default]\nunmatched = \"/board/test\"\n",
+    )
+    .unwrap();
+    let _tree = warm_topics(&review.root, &review.bus);
     let mut created = Vec::new();
     for (name, origin, flow, expected_flow) in [
         (
@@ -498,7 +515,6 @@ fn repeated_finding_reuses_one_completed_correction_without_a_duplicate_edge() {
             then: vec![ReviewFollowup {
                 task: correction_stamp.clone(),
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["the fixture work is verified".to_owned()],
                     flow: Some("todo".to_owned()),
                     ..adding(
