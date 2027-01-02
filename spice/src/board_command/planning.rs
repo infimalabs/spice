@@ -159,17 +159,77 @@ pub(super) fn construction_lineage_witnesses(plan: &BoardTask, design: &BoardTas
     ]
 }
 
+#[derive(Default)]
+pub(super) struct ConstructionAuthority {
+    witnesses: Vec<Witness>,
+    delegated_until: Option<Instant>,
+}
+
+impl ConstructionAuthority {
+    pub(super) fn delegated(witnesses: Vec<Witness>, active: &board::Active<'_>) -> Self {
+        Self {
+            witnesses,
+            delegated_until: Some(active.expiry()),
+        }
+    }
+
+    pub(super) fn check(
+        self,
+        bus: &Bus,
+        mut expected: Vec<Witness>,
+    ) -> Result<(), Outcome<CommandAnswer>> {
+        expected.extend(self.witnesses);
+        check_witnesses(bus, expected)
+    }
+
+    pub(super) fn guard(self, write: &mut JournalWrite, expected: Vec<Witness>) {
+        self.guard_with_clock(write, expected, jiff::Timestamp::now);
+    }
+
+    pub(super) fn guard_with_clock(
+        self,
+        write: &mut JournalWrite,
+        mut expected: Vec<Witness>,
+        now: impl FnOnce() -> jiff::Timestamp + Send + 'static,
+    ) {
+        expected.extend(self.witnesses);
+        guard(write, expected);
+        if let Some(expiry) = self.delegated_until {
+            // The exact lease head can stay current after its authority expires.
+            write.guard(JournalGuard::new(move |_| {
+                if now() < expiry.get() {
+                    Ok(())
+                } else {
+                    Err(GuardError::Refused(
+                        journal::GuardRefusal::new("claim::expired")
+                            .with_detail("the controlling Design lease expired before publication"),
+                    ))
+                }
+            }));
+        }
+    }
+}
+
+impl From<Vec<Witness>> for ConstructionAuthority {
+    fn from(witnesses: Vec<Witness>) -> Self {
+        Self {
+            witnesses,
+            delegated_until: None,
+        }
+    }
+}
+
 pub(super) fn construction_authority(
     snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     parent: &BoardTask,
     denied: impl Fn() -> Outcome<CommandAnswer>,
-) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
+) -> Result<ConstructionAuthority, Outcome<CommandAnswer>> {
     if command.holds(wire::principal::PrincipalRole::Operator) {
-        return Ok(Vec::new());
+        return Ok(ConstructionAuthority::default());
     }
     if owns_unclaimed_draft(parent, command.actor()) {
-        return Ok(vec![claim_witness(parent)]);
+        return Ok(vec![claim_witness(parent)].into());
     }
     let authority = construction_claim_task(&snapshot.answer, parent);
     let entry = snapshot
@@ -185,12 +245,13 @@ pub(super) fn construction_authority(
     let claim =
         construction_claim_witnesses(&snapshot.answer, authority, &active).ok_or_else(denied)?;
     if authority.born() == parent.born() {
-        return Ok(Vec::from(claim));
+        return Ok(Vec::from(claim).into());
     }
-    Ok(claim
+    let witnesses = claim
         .into_iter()
         .chain(construction_lineage_witnesses(parent, authority))
-        .collect())
+        .collect();
+    Ok(ConstructionAuthority::delegated(witnesses, &active))
 }
 
 fn admit_parent(parent: &BoardTask) -> Result<&BoardTask, Outcome<CommandAnswer>> {
@@ -211,9 +272,9 @@ pub(super) fn admit_preparation(
     add: &TaskAdd,
     statement: &mut TaskHead,
     workflow: &mut WorkflowHead,
-) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
+) -> Result<ConstructionAuthority, Outcome<CommandAnswer>> {
     if command.kind() != CommandKind::TaskAdd {
-        return Ok(Vec::new());
+        return Ok(ConstructionAuthority::default());
     }
     if let Some(parent) = preparation_parent(&snapshot.answer, add)? {
         if add.preparation.is_none() {
@@ -236,7 +297,7 @@ pub(super) fn admit_preparation(
                 )
             })?
         } else {
-            Vec::new()
+            ConstructionAuthority::default()
         };
         if ordinary {
             require_expected(command, &statement_witness(parent))?;
@@ -256,7 +317,7 @@ pub(super) fn admit_preparation(
         }
         return Ok(authority);
     }
-    Ok(Vec::new())
+    Ok(ConstructionAuthority::default())
 }
 
 /// Construction lineage is independent of execution prerequisites.

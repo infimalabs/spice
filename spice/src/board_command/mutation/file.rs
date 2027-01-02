@@ -286,16 +286,16 @@ fn file_candidate(
                 detail,
             ));
         }
-        expected.extend(planning::construction_authority(snapshot, command, parent, || {
+        let authority = planning::construction_authority(snapshot, command, parent, || {
             refusal(
                 "task::file-authority",
                 Some(parent.statement.body.handle.to_string()),
                 "hold the parent or its controlling Design, prepare your own saved Draft, or file as operator",
             )
-        })?);
+        })?;
         if !preparation.is_parked(entry.workflow()) {
             expected.extend_from_slice(command.expected());
-            check_witnesses(bus, expected)?;
+            authority.check(bus, expected)?;
             return Err(refusal(
                 "task::already-filed",
                 Some(entry.handle().to_string()),
@@ -304,7 +304,7 @@ fn file_candidate(
         }
         planning::refuse_disposed_construction(snapshot, entry.statement(), &[])?;
         let mut write = prepare_mutation_write(command, entry, snapshot, None)?;
-        guard(&mut write, expected);
+        authority.guard(&mut write, expected);
         guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
         activation::append_submitted(&mut write, entry)?;
         let post = activation::submitted_entry(entry)?;

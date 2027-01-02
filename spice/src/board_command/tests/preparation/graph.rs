@@ -397,3 +397,71 @@ fn only_the_current_design_holder_can_prepare_work_through_another_authors_draft
     );
     clean(&root, bus);
 }
+
+#[test]
+fn delegated_draft_publication_refuses_expiry_without_a_head_change() {
+    let (root, bus, epoch, seats) = fixture("delegated-draft-expiry", 1);
+    let design = add_controller(&bus, epoch, "Lease Design", wire::TaskIntent::Design, None);
+    let plan = add_plan_output(&bus, epoch, &design, "Controlled Draft Plan");
+    let seat = &seats[0];
+    capture_design(&bus, epoch, seat, &design);
+    let actor = Actor::Lane(seat.lane);
+    let snapshot = validated_snapshot(&bus, None, actor.clone()).unwrap();
+    let plan = at(&snapshot.answer, &plan);
+    let held = at(&snapshot.answer, &design).held_by(&actor).unwrap();
+    let expiry = held.lease.as_ref().unwrap().body.expiry.get();
+    let title = "Draft child";
+    let expected = vec![
+        Witness::Absence { task: stamp(title) },
+        statement_witness(plan),
+        workflow_witness(plan),
+        residency(&snapshot.answer, seat),
+    ];
+    let command = fixture_command(
+        epoch,
+        actor.clone(),
+        CommandKind::TaskAdd,
+        expected.clone(),
+        &TaskAdd {
+            preparation: Some(plan.statement.body.handle.clone()),
+            draft: true,
+            ..adding(title, "Propose work under this Plan.")
+        },
+    );
+    let cursor = bus.cursor().unwrap();
+    for offset in [0, 1, -1] {
+        let authority = construction_authority(&snapshot, &command, plan, || {
+            panic!("the current Design claim admits construction")
+        })
+        .unwrap();
+        let publish_at = expiry
+            .checked_add(jiff::SignedDuration::from_secs(offset))
+            .unwrap();
+        let mut write = JournalWrite::new(
+            actor.clone(),
+            task_origin(plan.born()).unwrap(),
+            fixture_instant("delegated Draft staged"),
+            Producer::CommandDoor,
+        );
+        authority.guard_with_clock(&mut write, expected.clone(), move || publish_at);
+        write
+            .fact(
+                body::TaskWoken {
+                    task: plan.born().clone(),
+                },
+                FactCause::Root,
+            )
+            .unwrap();
+        let result = bus.commit(write).unwrap();
+        if offset < 0 {
+            assert!(matches!(result, CommitOutcome::Committed(_)), "{result:?}");
+        } else {
+            assert!(
+                matches!(&result, CommitOutcome::Refused(refusal) if refusal.reason() == "claim::expired"),
+                "at expiry + {offset}s: {result:?}"
+            );
+            assert_eq!(bus.cursor().unwrap(), cursor);
+        }
+    }
+    clean(&root, bus);
+}
