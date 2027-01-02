@@ -505,16 +505,16 @@ fn create_task(
             );
         }
     }
-    match planning::admit_preparation(
+    let construction = match planning::admit_preparation(
         &snapshot,
         command,
         add,
         &mut prepared.statement,
         &mut prepared.workflow,
     ) {
-        Ok(witnesses) => dependency_witnesses.extend(witnesses),
+        Ok(authority) => authority,
         Err(outcome) => return outcome,
-    }
+    };
     let duplicates = match duplicate::screen(bus, command, &prepared.statement, &add.related) {
         Ok(screen) => screen,
         Err(outcome) => return outcome,
@@ -557,6 +557,7 @@ fn create_task(
             prepared,
             post,
             dependency_witnesses,
+            construction,
             claim: added_claim,
             duplicates,
         },
@@ -646,13 +647,12 @@ pub(super) fn task_review_roots(review: &TaskReview) -> Vec<wire::TaskStamp> {
     roots
 }
 
-/// One creation admitted against its snapshot: the prepared heads, the entry
-/// the task stands as once born, the dependency witnesses that guard the
-/// write, any claim taken in the same transaction, and its duplicate screen.
+/// One task creation and the authority that must still hold when it publishes.
 struct AdmittedCreation {
     prepared: PreparedTask,
     post: Entry,
     dependency_witnesses: Vec<Witness>,
+    construction: planning::ConstructionAuthority,
     claim: Option<PreparedClaim>,
     duplicates: duplicate::DuplicateScreen,
 }
@@ -671,6 +671,7 @@ where
         prepared,
         post,
         dependency_witnesses,
+        construction,
         claim: added_claim,
         duplicates,
     } = creation;
@@ -709,7 +710,7 @@ where
     );
     let mut expected = command.expected().to_vec();
     expected.extend(dependency_witnesses);
-    guard(&mut write, expected);
+    construction.guard(&mut write, expected);
     prepared.guard(&mut write);
     planning::guard_candidate_creation(snapshot, &post, &mut write);
     duplicates.guard(&mut write);

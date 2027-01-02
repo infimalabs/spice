@@ -217,7 +217,7 @@ fn prepare_correction(
     let authority = if flow.is_some() {
         admit_edit_authority(snapshot, entry, command, at)?
     } else {
-        Vec::new()
+        planning::ConstructionAuthority::default()
     };
     let environment =
         observe_requirement_environment(bus, edit, &statement, snapshot.answer.environment())?;
@@ -465,13 +465,13 @@ fn admit_edit_authority(
     entry: &Entry,
     command: &wire::AdmittedCommand,
     at: Instant,
-) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
+) -> Result<planning::ConstructionAuthority, Outcome<CommandAnswer>> {
     if command.holds(wire::principal::PrincipalRole::Operator) {
-        return Ok(Vec::new());
+        return Ok(planning::ConstructionAuthority::default());
     }
     let parent = if entry.is_draft() {
         let Some(preparation) = &entry.statement().preparation else {
-            return Ok(Vec::new());
+            return Ok(planning::ConstructionAuthority::default());
         };
         Some(planning::visible_task(snapshot, &preparation.parent)?)
     } else {
@@ -521,20 +521,23 @@ fn admit_edit_authority(
         ));
     }
     let (Some(parent), Some(design)) = (parent, delegated) else {
-        return Ok(Vec::new());
+        return Ok(planning::ConstructionAuthority::default());
     };
     if parent.born() == design.born() {
-        return Ok(Vec::new());
+        return Ok(planning::ConstructionAuthority::default());
     }
     let [_, lease, residency] =
         planning::construction_claim_witnesses(&snapshot.answer, design, &active).ok_or_else(
             || protocol_fault("task::snapshot-incoherent", "missing route claim witnesses"),
         )?;
-    Ok([lease, residency]
+    let witnesses = [lease, residency]
         .into_iter()
         .chain(planning::construction_lineage_witnesses(parent, design))
         .chain([statement_witness(parent), workflow_witness(parent)])
-        .collect())
+        .collect();
+    Ok(planning::ConstructionAuthority::delegated(
+        witnesses, &active,
+    ))
 }
 
 fn declared_priority(priority: &str) -> Result<wire::TaskPriority, Outcome<CommandAnswer>> {
@@ -555,7 +558,7 @@ struct CorrectionPublication {
     status: String,
     at: Instant,
     requirement_change: requirements::Change,
-    authority: Vec<Witness>,
+    authority: planning::ConstructionAuthority,
     /// The replacement route and any staffing head it changes.
     route: Option<RoutePublication>,
 }
@@ -601,15 +604,7 @@ fn publish_correction(
         Err(outcome) => return outcome,
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
-    guard(
-        &mut write,
-        command
-            .expected()
-            .iter()
-            .cloned()
-            .chain(authority)
-            .collect(),
-    );
+    authority.guard(&mut write, command.expected().to_vec());
     snapshot.guard_ownership(&mut write);
     if edit.intent.is_some() || route.is_some() {
         guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
