@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
@@ -109,6 +110,55 @@ impl Mode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Hold {
+    reason: HoldReason,
+    running: usize,
+    limit: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HoldReason {
+    SharedPrebuild,
+    SharedCapacity,
+    LoadCapacity,
+    DirectCapacity,
+}
+
+impl Hold {
+    fn new(mode: Mode, prebuild_owned: bool, running: usize, limit: usize) -> Self {
+        let reason = match mode {
+            Mode::Coalesced(_) if !prebuild_owned => HoldReason::SharedPrebuild,
+            Mode::Coalesced(_) => HoldReason::SharedCapacity,
+            Mode::Load(_) => HoldReason::LoadCapacity,
+            Mode::Direct(_) => HoldReason::DirectCapacity,
+        };
+        Self {
+            reason,
+            running,
+            limit,
+        }
+    }
+}
+
+impl fmt::Display for Hold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self.reason {
+            HoldReason::SharedPrebuild => "awaiting shared build ownership",
+            HoldReason::SharedCapacity => "shared-build dispatch cap",
+            HoldReason::LoadCapacity => "host-load dispatch cap",
+            HoldReason::DirectCapacity => "direct dispatch cap",
+        };
+        write!(
+            f,
+            "{reason} ({}/{} actions dispatched)",
+            self.running, self.limit
+        )
+    }
+}
+
+pub(super) type ExplainHold<'a, A> = dyn Fn(&A, Hold) + 'a;
+
 enum Event<R> {
     PrebuildOwned(usize),
     Completed(usize, thread::Result<R>),
@@ -141,6 +191,7 @@ pub(super) fn execute<A, R>(
     actions: Vec<A>,
     mode: Mode,
     mut load: impl FnMut() -> Option<f64>,
+    explain: Option<&ExplainHold<'_, A>>,
     execute: impl Fn(A, Option<PrebuildWitness<R>>) -> R + Sync,
     halts: impl Fn(&R) -> bool,
 ) -> Result<Vec<R>, WorkerPanic>
@@ -156,6 +207,7 @@ where
     let mut panic = None;
     let mut halted = false;
     let mut prebuild_owned = false;
+    let mut last_hold = None;
 
     thread::scope(|scope| {
         let (events, mailbox) = mpsc::channel();
@@ -220,6 +272,14 @@ where
                             }));
                         let _ = events.send(Event::Completed(index, outcome));
                     });
+                }
+                if let (Some(explain), Some((index, action))) = (explain, &next) {
+                    let hold =
+                        Hold::new(mode, prebuild_owned, active.iter().flatten().count(), limit);
+                    if last_hold != Some((*index, hold)) {
+                        last_hold = Some((*index, hold));
+                        explain(action, hold);
+                    }
                 }
             }
             if active.iter().all(Option::is_none) {
@@ -291,33 +351,67 @@ mod tests {
 
     #[test]
     fn shared_prebuild_owner_can_admit_a_sibling_before_build_completion() {
-        let (started, start) = mpsc::channel();
-        let start = Mutex::new(start);
+        let (permit_witness, witness_allowed) = mpsc::channel();
+        let (release_owner, owner_release) = mpsc::channel();
+        let (release_sibling, sibling_release) = mpsc::channel();
+        let witness_allowed = Mutex::new(witness_allowed);
+        let owner_release = Mutex::new(owner_release);
+        let sibling_release = Mutex::new(sibling_release);
+        let holds = std::cell::RefCell::new(Vec::new());
         let owner_entered = AtomicBool::new(false);
         let result = execute(
-            vec![0_u8, 1],
+            vec![0_u8, 1, 2],
             Mode::shared_prebuild(Budget::from_capacity(8, 2)),
             || panic!("shared test prebuild does not sample host load"),
+            Some(&|action, hold| {
+                holds
+                    .borrow_mut()
+                    .push((*action, hold.reason, hold.running, hold.limit));
+                match (*action, hold.reason) {
+                    (1, HoldReason::SharedPrebuild) => permit_witness.send(()).unwrap(),
+                    (2, HoldReason::SharedCapacity) => {
+                        release_owner.send(()).unwrap();
+                        release_sibling.send(()).unwrap();
+                    }
+                    _ => {}
+                }
+            }),
             |action, release| {
                 if action == 0 {
-                    owner_entered.store(true, Ordering::Release);
-                    release
-                        .expect("first action can witness shared ownership")
-                        .observe(&CargoGateActivity::Prebuild);
-                    start
+                    witness_allowed
                         .lock()
                         .unwrap()
                         .recv_timeout(testing::DEADLOCK_GUARD)
                         .unwrap();
-                } else {
+                    owner_entered.store(true, Ordering::Release);
+                    release
+                        .expect("first action can witness shared ownership")
+                        .observe(&CargoGateActivity::Prebuild);
+                    owner_release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(testing::DEADLOCK_GUARD)
+                        .unwrap();
+                } else if action == 1 {
                     assert!(owner_entered.load(Ordering::Acquire));
-                    started.send(()).unwrap();
+                    sibling_release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(testing::DEADLOCK_GUARD)
+                        .unwrap();
                 }
                 action
             },
             |_| false,
         );
-        assert_eq!(result, Ok(vec![0, 1]));
+        assert_eq!(result, Ok(vec![0, 1, 2]));
+        assert_eq!(
+            holds.into_inner(),
+            [
+                (1, HoldReason::SharedPrebuild, 1, 1),
+                (2, HoldReason::SharedCapacity, 2, 2)
+            ]
+        );
     }
 
     #[test]
@@ -345,6 +439,7 @@ mod tests {
                 vec![0_u8, 1],
                 Mode::Load(Budget::from_capacity(8, 2)),
                 || Some(0.0),
+                None,
                 move |action, _| {
                     started.send(action).expect("scheduler observes start");
                     let (lock, ready) = &*worker_release;
@@ -379,6 +474,7 @@ mod tests {
             vec![0_u8, 1],
             Mode::Load(Budget::from_capacity(1, 2)),
             || Some(0.0),
+            None,
             move |action, _| {
                 observed.lock().expect("dispatch record").push(action);
                 if action == 0 {
@@ -411,6 +507,7 @@ mod tests {
             vec![0_u8, 1, 2],
             Mode::Load(Budget::from_capacity(1, 2)),
             || Some(0.0),
+            None,
             move |action, _| {
                 observed.lock().expect("dispatch record").push(action);
                 action
@@ -426,10 +523,20 @@ mod tests {
     fn observed_refusal_drains_the_running_sibling_without_starting_the_suffix() {
         let (observed_refusal, sibling_can_finish) = mpsc::channel();
         let sibling_can_finish = Mutex::new(sibling_can_finish);
+        let refused = std::cell::Cell::new(false);
+        let held_action = std::cell::Cell::new(None);
         let result = execute(
             vec![0_u8, 1, 2, 3],
             Mode::Direct(MAX_PARALLEL_ACTIONS),
             || Some(0.0),
+            Some(&|action, hold| {
+                assert!(
+                    !refused.get(),
+                    "diagnostics stop once the owner observes refusal"
+                );
+                assert_eq!(hold.reason, HoldReason::DirectCapacity);
+                held_action.set(Some(*action));
+            }),
             |action, _| {
                 if action == 0 {
                     sibling_can_finish
@@ -444,6 +551,7 @@ mod tests {
                 if *result != 1 {
                     return false;
                 }
+                refused.set(true);
                 observed_refusal
                     .send(())
                     .expect("release the running sibling");
@@ -452,5 +560,6 @@ mod tests {
         );
 
         assert_eq!(result, Ok(vec![0, 1]));
+        assert_eq!(held_action.get(), Some(2));
     }
 }

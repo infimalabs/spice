@@ -45,7 +45,10 @@ fn explicit_claim_reuses_an_equivalent_indexed_receipt_before_execution() {
     let published = receipt(&action);
     fixture.store.publish(&published).unwrap();
 
-    let Ok(Claim::Present(report)) = claim(&fixture.store, "explicit", "formatters", &action)
+    let Ok(Claim::Present(report)) =
+        claim(&fixture.store, "explicit", "formatters", &action, || {
+            panic!("an indexed receipt must not wait for a lease")
+        })
     else {
         panic!("explicit proof consumes the equivalent receipt");
     };
@@ -73,9 +76,16 @@ fn waiter_consumes_the_producers_receipt() {
     };
     let waiting_store = fixture.store.clone();
     let waiting_action = action.clone();
-    // The receipt is durable store state, so the waiter consumes it whether it
-    // finds the producer still working or arrives after publication.
-    let waiter = thread::spawn(move || claim(&waiting_store, "waiter", "shared", &waiting_action));
+    let (busy, observed) = std::sync::mpsc::channel();
+    let waiter = thread::spawn(move || {
+        claim(&waiting_store, "waiter", "shared", &waiting_action, || {
+            busy.send(()).expect("wait observer remains alive");
+        })
+    });
+    // The competing producer cannot publish until the real Busy observation.
+    observed
+        .recv_timeout(testing::DEADLOCK_GUARD)
+        .expect("waiter sees competing lease");
     let receipt = receipt(&action);
     fixture
         .store
@@ -104,7 +114,8 @@ fn waiter_receives_the_producers_terminal_failure() {
     let waiting_action = action.clone();
     // The terminal failure is durable lease state, so the waiter receives it
     // whether it is already waiting or arrives after the producer failed.
-    let waiter = thread::spawn(move || claim(&waiting_store, "waiter", "shared", &waiting_action));
+    let waiter =
+        thread::spawn(move || claim(&waiting_store, "waiter", "shared", &waiting_action, || {}));
     fixture
         .store
         .fail_lease(&lease, "gate::shared-failure", "producer failed", true)
@@ -174,6 +185,7 @@ fn busy_waiter_stops_at_its_bound_without_disturbing_the_producer() {
             wait_limit: Duration::ZERO,
             ..test_timing()
         },
+        || {},
     ) else {
         panic!("busy waiter reaches its bound");
     };
@@ -277,7 +289,9 @@ fn an_already_expired_producer_admits_one_waiter_takeover() {
         ).unwrap(),
         LeaseAcquisition::Busy { owner, .. } if owner == "departed"
     ));
-    let Ok(Claim::Lease(guard)) = claim(&fixture.store, "waiter", "shared", &action) else {
+    let Ok(Claim::Lease(guard)) = claim(&fixture.store, "waiter", "shared", &action, || {
+        panic!("taking over an expired lease does not wait")
+    }) else {
         panic!("expired producer admits waiter takeover");
     };
     assert_eq!(guard.current().owner(), "waiter");
