@@ -154,9 +154,13 @@ impl Replay {
     ) -> PageChoice {
         let Some((source, turn)) = last.and_then(|page| page.turn.map(|turn| (page.span, turn)))
         else {
-            return self.hold_without_reading(ReplayPageReason::Missing {
-                source: last.map(|page| page.span),
-            });
+            return self.hold_without_reading(
+                admitted,
+                completed_pages,
+                ReplayPageReason::Missing {
+                    source: last.map(|page| page.span),
+                },
+            );
         };
         let (target, reading, observed, needed, quiet_turns) = match turn.evidence {
             Wait::Quiet => {
@@ -188,23 +192,33 @@ impl Replay {
                 )
             }
             Wait::Unknown => {
-                return self.hold_without_reading(ReplayPageReason::Inconclusive { source });
+                return self.hold_without_reading(
+                    admitted,
+                    completed_pages,
+                    ReplayPageReason::Inconclusive { source },
+                );
             }
         };
-        let decision = self.tracker.decide(
-            &self.quantum,
-            Sample {
-                scope: &admitted,
-                sequence: completed_pages,
-                evidence: Evidence::Exact(observed),
-            },
-            Transition {
-                target,
-                criterion: Criterion::AtLeast(needed),
-                on_overlap: Unsettled::<()>::Hold,
-                on_unavailable: Unsettled::Hold,
-            },
-        );
+        let decision = if target == self.quantum {
+            self.tracker
+                .record_hold(&admitted, completed_pages)
+                .map(Decision::Hold)
+        } else {
+            self.tracker.decide(
+                &self.quantum,
+                Sample {
+                    scope: &admitted,
+                    sequence: completed_pages,
+                    evidence: Evidence::Exact(observed),
+                },
+                Transition {
+                    target,
+                    criterion: Criterion::AtLeast(needed),
+                    on_overlap: Unsettled::<()>::Hold,
+                    on_unavailable: Unsettled::Hold,
+                },
+            )
+        };
         let adjustment = match decision {
             Ok(Decision::Propose(quantum)) => {
                 self.quantum = quantum;
@@ -230,8 +244,15 @@ impl Replay {
         }
     }
 
-    fn hold_without_reading(&mut self, reason: ReplayPageReason) -> PageChoice {
-        self.quiet_turns = 0;
+    fn hold_without_reading(
+        &mut self,
+        admitted: Seq,
+        completed_pages: u64,
+        reason: ReplayPageReason,
+    ) -> PageChoice {
+        if self.tracker.record_hold(&admitted, completed_pages) == Ok(HoldReason::NoTransition) {
+            self.quiet_turns = 0;
+        }
         PageChoice {
             budget: self.quantum.budget(),
             reason,
@@ -323,5 +344,92 @@ mod tests {
         assert_eq!(choose(7, quiet).budget, half);
         assert_eq!(choose(8, quiet).budget, FULL);
         assert_eq!(choose(9, heavy).budget, short);
+    }
+
+    fn completed_page(sequence: u64, evidence: Option<Wait>) -> CompletedPage {
+        CompletedPage {
+            span: wire::intent::ReplayPageSpan {
+                sequence,
+                start: Seq::new(2).unwrap(),
+                target: Seq::new(2048).unwrap(),
+                through: Seq::new(257).unwrap(),
+            },
+            turn: evidence.map(|evidence| ReplayTurn {
+                elapsed: Duration::from_millis(8),
+                evidence,
+            }),
+        }
+    }
+
+    #[test]
+    fn contention_at_the_shortest_budget_breaks_recovery_once() {
+        let admitted = Seq::new(1).unwrap();
+        let mut replay = Replay::new(admitted, Quantum::Short);
+        let quiet = Some(Wait::Quiet);
+        let busy = Some(Wait::Contended(Duration::from_millis(3)));
+        let mut choose = |scope, sequence, reading| {
+            replay.next_budget(scope, sequence, Some(completed_page(sequence, reading)))
+        };
+        let short = Quantum::Short.budget();
+        assert_eq!(choose(admitted, 1, quiet).budget, short);
+        let held = choose(admitted, 2, busy);
+        assert_eq!(held.budget, short);
+        assert!(matches!(
+            held.reason,
+            ReplayPageReason::Observed {
+                adjustment: ReplayAdjustment::Held,
+                ..
+            }
+        ));
+        let duplicate = choose(admitted, 2, quiet);
+        assert_eq!(duplicate.budget, short);
+        assert!(matches!(
+            duplicate.reason,
+            ReplayPageReason::Observed {
+                adjustment: ReplayAdjustment::Ineligible,
+                ..
+            }
+        ));
+        assert_eq!(choose(admitted, 3, quiet).budget, short);
+        for (scope, sequence, reading) in [
+            (admitted, 2, quiet),
+            (admitted, 3, quiet),
+            (admitted, 2, busy),
+            (admitted, 3, busy),
+            (Seq::new(2).unwrap(), 4, quiet),
+            (Seq::new(2).unwrap(), 4, busy),
+        ] {
+            let refused = choose(scope, sequence, reading);
+            assert_eq!(refused.budget, short);
+            assert!(matches!(
+                refused.reason,
+                ReplayPageReason::Observed {
+                    adjustment: ReplayAdjustment::Ineligible,
+                    ..
+                }
+            ));
+        }
+        assert_eq!(choose(admitted, 4, quiet).budget, Quantum::Half.budget());
+    }
+
+    #[test]
+    fn unavailable_turns_break_recovery_only_once_in_the_active_scope() {
+        let admitted = Seq::new(1).unwrap();
+        for unavailable in [None, Some(Wait::Unknown)] {
+            let mut replay = Replay::new(admitted, Quantum::Short);
+            let quiet = Some(Wait::Quiet);
+            let mut choose = |scope, sequence, reading| {
+                replay.next_budget(scope, sequence, Some(completed_page(sequence, reading)))
+            };
+            let short = Quantum::Short.budget();
+            assert_eq!(choose(admitted, 1, quiet).budget, short);
+            assert_eq!(choose(admitted, 2, unavailable).budget, short);
+            assert_eq!(choose(admitted, 2, quiet).budget, short);
+            assert_eq!(choose(admitted, 3, quiet).budget, short);
+            assert_eq!(choose(admitted, 2, unavailable).budget, short);
+            assert_eq!(choose(admitted, 3, unavailable).budget, short);
+            assert_eq!(choose(Seq::new(2).unwrap(), 4, unavailable).budget, short);
+            assert_eq!(choose(admitted, 4, quiet).budget, Quantum::Half.budget());
+        }
     }
 }
