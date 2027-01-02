@@ -66,12 +66,16 @@ pub(super) fn use_controls(
                 )
             },
         );
-        use_effect_with((demand, scope), move |(demand, _)| {
+        let selected = selection
+            .as_ref()
+            .and_then(TaskOverviewSelection::sole_task)
+            .cloned();
+        use_effect_with((demand, scope, selected), move |(demand, _, selected)| {
             let tasks = demand.iter().cloned();
             let owed = surface
                 .write()
                 .as_mut()
-                .is_some_and(|runtime| runtime.show_task_details(tasks));
+                .is_some_and(|runtime| runtime.show_task_details(tasks, selected.as_ref()));
             surface.set(surface.publication());
             if owed {
                 let _admitted = admit_action(&sender, ClientAction::TaskDetails);

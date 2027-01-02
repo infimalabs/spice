@@ -38,6 +38,8 @@ pub(super) struct TaskDetails {
     shown: BTreeSet<TaskStamp>,
     /// Tasks whose next read is owed and not yet sent.
     owed: BTreeSet<TaskStamp>,
+    /// The exact selection, not a member chosen from a group.
+    selected: Option<TaskStamp>,
 }
 
 impl TaskDetails {
@@ -80,14 +82,24 @@ impl AppRuntime {
     /// admitted answer reads as Loading and owes a read unless one is already
     /// owed or in flight; a refused one is asked again. A task no longer shown
     /// draws no further reads, and its unanswered placeholder is dropped.
+    /// An exact selection gets the next available slot if it owes a read.
     /// Returns whether any read is owed.
-    pub fn show_task_details(&mut self, tasks: impl IntoIterator<Item = TaskStamp>) -> bool {
+    pub fn show_task_details(
+        &mut self,
+        tasks: impl IntoIterator<Item = TaskStamp>,
+        selection: Option<&TaskStamp>,
+    ) -> bool {
         let TaskDetails {
             states,
             shown,
             owed,
+            selected,
         } = &mut self.task_details;
         *shown = tasks.into_iter().collect();
+        let selection = selection.filter(|task| shown.contains(*task));
+        if selected.as_ref() != selection {
+            *selected = selection.cloned();
+        }
         owed.retain(|task| shown.contains(task));
         states.retain(|task, state| shown.contains(task) || *state != TaskDetailState::Loading);
         for task in shown.iter() {
@@ -157,17 +169,24 @@ impl AppRuntime {
         true
     }
 
-    /// Take up to `limit` owed reads in identity order, skipping any task
-    /// whose earlier read is still in flight. A taken task owes nothing more
-    /// until it is restored or invalidated again.
+    /// Take up to `limit` owed reads, with the exact selection first and other
+    /// reads in identity order. Skip any task with an earlier read in flight.
+    /// A taken task owes nothing more until it is restored or invalidated.
     pub fn take_task_detail_reads(
         &mut self,
         limit: usize,
         in_flight: impl Fn(&TaskStamp) -> bool,
     ) -> Vec<TaskStamp> {
-        let owed = &mut self.task_details.owed;
-        let taken = owed
-            .iter()
+        if limit == 0 {
+            return Vec::new();
+        }
+        let details = &mut self.task_details;
+        let owed = &mut details.owed;
+        let selected = details.selected.as_ref();
+        let taken = selected
+            .filter(|task| owed.contains(*task))
+            .into_iter()
+            .chain(owed.iter().filter(|task| Some(*task) != selected))
             .filter(|task| !in_flight(task))
             .take(limit)
             .cloned()
@@ -224,6 +243,7 @@ impl AppRuntime {
             states,
             shown,
             owed,
+            ..
         } = &mut self.task_details;
         states.retain(|task, _| shown.contains(task));
         states.values_mut().for_each(TaskDetailState::refresh);

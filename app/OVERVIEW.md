@@ -164,7 +164,9 @@ settles at once with the draft as the Design's recorded collapse reason, which
 it requires. Refused drafts are preserved. Settled work has no composer.
 Connection loss keeps the exact draft read-only until reconnect, and generation
 replacement hands it forward without posting it. Bounded detail reads hydrate
-the complete selection; late answers never create hidden state.
+the complete selection. A task selected on its own gets the next available
+detail read ahead of contextual tasks; reads already in flight still finish,
+and late answers never create hidden state.
 
 A pending activated task's **Deferral** fact changes when it returns in place, on
 the fact's own line. **Clear**, shown only while the task is deferred, wakes it
