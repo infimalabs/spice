@@ -208,6 +208,15 @@ impl ServiceAuthority {
             .map_err(io::Error::other)
     }
 
+    pub(in crate::resident) fn design_decision_notice(
+        &self,
+        wake: &crate::board_command::design_approval::wake::DesignDecisionWake,
+    ) -> io::Result<Option<String>> {
+        open_reader(&self.journal)?
+            .read_with(|read| wake.notice(read, self.lane, self.occupant))
+            .map_err(io::Error::other)
+    }
+
     fn owns(&self, claim: &ServiceClaim) -> io::Result<bool> {
         let reader = open_reader(&self.journal)?;
         reader

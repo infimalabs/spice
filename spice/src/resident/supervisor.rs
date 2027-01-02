@@ -124,6 +124,8 @@ struct Request {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    design_decision: Option<crate::board_command::design_approval::wake::DesignDecisionWake>,
     state: PathBuf,
 }
 
@@ -298,6 +300,7 @@ pub(super) fn begin_launch(
     paths: &RuntimePaths,
     request: OccupantLaunchRequest<'_>,
     _reporter: Arc<dyn CaptureReporter>,
+    design_decision: Option<crate::board_command::design_approval::wake::DesignDecisionWake>,
 ) -> CommandResult<PendingLaunch> {
     // The detached child derives its runtime paths from this worktree, so its
     // own admission cannot tell a foreign repository apart; admit it here.
@@ -320,6 +323,7 @@ pub(super) fn begin_launch(
         fast_mode: request.fast_mode,
         model: request.model.map(str::to_owned),
         effort: request.effort.map(str::to_owned),
+        design_decision,
         state: state.clone(),
     };
     publish_json(&request_path, &encoded).map_err(|error| {
@@ -384,6 +388,7 @@ pub(super) fn begin_launch_test(
     paths: &RuntimePaths,
     request: OccupantLaunchRequest<'_>,
     reporter: Arc<dyn CaptureReporter>,
+    _design_decision: Option<crate::board_command::design_approval::wake::DesignDecisionWake>,
 ) -> CommandResult<PendingLaunch> {
     let occupant = request.occupant;
     let maintenance = maintenance(paths, request.lane)?;
@@ -571,7 +576,7 @@ fn state_launch_inner(
 }
 
 fn run(request_path: &Path, ambient: &Ambient) -> io::Result<()> {
-    let request: Request = read_json(request_path, REQUEST_BYTES)?;
+    let mut request: Request = read_json(request_path, REQUEST_BYTES)?;
     if request.version != REQUEST_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -599,7 +604,7 @@ fn run(request_path: &Path, ambient: &Ambient) -> io::Result<()> {
         capture_drained: false,
     };
     publish_json(&request.state, &starting)?;
-    if let Err(error) = run_agent(&request, starting.clone(), ambient) {
+    if let Err(error) = run_agent(&mut request, starting.clone(), ambient) {
         let mut failed = read_state(&request.state).unwrap_or(starting);
         failed.phase = Phase::Failed;
         failed.claim = None;
@@ -611,7 +616,7 @@ fn run(request_path: &Path, ambient: &Ambient) -> io::Result<()> {
     Ok(())
 }
 
-fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Result<()> {
+fn run_agent(request: &mut Request, mut state: State, ambient: &Ambient) -> io::Result<()> {
     let admission = start::Admission::watch(io::stdin())?;
     let repository = Repository::discover(&request.worktree).map_err(io::Error::other)?;
     let paths = RuntimePaths::from_repository(&repository).map_err(outcome_error)?;
@@ -679,8 +684,7 @@ fn run_agent(request: &Request, mut state: State, ambient: &Ambient) -> io::Resu
             let occupant = request.occupant;
             let driver = command::Driver::new(
                 running.take_stdin()?,
-                &request.state,
-                request.lane,
+                request,
                 repository.worktree_root().to_path_buf(),
                 terminal,
                 service_authority.clone(),

@@ -32,6 +32,7 @@ fn automatic_wake_starts_a_vacant_lane_whatever_its_row_life() {
             decision: None,
             reserved: None,
             inbox: false,
+            design_decision: None,
         },
         None,
     );
@@ -97,6 +98,7 @@ fn automatic_wake_never_overlaps_an_authoritatively_occupied_lane() {
             decision: None,
             reserved: None,
             inbox: false,
+            design_decision: None,
         },
         None,
     );
@@ -180,6 +182,7 @@ fn a_vacated_job_horizon_renews_the_claim_through_successor_carry() {
                 decision: Some(&decision),
                 reserved: None,
                 inbox: false,
+                design_decision: None,
             },
             Some(delivered),
         )

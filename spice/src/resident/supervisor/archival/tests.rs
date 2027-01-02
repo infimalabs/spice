@@ -35,6 +35,7 @@ impl Fixture {
             fast_mode: false,
             model: None,
             effort: None,
+            design_decision: None,
             state: paths.supervisors.join("unused-state.json"),
         };
         let tape = Tape::open(paths.lane_tape(request.lane).join("omp")).expect("tape opens");

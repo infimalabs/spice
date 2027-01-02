@@ -215,6 +215,13 @@ pub(super) fn begin_work(
         config,
         ..
     } = resident;
+    let design_decision = (trigger == Trigger::DesignDecision).then(|| {
+        crate::board_command::design_approval::wake::DesignDecisionWake::select(
+            decision.expect("a Design decision wake uses its scheduler snapshot"),
+            lane,
+        )
+        .expect("the scheduler selected this lane for a pending Design decision")
+    });
     let launched = lane_surface::begin_automatic_wake(
         bus,
         paths,
@@ -227,6 +234,7 @@ pub(super) fn begin_work(
             decision,
             reserved: reserved.as_ref(),
             inbox: false,
+            design_decision,
         },
     );
     let host = crate::command_client::Host::new(repository, &config.ambient);

@@ -232,6 +232,43 @@ fn pending_steering_joins_fresh_and_resumed_first_prompts_once_in_order() {
 }
 
 #[test]
+fn a_design_decision_wake_joins_the_first_prompt_only_after_seating() {
+    const NOTICE: &str = "Design `DECIDE-ddExample` has a pending decision for pass `ddExact`.";
+    for turn in [
+        FirstTurn::Fresh(PROMPT.to_owned()),
+        FirstTurn::Resumed(NEUTRAL.to_owned()),
+    ] {
+        let seated = Arc::new(AtomicBool::new(false));
+        let authority = Arc::clone(&seated);
+        let reader = Arc::clone(&seated);
+        let driver = Driver::with_server(
+            Vec::new(),
+            super::super::Readers {
+                seated: Box::new(move || authority.load(Ordering::Acquire)),
+                design_decision: Some(Box::new(move || {
+                    reader.load(Ordering::Acquire).then(|| NOTICE.to_owned())
+                })),
+                ..super::super::Readers::default()
+            },
+            Box::new(|_, _| Err(vendor::omp::URI_SERVED.to_owned())),
+            steer::Key::for_identity(crate::resident::new_uuid()),
+            None,
+        );
+        driver.open(OPENING, None, Some(turn)).unwrap();
+        answer(&driver, &registration(false));
+        assert_eq!(frames(&driver).len(), 1, "not yet seated");
+
+        seated.store(true, Ordering::Release);
+        assert!(driver.release_first_turn());
+        answer(&driver, &registration(false));
+        let written = frames(&driver);
+        assert_eq!(written.len(), 2, "no separate or repeated turn");
+        let prompt = written[1]["message"].as_str().unwrap();
+        assert_eq!(prompt.matches(NOTICE).count(), 1, "{prompt}");
+    }
+}
+
+#[test]
 fn an_empty_startup_inbox_adds_nothing_to_the_first_prompt() {
     let driver = Driver::with_startup_readers(Vec::new(), || Some(Vec::new()), String::new);
     driver

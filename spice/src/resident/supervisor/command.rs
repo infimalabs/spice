@@ -77,6 +77,7 @@ struct Readers {
     briefing: BriefingReader,
     resume: ResumeReader,
     seated: SeatedReader,
+    design_decision: Option<BriefingReader>,
     unread: UnreadReader,
 }
 
@@ -89,6 +90,7 @@ impl Default for Readers {
             briefing: Box::new(|| None),
             resume: Box::new(String::new),
             seated: Box::new(|| true),
+            design_decision: None,
             unread: Box::new(|| Some(false)),
         }
     }
@@ -108,6 +110,8 @@ pub(in crate::resident) struct Driver<W: Write + Send = std::process::ChildStdin
     /// Read while the first turn is held: it is written only to a seated
     /// occupant, whose commands job admission accepts.
     read_seated: SeatedReader,
+    /// One Design wake rechecked when the first turn is released.
+    read_design_decision: Option<BriefingReader>,
     sequence: AtomicU64,
     /// Serialize an inbox read with every transition derived from that exact
     /// rendering, so an older read cannot settle keys published by a later one.
@@ -270,8 +274,7 @@ pub(in crate::resident) enum Kick {
 }
 
 impl<W: Write + Send + 'static> Driver<W> {
-    /// Own a child's stdin, the occupant's supervisor state path, lane
-    /// identity, and the terminal its commands run in.
+    /// Own a child's command stream and read authority from its launch request.
     ///
     /// # Errors
     ///
@@ -279,19 +282,32 @@ impl<W: Write + Send + 'static> Driver<W> {
     /// through its executable's currently installed image.
     pub(in crate::resident::supervisor) fn new(
         stdin: W,
-        state: &Path,
-        lane: CanonicalUuid,
+        request: &mut super::Request,
         worktree: PathBuf,
         terminal: Option<Terminal>,
         authority: ServiceAuthority,
         report: impl Fn(Phase) + Send + Sync + 'static,
     ) -> io::Result<Arc<Self>> {
-        let inbox = inbox::Reader::new(state, lane, &worktree)?;
+        let lane = request.lane;
+        let inbox = inbox::Reader::new(&request.state, lane, &worktree)?;
         let sessions = current::Sessions::new(lane, worktree.clone())?;
         let uri_server = current::resource_server(lane, worktree, terminal.clone())?;
         let briefing = Arc::clone(&sessions);
         let seating = terminal.clone();
         let rooms = authority.clone();
+        let design_decision = request
+            .design_decision
+            .take()
+            .map(|wake| -> BriefingReader {
+                let authority = authority.clone();
+                Box::new(move || match authority.design_decision_notice(&wake) {
+                    Ok(notice) => notice,
+                    Err(error) => {
+                        eprintln!("spice supervisor: Design decision notice unavailable: {error}");
+                        None
+                    }
+                })
+            });
         Ok(Self::with_runtime(
             stdin,
             Readers {
@@ -299,12 +315,13 @@ impl<W: Write + Send + 'static> Driver<W> {
                 briefing: Box::new(move || briefing.briefing()),
                 resume: Box::new(move || sessions.resume()),
                 seated: Box::new(move || seating.as_ref().is_none_or(Terminal::seated)),
+                design_decision,
                 unread: Box::new(move || rooms.rooms_unread().ok()),
             },
             uri_server,
             steer::Key::for_identity(lane),
             terminal,
-            retention::Io::new(state.to_path_buf(), authority, report),
+            retention::Io::new(request.state.clone(), authority, report),
         ))
     }
 
@@ -339,6 +356,7 @@ impl<W: Write + Send + 'static> Driver<W> {
             briefing,
             resume,
             seated,
+            design_decision,
             unread,
         } = readers;
         Arc::new(Self {
@@ -350,6 +368,7 @@ impl<W: Write + Send + 'static> Driver<W> {
             read_briefing: briefing,
             read_resume: resume,
             read_seated: seated,
+            read_design_decision: design_decision,
             read_unread: unread,
             sequence: AtomicU64::new(0),
             inbox_delivery: Mutex::new(()),

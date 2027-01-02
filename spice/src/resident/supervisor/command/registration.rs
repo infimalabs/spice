@@ -334,6 +334,10 @@ impl<W: Write + Send + 'static> Driver<W> {
             }
         };
         let mut prompt = self.for_seat(prompt);
+        if let Some(notice) = self.read_design_decision.as_ref().and_then(|read| read()) {
+            prompt.push_str("\n\n");
+            prompt.push_str(&notice);
+        }
         if let Some(inbox) = self.startup_inbox() {
             prompt.push_str("\n\n");
             prompt.push_str(&inbox);
