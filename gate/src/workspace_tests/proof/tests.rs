@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn failed_shared_prebuild_is_not_reported_as_an_executable_wait_or_start() {
+    let prebuild = CargoGatePrebuild::default();
+    let observe = |initialize: fn() -> Result<Vec<u8>, WorkspaceTestError>| {
+        let (result, observed) = execution_diagnostics::observe_execution(|| {
+            prebuild.acquire_messages(CargoTestClock::observed(prebuild.clock_origin), initialize)
+        });
+        assert_eq!(result.unwrap_err().detail, "prebuild refused");
+        let timing = observed.cargo_test_v1.unwrap();
+        assert_eq!(timing.available_executables, None);
+        assert!(timing.executables.is_empty());
+        timing.prebuild
+    };
+    let CargoPrebuildObservation::Owner {
+        interval,
+        ready: false,
+    } = observe(|| Err(WorkspaceTestError::new("prebuild refused")))
+    else {
+        panic!("the initializer must retain the failed prebuild interval");
+    };
+    let CargoPrebuildObservation::Available {
+        at_us,
+        ready: false,
+    } = observe(|| panic!("the retained failure does not initialize again"))
+    else {
+        panic!("a later shard found a failed result, not a wait");
+    };
+    assert!(interval.start_us <= interval.end_us && interval.end_us <= at_us);
+}
+
+#[test]
 fn a_shard_pins_incremental_off_over_an_inherited_setting() {
     let inherited = Environment::new([(CARGO_INCREMENTAL, "1")]).expect("fixture environment");
     let environment = shard_environment(inherited, &[]).expect("shard environment");

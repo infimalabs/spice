@@ -123,8 +123,9 @@ pub use evidence_store::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use execution_diagnostics::{
-    CargoArtifactCounts, ExecutionDiagnostics, ExecutionPhase, OUTPUT_TAIL_LIMIT, PhaseTiming,
-    observe_execution,
+    CargoArtifactCounts, CargoExecutableEnd, CargoExecutableObservation, CargoPrebuildObservation,
+    CargoTestInterval, CargoTestTiming, ExecutionDiagnostics, ExecutionPhase, OUTPUT_TAIL_LIMIT,
+    PhaseTiming, observe_execution,
 };
 pub use hygiene::{
     AnalysisEvidence, AnalyzerEvidence, EvidenceState, ExclusionEvidence, HYGIENE_ARMS,

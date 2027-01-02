@@ -1032,7 +1032,21 @@ fn execute(
         }
         PreparedExecution::Cargo(execution) => cargo::execute(*execution, captures, activity),
     });
-    let (typed_result, capture) = executed?;
+    let (typed_result, capture) = executed.map_err(|mut error| {
+        if let Some(timing) = &diagnostics.cargo_test_v1
+            && let Ok(timing) = serde_json::to_string(timing)
+        {
+            use std::fmt::Write as _;
+            let (ProveFailure::Refusal { detail, .. } | ProveFailure::Fault { detail, .. }) =
+                &mut error;
+            let _ = write!(
+                detail,
+                "\ncargo-test-timing-v1 run={run} action={} {timing}",
+                action.action
+            );
+        }
+        error
+    })?;
     let duration_millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let finished_at = now()?;
     diagnostics.queue_millis = Some(u64::try_from(queued.as_millis()).unwrap_or(u64::MAX));
