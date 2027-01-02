@@ -1314,6 +1314,16 @@ pub(super) const CONTRACTS: &[Contract] = &[
         "journal::read"
     ),
     row!(
+        ["journal", "compare-writes"],
+        "journal compare-writes TRACE DIGEST PAIR",
+        Local,
+        None,
+        [],
+        [Daemonless, Offline],
+        Reply,
+        "journal::compare-writes"
+    ),
+    row!(
         ["journal", "reindex"],
         "journal reindex",
         Principal,
