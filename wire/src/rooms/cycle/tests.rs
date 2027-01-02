@@ -780,6 +780,22 @@ fn abandonment_moves_the_horizon_and_settlement_drops_the_fold() {
     assert!(journal.cycles.designs.is_empty());
 }
 
+#[test]
+fn a_retired_offer_and_later_abandonment_do_not_erase_a_validated_pass() {
+    let mut journal = Journal::new();
+    journal.fold(&won(DESIGN, "design")).submit();
+    let pass = journal.facts().pass.unwrap();
+    journal
+        .cycles
+        .retire_proposal(&design(), pass, Seq::new(journal.next).unwrap());
+    journal.next += 1;
+    journal.fold(&won(DESIGN, "design")).fold(&freed(DESIGN));
+    let facts = journal.facts();
+    assert_eq!(facts.end, Some(DesignPassEnd::Abandoned));
+    assert!(facts.pass.is_none() && facts.decision.is_none());
+    assert!(facts.has_completed_pass());
+}
+
 /// An intake claim, released directly or after the phase advance into
 /// design, ends no pass: the first pass still waits on maturity measured from
 /// creation. A claim carried into design does open one.

@@ -12,7 +12,8 @@
 //! and then the fact names the actor whose claim was overridden and the claim
 //! is freed in the same transaction -- a lane left holding a settled task
 //! would renew its lease against a row nothing can ever advance. A Design is
-//! never concluded over its holder or while its latest pass is interrupted.
+//! never concluded over its holder. An interrupted first pass does not count
+//! as completed research.
 
 use super::*;
 
@@ -722,8 +723,7 @@ fn require_finishable_pass(
         return Err(nested_finish_refusal(entry.handle()));
     }
     let pass = entry.design();
-    // A retained decision can have settled a historical staffing completion.
-    if pass.end == Some(wire::rooms::DesignPassEnd::Abandoned) && pass.decision <= pass.horizon {
+    if pass.end == Some(wire::rooms::DesignPassEnd::Abandoned) && !pass.has_completed_pass() {
         return Err(refusal(
             "task::conclude-pass-interrupted",
             Some(entry.handle().to_string()),

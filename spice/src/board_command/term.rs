@@ -359,7 +359,7 @@ pub(crate) fn completion_contract<'a, T: TermRow + 'a>(
         ),
         Term::Child(child) => format!("Completion contract: child AC ({}).", child.term_handle()),
         Term::Missing if termless_design(intent, own) => {
-            "Completion contract: preparation may proceed. Before submitting a pass, file a direct Plan or nested Design with substantive acceptance."
+            "Completion contract: preparation may proceed. The first pass needs a filed direct Plan or nested Design with substantive acceptance. A later pass may record why no output is needed."
                 .to_owned()
         }
         Term::Missing => "Completion contract: unspecified. Work may continue; successful completion needs own AC, a qualifying direct child carrying AC, or an applicable no-work/duplicate/covered/deferred disposition. No allocation hold or phase change.".to_owned(),
