@@ -11,6 +11,7 @@ const LABEL_CHARS: usize = 160;
 pub(in crate::gate_command::prove) fn watch<T>(
     progress: &Progress,
     step: &str,
+    observe_boundary: Option<impl Fn(&CargoGateActivity<'_>) + Send + Sync + 'static>,
     work: impl FnOnce(Option<CargoGateObserver>) -> T,
 ) -> (T, Duration) {
     let phase = Phase::new("preparing Cargo shard");
@@ -28,6 +29,9 @@ pub(in crate::gate_command::prove) fn watch<T>(
             let weak = Arc::downgrade(&activity);
             let result = work(Some(Arc::new(move |event| {
                 if let Some(activity) = weak.upgrade() {
+                    if let Some(observe) = &observe_boundary {
+                        observe(&event);
+                    }
                     activity.record(event);
                 }
             })));
