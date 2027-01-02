@@ -113,7 +113,7 @@ fn detail_refusal_replaces_loading_with_explicit_unavailable_state() {
     let mut runtime = AppRuntime::new(&accepted);
     let task = fixture_stamp("detail-missing");
 
-    runtime.show_task_details([task.clone()]);
+    runtime.show_task_details([task.clone()], None);
     assert_eq!(runtime.task_detail(&task), Some(&TaskDetailState::Loading));
     let sent = runtime.take_task_detail_reads(1, |_| false);
     assert_eq!(sent.as_slice(), std::slice::from_ref(&task));
@@ -135,7 +135,7 @@ fn task_fact_rereads_only_the_affected_shown_detail() {
     let affected = fixture_stamp("detail-affected");
     let untouched = fixture_stamp("detail-untouched");
 
-    runtime.show_task_details([affected.clone(), untouched.clone()]);
+    runtime.show_task_details([affected.clone(), untouched.clone()], None);
     let sent = runtime.take_task_detail_reads(usize::MAX, |_| false);
     assert_eq!(sent.len(), 2);
     runtime.apply_task_detail(
@@ -209,7 +209,7 @@ fn inviter_reseating_rereads_its_invitation_task_but_recipient_reseating_does_no
         expires: "2030-04-12T19:40:00.000Z".parse().expect("fixture expiry"),
         state: wire::InvitationState::Invited,
     });
-    runtime.show_task_details([task.clone()]);
+    runtime.show_task_details([task.clone()], None);
     runtime.take_task_detail_reads(usize::MAX, |_| false);
     runtime.apply_task_detail(&task, &detail_response(&session, answer));
 
@@ -335,13 +335,13 @@ fn a_fact_forgets_a_detail_no_surface_shows_instead_of_reading_it() {
     let accepted = acceptance(&session, OWNER_ACTOR, EPOCH);
     let mut runtime = AppRuntime::new(&accepted);
     let task = fixture_stamp("detail-hidden");
-    runtime.show_task_details([task.clone()]);
+    runtime.show_task_details([task.clone()], None);
     runtime.take_task_detail_reads(usize::MAX, |_| false);
     runtime.apply_task_detail(
         &task,
         &detail_response(&session, detail_answer("detail-hidden", "kept note")),
     );
-    assert!(!runtime.show_task_details([]));
+    assert!(!runtime.show_task_details([], None));
 
     assert!(!runtime.invalidate_task_detail(&task));
     assert_eq!(runtime.task_detail(&task), None);
@@ -351,7 +351,7 @@ fn a_fact_forgets_a_detail_no_surface_shows_instead_of_reading_it() {
             .is_empty()
     );
 
-    assert!(runtime.show_task_details([task.clone()]));
+    assert!(runtime.show_task_details([task.clone()], None));
     assert_eq!(runtime.task_detail(&task), Some(&TaskDetailState::Loading));
     assert_eq!(
         runtime.take_task_detail_reads(usize::MAX, |_| false),
@@ -366,7 +366,7 @@ fn a_command_settling_after_deselection_creates_no_hidden_detail_demand() {
     let mut runtime = AppRuntime::new(&accepted);
     let shown = fixture_stamp("detail-shown-command");
     let hidden = fixture_stamp("detail-hidden-command");
-    runtime.show_task_details([shown.clone(), hidden.clone()]);
+    runtime.show_task_details([shown.clone(), hidden.clone()], None);
     runtime.take_task_detail_reads(usize::MAX, |_| false);
     for (task, label) in [
         (&shown, "detail-shown-command"),
@@ -377,7 +377,7 @@ fn a_command_settling_after_deselection_creates_no_hidden_detail_demand() {
             &detail_response(&session, detail_answer(label, "before the command")),
         );
     }
-    runtime.show_task_details([shown.clone()]);
+    runtime.show_task_details([shown.clone()], None);
 
     runtime.reread_task_detail(&hidden);
     assert_eq!(runtime.task_detail(&hidden), None);
@@ -414,7 +414,7 @@ fn a_refresh_settling_after_deselection_is_read_again_when_shown_again() {
     let mut runtime = AppRuntime::new(&accepted);
     let task = fixture_stamp("detail-refresh-hidden");
     let answer = |text| detail_response(&session, detail_answer("detail-refresh-hidden", text));
-    runtime.show_task_details([task.clone()]);
+    runtime.show_task_details([task.clone()], None);
     runtime.take_task_detail_reads(usize::MAX, |_| false);
     runtime.apply_task_detail(&task, &answer("old"));
     assert!(runtime.invalidate_task_detail(&task));
@@ -423,7 +423,7 @@ fn a_refresh_settling_after_deselection_is_read_again_when_shown_again() {
         vec![task.clone()]
     );
 
-    runtime.show_task_details([]);
+    runtime.show_task_details([], None);
     runtime.apply_task_detail(&task, &answer("in flight"));
     assert_eq!(
         runtime.task_detail(&task),
@@ -431,7 +431,7 @@ fn a_refresh_settling_after_deselection_is_read_again_when_shown_again() {
         "a refresh answered after deselection forgets the hidden detail"
     );
 
-    assert!(runtime.show_task_details([task.clone()]));
+    assert!(runtime.show_task_details([task.clone()], None));
     assert_eq!(runtime.task_detail(&task), Some(&TaskDetailState::Loading));
     assert_eq!(
         runtime.take_task_detail_reads(usize::MAX, |_| false),
@@ -516,7 +516,7 @@ fn a_selection_larger_than_the_read_budget_hydrates_every_task_once_per_connecti
         }
     };
 
-    assert!(runtime.show_task_details(tasks.iter().cloned()));
+    assert!(runtime.show_task_details(tasks.iter().cloned(), None));
     let first_pass = runtime.take_task_detail_reads(16, |_| false);
     assert_eq!(
         first_pass.len(),
@@ -535,6 +535,65 @@ fn a_selection_larger_than_the_read_budget_hydrates_every_task_once_per_connecti
 }
 
 #[test]
+fn the_selected_detail_gets_the_next_free_slot_without_preempting_older_reads() {
+    let session = session(OPERATOR, EPOCH);
+    let accepted = acceptance(&session, OWNER_ACTOR, EPOCH);
+    let mut tasks = (0..20)
+        .map(|n| fixture_stamp(&format!("competing-detail-{n}")))
+        .collect::<Vec<_>>();
+    tasks.sort();
+    let selected = tasks.last().unwrap();
+    let budget = 16;
+    let show = |runtime: &mut AppRuntime, selected| {
+        runtime.show_task_details(tasks.iter().cloned(), selected);
+    };
+    let fill_mailbox = || {
+        let mut runtime = AppRuntime::new(&accepted);
+        show(&mut runtime, None);
+        let in_flight = runtime.take_task_detail_reads(budget, |_| false);
+        assert_eq!(in_flight, tasks[..budget]);
+        (runtime, in_flight)
+    };
+    let take = |runtime: &mut AppRuntime, in_flight: &[wire::TaskStamp]| {
+        runtime.take_task_detail_reads(budget - in_flight.len(), |task| in_flight.contains(task))
+    };
+    let (mut incumbent, mut earlier) = fill_mailbox();
+    earlier.pop().unwrap();
+    assert_eq!(take(&mut incumbent, &earlier), tasks[budget..=budget]);
+
+    let (mut runtime, mut in_flight) = fill_mailbox();
+    show(&mut runtime, Some(selected));
+    assert!(take(&mut runtime, &in_flight).is_empty());
+    in_flight.pop().unwrap();
+
+    let next = take(&mut runtime, &in_flight);
+    assert_eq!(next.as_slice(), std::slice::from_ref(selected));
+    // A local admission refusal leaves the same work owed for the next pump.
+    runtime.restore_task_detail_read(next.into_iter().next().unwrap());
+    let retry = take(&mut runtime, &in_flight);
+    assert_eq!(retry.as_slice(), std::slice::from_ref(selected));
+    in_flight.extend(retry);
+
+    // New evidence can owe a replacement even while the first read is sent.
+    assert!(runtime.invalidate_task_detail(selected));
+    in_flight.remove(0);
+    let next = take(&mut runtime, &in_flight);
+    assert_eq!(next, tasks[budget..=budget]);
+    in_flight.extend(next);
+    // Once the selection is gone, context resumes in the original order.
+    show(&mut runtime, None);
+    in_flight.drain(..2);
+    let next = take(&mut runtime, &in_flight);
+    assert_eq!(next, tasks[budget + 1..=budget + 2]);
+    in_flight.extend(next);
+    in_flight.retain(|task| task != selected);
+    assert_eq!(
+        take(&mut runtime, &in_flight).as_slice(),
+        std::slice::from_ref(selected)
+    );
+}
+
+#[test]
 fn changing_the_selection_stops_reads_for_tasks_no_longer_shown() {
     let session = session(OPERATOR, EPOCH);
     let accepted = acceptance(&session, OWNER_ACTOR, EPOCH);
@@ -546,9 +605,9 @@ fn changing_the_selection_stops_reads_for_tasks_no_longer_shown() {
         .map(|n| fixture_stamp(&format!("second-{n}")))
         .collect::<Vec<_>>();
 
-    runtime.show_task_details(first.iter().cloned());
+    runtime.show_task_details(first.iter().cloned(), None);
     let sent = runtime.take_task_detail_reads(4, |_| false);
-    runtime.show_task_details(second.iter().cloned().chain([sent[0].clone()]));
+    runtime.show_task_details(second.iter().cloned().chain([sent[0].clone()]), None);
 
     for task in first.iter().filter(|task| **task != sent[0]) {
         assert_eq!(runtime.task_detail(task), None, "{task} kept a placeholder");
@@ -580,7 +639,7 @@ fn reconnect_rereads_every_shown_detail_and_forgets_the_rest() {
     let shown = fixture_stamp("detail-shown");
     let pending = fixture_stamp("detail-pending");
     let hidden = fixture_stamp("detail-hidden");
-    runtime.show_task_details([shown.clone(), pending.clone(), hidden.clone()]);
+    runtime.show_task_details([shown.clone(), pending.clone(), hidden.clone()], None);
     runtime.take_task_detail_reads(usize::MAX, |_| false);
     for (task, label) in [(&shown, "detail-shown"), (&hidden, "detail-hidden")] {
         runtime.apply_task_detail(
@@ -588,7 +647,7 @@ fn reconnect_rereads_every_shown_detail_and_forgets_the_rest() {
             &detail_response(&session, detail_answer(label, "before the drop")),
         );
     }
-    runtime.show_task_details([shown.clone(), pending.clone()]);
+    runtime.show_task_details([shown.clone(), pending.clone()], None);
 
     assert!(!runtime.reconnect(&acceptance(&session, OWNER_ACTOR, EPOCH)));
 

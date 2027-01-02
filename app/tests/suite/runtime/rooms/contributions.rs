@@ -239,7 +239,7 @@ fn shown_designs_resolve_each_cited_or_placed_contribution_once() {
         "no surface shows the Design, so nothing is read"
     );
 
-    runtime.show_task_details([room()]);
+    runtime.show_task_details([room()], None);
     assert_eq!(
         runtime.take_contribution_reads(1),
         vec![(room(), first.clone())],
@@ -309,7 +309,7 @@ fn shown_designs_resolve_each_cited_or_placed_contribution_once() {
     runtime.reconnect(&acceptance(&session, OWNER_ACTOR, EPOCH));
     runtime.apply_stream_frame(&operator_facts(&session, snapshot.len() as u64));
     runtime.apply_stream_frame(&room_page(&session, &snapshot, None, snapshot.len() as u64));
-    runtime.show_task_details([room()]);
+    runtime.show_task_details([room()], None);
     assert_eq!(
         runtime.take_contribution_reads(8),
         vec![(room(), first.clone()), (room(), third.clone())],
