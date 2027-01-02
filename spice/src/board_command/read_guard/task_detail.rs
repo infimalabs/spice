@@ -184,20 +184,7 @@ fn pass_final_word(
 ) -> Option<wire::intent::TaskDetailPass> {
     let cycle = &task.design_cycle;
     let pass = cycle.pass?;
-    let finish = steps
-        .iter()
-        .rev()
-        .find(|step| {
-            step.position <= pass
-                && matches!(
-                    step.step,
-                    wire::intent::TaskStep::Done {
-                        phase: wire::Phase::Design,
-                        ..
-                    }
-                )
-        })?
-        .clone();
+    let finish = pass_finish(steps, pass)?.clone();
     let room = &task.statement.body.born;
     let latest = facts
         .iter()
@@ -216,6 +203,24 @@ fn pass_final_word(
         })
         .next_back();
     Some(wire::intent::TaskDetailPass { finish, latest })
+}
+
+/// On a submitted Design pass the completion fact directly follows its
+/// closing arrival. Never substitute another participant's older validation.
+pub(in crate::board_command) fn pass_finish(
+    steps: &[wire::intent::TaskDetailStep],
+    pass: wire::Seq,
+) -> Option<&wire::intent::TaskDetailStep> {
+    let finish = steps.iter().rev().find(|step| step.position < pass)?;
+    (pass.get() - finish.position.get() == 1
+        && matches!(
+            finish.step,
+            wire::intent::TaskStep::Done {
+                phase: wire::Phase::Design,
+                ..
+            }
+        ))
+    .then_some(finish)
 }
 
 /// Durable history on the named tasks, each task's rows in ascending journal

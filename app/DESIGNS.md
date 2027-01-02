@@ -60,7 +60,8 @@ comment is optional for Finish. **Return to the room** requires feedback.
 
 A termless Design needs a substantive filed candidate for its first pass.
 After a completed pass, a lane can submit a follow-up that offers no work by
-posting why in the room. Releasing a later claim does not erase the completed
+explaining why in the final `task done --validation` note. The decision card
+shows that note with the pass. Releasing a later claim does not erase the completed
 pass. An operator can use `spice task finish` on an unheld root Design when no
 current proposal needs its own decision.
 

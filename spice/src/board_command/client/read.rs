@@ -115,8 +115,8 @@ pub(super) fn client_show(
             dependencies: true,
             claims: false,
             // Both collapsed and full reads need workflow history: collapsed
-            // output counts it, while full review output carries the author's
-            // immediately preceding validation.
+            // output counts it, while full detail shows the validation for
+            // the current review or pending Design proposal.
             history: true,
         },
     ) {
@@ -451,6 +451,37 @@ fn push_full_statement(lines: &mut Vec<String>, statement: &wire::intent::BoardS
     }
 }
 
+fn push_proposal(
+    lines: &mut Vec<String>,
+    board: &BoardAnswer,
+    task: &BoardTask,
+    steps: &[wire::intent::TaskDetailStep],
+) {
+    let (Some(pass), Some(fact)) = (&task.design_proposal, task.design_cycle.pass) else {
+        return;
+    };
+    let code = wire::SequenceCode::new(fact.get());
+    lines.push(format!(
+        "proposal pass {code} · statement {}",
+        pass.statement
+    ));
+    lines.extend(pass.outputs.iter().map(|output| {
+        format!(
+            "offered {} · statement {} · workflow {}",
+            stamp_name(board, &output.task),
+            output.statement,
+            output.workflow
+        )
+    }));
+    if pass.outputs.is_empty()
+        && let Some(finish) = super::super::read_guard::pass_finish(steps, fact)
+        && let wire::intent::TaskStep::Done { validation, .. } = &finish.step
+    {
+        lines.push("finishing validation:".to_owned());
+        lines.extend(validation.lines().map(|line| format!("  {line}")));
+    }
+}
+
 fn task_flow_line(flow: &[wire::Phase]) -> String {
     let phase_bytes = flow.iter().map(|phase| phase.as_str().len()).sum::<usize>();
     let mut line =
@@ -631,21 +662,7 @@ pub(in crate::board_command) fn task_show_bounded(
     lines.push(format!("environment {environment_state}"));
     if options.full {
         push_full_statement(&mut lines, statement);
-        if let Some(pass) = task
-            .design_proposal
-            .as_ref()
-            .filter(|_| task.design_cycle.pass.is_some())
-        {
-            lines.push(format!("proposal statement {}", pass.statement));
-            lines.extend(pass.outputs.iter().map(|output| {
-                format!(
-                    "offered {} · statement {} · workflow {}",
-                    stamp_name(board, &output.task),
-                    output.statement,
-                    output.workflow
-                )
-            }));
-        }
+        push_proposal(&mut lines, board, task, history.steps);
     } else {
         lines.push(crate::board_command::collapsed_description(
             &statement.handle,

@@ -252,21 +252,19 @@ owns each rule summarized here.
 
   A term's net is the retained lanes whose latest nonzero charge on it is
   positive less those negative; the Design's total charge is their sum. The
-  nets set the regime: all positive says work should exist, soft pressure an
-  empty pass answers by posting what delivered the purpose; all negative offers
-  none; an empty statement, a zero net, or a term over 64 lanes is contested.
+  nets set the regime: all positive says work should exist (guidance, not a
+  requirement to offer outputs); all negative offers none; an empty statement,
+  a zero net, or a term over 64 lanes is contested.
   Never shape a charge to reach a regime. Agreement `Σ|P−N| / Σ(P+N)` (or
   `n/a`) and cancellation inform scope, not which task kinds a Design admits.
   `task show`, `room awareness`, and the decision card show
   these, inexact past 64 lanes.
 
-  Every empty pass needs the finishing participant's own room post since the
-  last pass: purpose delivered, even by settled earlier outputs or research, or
-  premise failed; else it refuses `preparation::pass-empty`, moving nothing;
-  others' posts and contributions do not count. The gate proves only that the
-  post exists; the decision card shows it with the finishing lane's validation
-  and how charges and outputs relate. Coverage, eligibility of offered outputs,
-  and that post are the pass gates.
+  For an otherwise eligible empty pass, use the finishing participant's
+  `task done --validation` note to explain what delivered the purpose or what
+  evidence defeated the premise. No separate room post is required.
+  The decision card and `task show HANDLE --full` show that note with the
+  exact proposal. Coverage and candidate eligibility still apply.
 
   The final arrival needs an acceptance contract and a nonzero charge, of
   either sign, on every current question; an uncovered arrival refuses

@@ -405,8 +405,6 @@ fn finish_nested(
     capture_for(bus, epoch, seat, child);
     cover_questions(bus, epoch, seat, child);
     let actor = Actor::Lane(seat.lane);
-    let note = "The final research pass recorded the outcome.";
-    post_observation(bus, epoch, actor.clone(), child, note);
     assert_eq!(
         refusal_reason(&complete_share(bus, epoch, seat, child)),
         "preparation::local-outcome-required"

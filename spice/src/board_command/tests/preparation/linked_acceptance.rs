@@ -206,10 +206,6 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
                 guidance.contains(&format!("last settled: {prior}")),
                 "{guidance}"
             );
-            refused(
-                complete_share(&bus, epoch, seat, &design),
-                "preparation::pass-empty",
-            );
             super::super::refresh::free_active(&bus, epoch, &Actor::Lane(seat.lane), seat, &design);
             assert_eq!(
                 cycle(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &design),
@@ -346,14 +342,10 @@ fn a_completed_termless_pass_allows_delivery_after_selected_work_settles() {
         )
         .unwrap();
         assert_committed(issue(&bus, epoch, actor.clone(), kind, expected, &body));
-        post_observation(
-            &bus,
-            epoch,
-            Actor::Lane(first.lane),
-            &design,
-            "My share is delivered; the finishing lane still owes its own rationale.",
-        );
-        assert_committed(complete_share(&bus, epoch, first, &design));
+        let first_note = "My share of the remedy is delivered.";
+        assert_committed(complete_share_with_validation(
+            &bus, epoch, first, &design, first_note,
+        ));
         refused(
             conclude(
                 &bus,
@@ -378,18 +370,12 @@ fn a_completed_termless_pass_allows_delivery_after_selected_work_settles() {
             }
         }
         if route != "direct finish" {
-            refused(
-                complete_share(&bus, epoch, last, &design),
-                "preparation::pass-empty",
-            );
-            post_observation(
-                &bus,
-                epoch,
-                actor,
-                &design,
-                &format!("{plan} delivered the remedy. No further work is needed."),
-            );
-            assert_committed(complete_share(&bus, epoch, last, &design));
+            let last_note = format!("{plan} delivered the remedy. No further work is needed.");
+            let room = room_head(&bus, &design);
+            assert_committed(complete_share_with_validation(
+                &bus, epoch, last, &design, &last_note,
+            ));
+            assert_eq!(room_head(&bus, &design), room);
             let submitted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
             assert_eq!(cycle(&submitted, &design), AwaitingDecision);
             assert!(
@@ -400,6 +386,7 @@ fn a_completed_termless_pass_allows_delivery_after_selected_work_settles() {
                     .outputs
                     .is_empty()
             );
+            assert_empty_proposal_validation(&bus, epoch, &design, &last_note, first_note);
             assert_committed(decide(
                 &bus,
                 epoch,
@@ -423,6 +410,61 @@ fn a_completed_termless_pass_allows_delivery_after_selected_work_settles() {
         );
         clean(&root, bus);
     }
+}
+
+fn assert_empty_proposal_validation(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    design: &TaskHandle,
+    final_note: &str,
+    earlier_note: &str,
+) {
+    let Outcome::Reply(Reply {
+        body: CommandAnswer::Board(answer),
+        ..
+    }) = issue(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::BoardRead,
+        Vec::new(),
+        &BoardRead::Tasks {
+            tasks: vec![design.born().unwrap()],
+            dependencies: true,
+            claims: false,
+            history: true,
+        },
+    )
+    else {
+        panic!("the reviewer can read the pending proposal");
+    };
+    let task = at(&answer, design);
+    let text = task_show_bounded(
+        &answer,
+        task,
+        &[],
+        TaskShowHistory::of(&answer, task, None),
+        None,
+        TaskShowLocal::default(),
+        &TaskShowOptions {
+            full: true,
+            context: false,
+            history: false,
+            limit: None,
+            max_bytes: None,
+            max_text: None,
+            after: None,
+        },
+    )
+    .unwrap()
+    .text;
+    let pass = wire::SequenceCode::new(task.design_cycle.pass.unwrap().get());
+    assert!(text.contains(&format!("proposal pass {pass} ")), "{text}");
+    assert!(
+        text.contains(&format!("finishing validation:\n  {final_note}")),
+        "{text}"
+    );
+    assert!(!text.contains(earlier_note), "{text}");
 }
 
 fn revise_terms(bus: &Bus, epoch: CanonicalUuid, task: &TaskHandle, terms: &[&str]) {

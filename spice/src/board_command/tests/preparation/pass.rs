@@ -166,12 +166,10 @@ fn assert_regime_refused(
     }
 }
 
-/// When every term nets positive the lanes' charges say work should exist,
-/// but that is pressure, not a gate: an empty pass refuses until the
-/// finishing lane posts what delivered the purpose, naming each remedy,
-/// while an offered output ends the pass without a post.
+/// Positive charges alone cannot require an output or a separate authored
+/// post; the final arrival carries the explanation into review.
 #[test]
-fn a_positive_pass_ends_with_an_offered_output_or_a_stated_purpose() {
+fn a_positive_empty_pass_presents_the_finishing_validation_without_a_post() {
     let (root, bus, epoch, seats) = fixture("preparation-positive-pass", 1);
     let lane = Actor::Lane(seats[0].lane);
     let design = add_controller(
@@ -185,36 +183,20 @@ fn a_positive_pass_ends_with_an_offered_output_or_a_stated_purpose() {
     capture_for(&bus, epoch, &seats[0], &design);
     charge(&bus, epoch, &root, lane.clone(), &design, 1);
 
-    let held = board(&bus, epoch, lane.clone());
-    let empty = complete_share(&bus, epoch, &seats[0], &design);
-    assert_regime_refused(&empty, "preparation::pass-empty", "1+/0- net +1", &[]);
-    let Outcome::Refusal(refusal) = &empty else {
-        unreachable!("asserted refused");
-    };
-    for remedy in ["spice task add", "spice room post", "spice room contribute"] {
-        assert!(refusal.explanation().contains(remedy), "{refusal:?}");
-    }
-    let after = board(&bus, epoch, lane.clone());
-    let (before, unmoved) = (at(&held, &design), at(&after, &design));
-    assert_eq!(unmoved.claims, before.claims, "the claim stays active");
-    assert!(unmoved.design_cycle.pass.is_none(), "no pass ends");
-
-    let earlier = "Earlier lane post.";
-    let stated = "Purpose delivered: the research findings answer every term.";
-    post_observation(&bus, epoch, lane.clone(), &design, earlier);
-    post_observation(&bus, epoch, lane.clone(), &design, stated);
-    post_observation(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        &design,
-        "The operator's newer note.",
-    );
-    assert_committed(complete_share(&bus, epoch, &seats[0], &design));
+    let before = room_head(&bus, &design);
+    let rationale =
+        "Research answered the question without further work.\nThe result is already deployed.";
+    assert_committed(complete_share_with_validation(
+        &bus, epoch, &seats[0], &design, rationale,
+    ));
+    assert_eq!(room_head(&bus, &design), before, "no new room publication");
     let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert!(
-        at(&ended, &design).design_cycle.pass.is_some(),
-        "the stated pass ends"
+        at(&ended, &design)
+            .design_proposal
+            .as_ref()
+            .is_some_and(|pass| pass.outputs.is_empty()),
+        "the pass submits without outputs"
     );
     let Outcome::Reply(Reply {
         body: CommandAnswer::TaskDetail(detail),
@@ -236,11 +218,11 @@ fn a_positive_pass_ends_with_an_offered_output_or_a_stated_purpose() {
         .pass
         .expect("the pending pass carries its final word");
     assert_eq!(word.finish.author, lane, "the finishing lane spoke last");
-    assert_eq!(
-        word.latest.as_ref().map(|post| post.text.as_str()),
-        Some(stated),
-        "only the finishing lane's latest post since the pass opened is inline"
-    );
+    assert!(word.latest.is_none());
+    let wire::intent::TaskStep::Done { validation, .. } = word.finish.step else {
+        panic!("the pending pass shows its finishing arrival");
+    };
+    assert_eq!(validation, rationale);
 
     let offering = add_controller(
         &bus,
@@ -257,11 +239,10 @@ fn a_positive_pass_ends_with_an_offered_output_or_a_stated_purpose() {
     clean(&root, bus);
 }
 
-/// When every term nets negative no work should exist: the pass refuses while
-/// any output is offered, then still needs the finishing lane's own post that
-/// the premise failed; another actor's post does not stand in for it.
+/// Negative charges still refuse offered work. After withdrawal the final
+/// arrival can explain the empty offer without a room post.
 #[test]
-fn a_negative_pass_withdraws_its_outputs_and_posts_the_failed_premise() {
+fn a_negative_pass_must_withdraw_its_outputs_before_submitting() {
     let (root, bus, epoch, seats) = fixture("preparation-negative-pass", 1);
     let lane = Actor::Lane(seats[0].lane);
     let design = add_controller(
@@ -285,58 +266,18 @@ fn a_negative_pass_withdraws_its_outputs_and_posts_the_failed_premise() {
     );
 
     withdraw(&bus, epoch, &plan);
-    post_observation(
+    assert_committed(complete_share_with_validation(
         &bus,
         epoch,
-        Actor::TEST_PRINCIPAL,
+        &seats[0],
         &design,
-        "The operator's note.",
-    );
-    let unstated = complete_share(&bus, epoch, &seats[0], &design);
-    assert_regime_refused(&unstated, "preparation::pass-empty", "0+/1- net -1", &[]);
-
-    post_observation(
-        &bus,
-        epoch,
-        lane,
-        &design,
-        "Premise failed: the need is already met elsewhere.",
-    );
-    assert_committed(complete_share(&bus, epoch, &seats[0], &design));
+        "The premise failed: the need is already met.",
+    ));
     let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
     assert!(
         at(&ended, &design).design_cycle.pass.is_some(),
         "the stated pass ends"
     );
-    clean(&root, bus);
-}
-
-/// While a term nets zero the evidence is unsettled: an empty pass keeps the
-/// room-post rule, and every offered output must be a Plan or a Design.
-#[test]
-fn a_contested_pass_offers_only_plans_or_designs() {
-    let (root, bus, epoch, seats) = fixture("preparation-contested-pass", 2);
-    let lane = Actor::Lane(seats[0].lane);
-    let design = add_controller(
-        &bus,
-        epoch,
-        "Contested Design",
-        wire::TaskIntent::Design,
-        None,
-    );
-    wake_design(&bus, epoch, &design);
-    capture_for(&bus, epoch, &seats[0], &design);
-    charge(&bus, epoch, &root, lane, &design, 1);
-    charge(&bus, epoch, &root, Actor::Lane(seats[1].lane), &design, -1);
-
-    let empty = complete_share(&bus, epoch, &seats[0], &design);
-    assert_regime_refused(&empty, "preparation::pass-empty", "1+/1- net +0", &[]);
-
-    add_plan_output(&bus, epoch, &design, "Contested plan");
-    assert_committed(complete_share(&bus, epoch, &seats[0], &design));
-    let ended = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let ended = at(&ended, &design);
-    assert!(ended.design_cycle.pass.is_some(), "the staged pass ends");
     clean(&root, bus);
 }
 
