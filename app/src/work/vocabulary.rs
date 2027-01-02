@@ -27,6 +27,8 @@ pub enum DesignPhase {
     /// The charges steep the current statement; a lane may claim it for a
     /// research pass.
     Steeped,
+    /// A completed pass makes the next pass eligible without another steep.
+    FollowUpReady,
     /// A submitted proposal is awaiting a decision.
     /// Separate from research and from waiting on selected work.
     Researched,
@@ -55,6 +57,7 @@ impl fmt::Display for WorkPhase<'_> {
             Self::Design(DesignPhase::Preparing) => formatter.write_str("prepare"),
             Self::Design(DesignPhase::CandidateReady) => formatter.write_str("candidate ready"),
             Self::Design(DesignPhase::Steeped) => formatter.write_str("steeped"),
+            Self::Design(DesignPhase::FollowUpReady) => formatter.write_str("ready"),
             Self::Design(DesignPhase::Researched) => formatter.write_str("awaiting decision"),
             Self::Design(DesignPhase::Decided) => formatter.write_str("decided"),
             Self::Design(DesignPhase::Concluded) => formatter.write_str("concluded"),
@@ -291,7 +294,9 @@ fn track(row: &BoardTask, phase: Option<WorkPhase<'_>>) -> Vec<TrackStep> {
                     questions: 0,
                 }
             },
-            if row.statement.body.is_termless_design() {
+            if current == DesignPhase::FollowUpReady {
+                DesignPhase::FollowUpReady
+            } else if row.statement.body.is_termless_design() {
                 DesignPhase::CandidateReady
             } else {
                 DesignPhase::Steeped
@@ -497,6 +502,7 @@ pub(super) fn phase<'a>(
             }
         }
         DesignCycle::ReadyForPass if facts.child_supported => DesignPhase::CandidateReady,
+        DesignCycle::ReadyForPass if facts.has_completed_pass() => DesignPhase::FollowUpReady,
         DesignCycle::ReadyForPass => DesignPhase::Steeped,
         DesignCycle::AwaitingDecision => DesignPhase::Researched,
         DesignCycle::WaitingOnSelectedWork => DesignPhase::Decided,

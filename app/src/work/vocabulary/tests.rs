@@ -128,7 +128,8 @@ fn a_design_phase_follows_its_cycle_and_accepted_outputs_not_maturity() {
         ],
         contested: Vec::new(),
     });
-    let steeped = design(2, "/phase/design");
+    let mut steeped = design(2, "/phase/design");
+    steeped.design_cycle.steeped = true;
     let proposed = design(3, "/phase/design");
     let mut concluding = design(4, "/phase/design");
     concluding.design_cycle.settled = Some(seq(40));
@@ -209,6 +210,36 @@ fn a_termless_design_names_candidate_readiness_without_question_maturity() {
         phase(None, &row, &[]),
         Some(WorkPhase::Design(DesignPhase::CandidateReady))
     );
+}
+
+#[test]
+fn followup_readiness_is_current_in_board_and_retained_design_tracks() {
+    let mut revised = design(1, "/phase/design");
+    revised.statement.body.term = vec!["Does the revised requirement still hold?".to_owned()];
+    revised.design_cycle.last_completed = Some(seq(10));
+    let mut termless = design(2, "/phase/design");
+    termless.design_cycle.last_completed = Some(seq(11));
+    let mut steeped = design(3, "/phase/design");
+    steeped.statement.body.term = vec!["Is the requirement proven?".to_owned()];
+    steeped.design_cycle.steeped = true;
+    let mut board = board(vec![revised, termless, steeped]);
+    board.design_cycles.extend(board.tasks.iter().map(|row| {
+        (
+            row.statement.body.born.clone(),
+            row.design_cycle.cycle(false),
+        )
+    }));
+    let work = WorkProjection::from_board_and_lanes(&board, None);
+    for (task, expected) in work.tasks().iter().zip(["ready", "ready", "steeped"]) {
+        for steps in [task.track(), retained_track(task.row())] {
+            let current: Vec<_> = steps
+                .iter()
+                .filter(|step| step.current)
+                .map(|step| step.label.as_str())
+                .collect();
+            assert_eq!(current, [expected]);
+        }
+    }
 }
 
 #[test]

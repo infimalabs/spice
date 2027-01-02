@@ -52,6 +52,8 @@ from the browser, which hosts only principal sessions.
 
 Gathering Input gates initial allocation. After a validated pass, lanes can
 claim follow-up work once the decision and any selected work have settled.
+The Work track shows **ready** when a prior pass is what makes the Design
+eligible, rather than calling its current questions steeped.
 Changed questions do not delay allocation, but every current question must
 be covered before the final lane can submit a proposal. If a follow-up
 round loses its last holder after an arrival, normal allocation can fill
