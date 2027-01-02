@@ -340,6 +340,7 @@ fn reviewed(subject: i64, verdict: Verdict, status: TaskCompletionStatus) -> Any
 }
 
 /// A fold driven in journal order, numbering facts from 1.
+#[derive(Clone)]
 struct Journal {
     cycles: DesignCycles,
     next: u64,
@@ -632,6 +633,7 @@ fn decisions_wait_on_released_work_until_it_settles() {
     accepted.fold(&authorized(1, &[OUTPUT, SECOND]));
     assert_eq!(accepted.cycle(true), DesignCycle::WaitingOnSelectedWork);
     accepted.fold(&completed(OUTPUT));
+    assert_eq!(accepted.cycle(true), DesignCycle::WaitingOnSelectedWork);
     assert_eq!(
         accepted.facts().settled,
         Seq::new(7),
@@ -639,11 +641,22 @@ fn decisions_wait_on_released_work_until_it_settles() {
     );
     accepted.fold(&completed(SECOND));
     assert_eq!(accepted.facts().settled, Seq::new(8));
-    assert_eq!(
-        accepted.cycle(false),
-        DesignCycle::GatheringInput,
-        "settlement alone opens no pass"
-    );
+    for questions in [Vec::new(), term()] {
+        assert_eq!(
+            accepted.cycles.facts(&design(), &questions).cycle(false),
+            DesignCycle::ReadyForPass,
+            "settlement opens research with or without a question"
+        );
+    }
+
+    // A returned or abandoned pass cannot reuse this settlement.
+    let mut completed_pass = accepted.clone();
+    completed_pass.fold(&won(DESIGN, "design")).submit();
+    assert_eq!(completed_pass.cycle(false), DesignCycle::AwaitingDecision);
+    completed_pass.fold(&decided(2, returned()));
+    assert_eq!(completed_pass.cycle(false), DesignCycle::GatheringInput);
+    accepted.fold(&won(DESIGN, "design")).fold(&freed(DESIGN));
+    assert_eq!(accepted.cycle(false), DesignCycle::GatheringInput);
 
     for (positive, total) in [(1, 2), (6, 8)] {
         let mut steeped_while_running = Journal::new();

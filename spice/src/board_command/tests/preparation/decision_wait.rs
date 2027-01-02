@@ -108,11 +108,12 @@ fn a_named_claim_forces_a_gathering_design_but_not_a_held_one() {
             force_claimed: true,
         },
     ));
+    let design_stamp = design.born().expect("Design stamp");
     assert_eq!(
-        offered(&bus, epoch, &seats[1]),
-        None,
-        "settlement alone leaves the Design gathering until fresh charges steep it"
+        open_design_cycle(&bus, epoch, &design_stamp),
+        Some(wire::rooms::DesignCycle::ReadyForPass)
     );
+    assert_eq!(offered(&bus, epoch, &seats[1]), Some(design_stamp));
     assert_committed(win_named(&bus, epoch, &seats[1], &design, "capture"));
     clean(&root, bus);
 }

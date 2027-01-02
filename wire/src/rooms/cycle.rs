@@ -148,6 +148,10 @@ impl DesignCycle {
                 "a lane claims {design} with `spice task next` and submits the filed candidate \
                  with `spice task done --validation \"...\"`"
             ),
+            Self::ReadyForPass if facts.fresh_settlement() => format!(
+                "a lane claims {design} through `spice task next` to review the settled work \
+                 and prepare the next research pass"
+            ),
             Self::GatheringInput => format!(
                 "steep it with `spice room contribute {design}` charges, or have a lane claim \
                  it now with `spice task capture {design}`"
@@ -412,7 +416,8 @@ pub struct DesignCycleFacts {
     /// How the latest claim release ended its pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<DesignPassEnd>,
-    /// Latest settlement of work this Design released.
+    /// Latest terminal event for work this Design released, even when other
+    /// released work is still pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled: Option<Seq>,
     /// Position of the completed pass still awaiting the operator's
@@ -435,17 +440,20 @@ impl DesignCycleFacts {
         *self == Self::default()
     }
 
-    /// The cycle state, given whether work this Design released is still
-    /// running, released or deferred. Released work holds the Design until
-    /// it settles: accepted work is worked whole before steeping can open
-    /// another pass.
+    fn fresh_settlement(self) -> bool {
+        self.settled > self.horizon.max(self.decision)
+    }
+
+    /// An outstanding decision or pending released work holds the Design.
+    /// When all released work settles, its last settlement opens research
+    /// without another steep, until a later pass boundary consumes it.
     #[must_use]
     pub fn cycle(self, working: bool) -> DesignCycle {
         if self.pass.is_some() {
             DesignCycle::AwaitingDecision
         } else if working {
             DesignCycle::WaitingOnSelectedWork
-        } else if self.steeped || self.child_supported {
+        } else if self.steeped || self.child_supported || self.fresh_settlement() {
             DesignCycle::ReadyForPass
         } else {
             DesignCycle::GatheringInput

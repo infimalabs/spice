@@ -563,6 +563,21 @@ pub(super) fn add_plan_output(
     )
 }
 
+fn close_selected_plan(bus: &Bus, epoch: CanonicalUuid, plan: &BoardTask) {
+    assert_committed(issue(
+        bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        CommandKind::TaskClose,
+        transition_witnesses(plan),
+        &TaskClose {
+            task: plan.statement.body.handle.clone(),
+            validation: "the selected Plan settled".to_owned(),
+            force_claimed: false,
+        },
+    ));
+}
+
 fn add_prepared(
     bus: &Bus,
     epoch: CanonicalUuid,
