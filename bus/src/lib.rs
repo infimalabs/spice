@@ -385,9 +385,19 @@ mod runtime {
     pub struct BusReader {
         requests: writer_requests::Sender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
+        projection_diagnostics: Option<Arc<board_projection::Publication>>,
     }
 
     impl BusReader {
+        /// Copy the writer's last completed Board projection page without queueing.
+        #[must_use]
+        pub fn board_projection_status(&self) -> journal::crossing::intent::BoardProjectionStatus {
+            self.projection_diagnostics.as_deref().map_or(
+                journal::crossing::intent::BoardProjectionStatus::Pinned,
+                board_projection::Publication::read,
+            )
+        }
+
         /// Resolve a transcript author through this writer's incremental session index.
         pub fn transcript_session(
             &self,
@@ -719,6 +729,7 @@ mod runtime {
     pub struct Bus {
         requests: writer_requests::Sender<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
+        projection_diagnostics: Option<Arc<board_projection::Publication>>,
         writer: Option<JoinHandle<()>>,
     }
 
@@ -746,6 +757,8 @@ mod runtime {
             let (requests, receiver) = writer_requests::channel(REQUEST_CAPACITY);
             let (broadcasts, _) = tokio::sync::broadcast::channel(BROADCAST_CAPACITY);
             let writer_broadcasts = broadcasts.clone();
+            let projection = BoardProjection::new(projection);
+            let projection_diagnostics = projection.diagnostics.clone();
             let writer = thread::Builder::new()
                 .name("spice-journal-writer".to_owned())
                 .spawn(move || run_writer(journal, receiver, writer_broadcasts, projection))
@@ -754,6 +767,7 @@ mod runtime {
                 requests,
                 broadcasts,
                 writer: Some(writer),
+                projection_diagnostics,
             })
         }
 
@@ -763,6 +777,7 @@ mod runtime {
             BusReader {
                 requests: self.requests.clone(),
                 broadcasts: self.broadcasts.clone(),
+                projection_diagnostics: self.projection_diagnostics.clone(),
             }
         }
 
@@ -1151,14 +1166,13 @@ mod runtime {
         mut journal: Journal,
         requests: writer_requests::Receiver<Request>,
         broadcasts: tokio::sync::broadcast::Sender<JournalCommit>,
-        projection: BoardProjectionMode,
+        mut projection: BoardProjection,
     ) {
         let mut subscribers = Vec::<mpsc::Sender<JournalCommit>>::new();
         let mut task_snapshot = TaskSnapshotState::default();
         let mut transcript_sessions = TranscriptSessionState::default();
         let mut outbox = OutboxState::default();
-        let adapt_board = matches!(projection, BoardProjectionMode::Adaptive);
-        let mut projection = BoardProjection::new(projection);
+        let adapt_board = projection.diagnostics.is_some();
         while let Some(request) = projection.next_request(&journal, &requests, &mut task_snapshot) {
             match request {
                 Request::Outbox { query, answer } => {

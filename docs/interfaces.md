@@ -385,6 +385,16 @@ re-entry into adaptation, do not imply any measurement. An unavailable
 snapshot is unknown. This answer is not a reading of current pressure and does
 not start scans or write to the journal.
 
+`spice journal board-projection [--json]` is an operator read of the resident's
+last completed Board projection page: its phase and journal target, the progress
+it made, the row budget it used, and why. If runnable demand qualified that
+page for measurement, it also shows the elapsed work and the next row budget
+for that phase under qualified demand. An incumbent turn did not use that
+measurement; a protected trust read used a smaller budget because of a pending
+write. The result describes that page, not current writer pressure. It can
+also report that the owner is pinned, that no page has completed, or that
+the observation is unavailable. This read does not refresh the Board.
+
 `spice journal compare-writes TRACE DIGEST PAIR [--json]` compares a named
 adaptive/pin pair from an exported writer-accounting JSONL artifact. Use the
 artifact's payload digest and the rows' `matched` ID. It checks completed

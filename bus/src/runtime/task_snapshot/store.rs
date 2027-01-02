@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::runtime::board_projection::PagePhase;
+use journal::crossing::intent::BoardProjectionProgress;
 
 /// Maximum changed-head generations retained before one complete view becomes
 /// the next immutable base.
@@ -442,10 +443,14 @@ impl TaskSnapshotBuild {
     }
 }
 
+type PageObservation<'a> =
+    Option<&'a mut Option<(Option<journal::crossing::Seq>, BoardProjectionProgress)>>;
+
 pub(in crate::runtime) fn advance_task_snapshot(
     journal: &Journal,
     state: &mut TaskSnapshotState,
     budget: journal::FactReadBudget,
+    page: PageObservation<'_>,
 ) -> Result<(), BusReadError> {
     let mut build = match std::mem::take(state) {
         TaskSnapshotState::Empty => TaskSnapshotBuild::new(TaskFacts::default()),
@@ -461,9 +466,9 @@ pub(in crate::runtime) fn advance_task_snapshot(
     };
     build.steps = build.steps.saturating_add(1);
     let step = match build.stage {
-        SnapshotStage::Facts => advance_facts(journal, build, budget),
-        SnapshotStage::Tasks => advance_tasks(journal, build, budget),
-        SnapshotStage::Trust => advance_trust(journal, build, budget),
+        SnapshotStage::Facts => advance_facts(journal, build, budget, page),
+        SnapshotStage::Tasks => advance_tasks(journal, build, budget, page),
+        SnapshotStage::Trust => advance_trust(journal, build, budget, page),
     }
     .map_err(map_read_error);
     match step {
@@ -486,6 +491,7 @@ fn advance_facts(
     journal: &Journal,
     mut build: TaskSnapshotBuild,
     budget: journal::FactReadBudget,
+    observed: PageObservation<'_>,
 ) -> Result<BuildStep, journal::ReadError<BusReadError>> {
     journal.read_with(|read| {
         let page = read
@@ -496,6 +502,15 @@ fn advance_facts(
                 budget,
             )
             .map_err(BusReadError::Head)?;
+        if let Some(observed) = observed {
+            *observed = Some((
+                page.horizon,
+                BoardProjectionProgress::Facts {
+                    after: build.facts.horizon(),
+                    through: page.continuation.or(page.horizon),
+                },
+            ));
+        }
         if let Some(horizon) = page.continuation.or(page.horizon) {
             build.facts = build
                 .facts
@@ -514,6 +529,7 @@ fn advance_tasks(
     journal: &Journal,
     mut build: TaskSnapshotBuild,
     budget: journal::FactReadBudget,
+    observed: PageObservation<'_>,
 ) -> Result<BuildStep, journal::ReadError<BusReadError>> {
     journal.read_with(|read| {
         if let Some(prior) = &build.prior {
@@ -539,6 +555,15 @@ fn advance_tasks(
             .task_head_page(build.task_after.as_ref(), budget)
             .map_err(BusReadError::Head)?;
         require_cursor(page.witness, build.cursor)?;
+        if let Some(observed) = observed {
+            *observed = Some((
+                build.cursor,
+                BoardProjectionProgress::ColdTaskHeads {
+                    before: build.tasks.len(),
+                    through: build.tasks.len() + page.rows.len(),
+                },
+            ));
+        }
         build.tasks.extend(page.rows);
         build.task_after = page.continuation;
         if build.task_after.is_none() {
@@ -552,6 +577,7 @@ fn advance_trust(
     journal: &Journal,
     mut build: TaskSnapshotBuild,
     budget: journal::FactReadBudget,
+    observed: PageObservation<'_>,
 ) -> Result<BuildStep, journal::ReadError<BusReadError>> {
     journal.read_with(|read| {
         let reuse =
@@ -561,6 +587,15 @@ fn advance_trust(
                 .trust_head_page(build.trust_after.as_ref(), budget)
                 .map_err(BusReadError::Head)?;
             require_cursor(page.witness, build.cursor)?;
+            if let Some(observed) = observed {
+                *observed = Some((
+                    build.cursor,
+                    BoardProjectionProgress::TrustHeads {
+                        before: build.trust.len(),
+                        through: build.trust.len() + page.rows.len(),
+                    },
+                ));
+            }
             build.trust.extend(page.rows);
             build.trust_after = page.continuation;
             if build.trust_after.is_some() {

@@ -347,9 +347,52 @@ fn multi_page_task_snapshots_resume_then_decode_only_the_committed_tail() {
     bus.shutdown().expect("writer shuts down");
 }
 
+#[test]
+fn projection_observations_preserve_facts_heads_and_allocation() {
+    let (bus, _) = retained_fleet(RETAINED_FACTS);
+    let before = bus.task_snapshot().expect("adaptive task snapshot settles");
+    let (pinned_journal, _) = retained_journal(RETAINED_FACTS);
+    let pinned = Bus::start_with_projection(pinned_journal, bus::BoardProjectionMode::Pinned)
+        .expect("pinned writer starts");
+    let incumbent = pinned
+        .task_snapshot()
+        .expect("pinned task snapshot settles");
+    assert_eq!(before.cursor(), incumbent.cursor());
+    assert_eq!(
+        before.task_projection_cursor(),
+        incumbent.task_projection_cursor()
+    );
+    assert_eq!(before.facts(), incumbent.facts());
+    assert_eq!(before.tasks(), incumbent.tasks());
+    assert!(
+        before
+            .allocation_frontier()
+            .eq(incumbent.allocation_frontier())
+    );
+    for heads in before.allocation_frontier() {
+        let task = &heads.statement().body().born;
+        assert_eq!(
+            before.dependency_standing(task),
+            incumbent.dependency_standing(task)
+        );
+    }
+    assert_eq!(before.allocation_fault(), incumbent.allocation_fault());
+    assert_eq!(
+        pinned.reader().board_projection_status(),
+        journal::crossing::intent::BoardProjectionStatus::Pinned,
+    );
+    pinned.shutdown().expect("pinned writer shuts down");
+    bus.shutdown().expect("writer shuts down");
+}
+
 /// A bus over one initial task and a fleet of retained tasks behind it, with
 /// the position of the fleet's last fact.
 fn retained_fleet(retained: usize) -> (Bus, Seq) {
+    let (journal, last) = retained_journal(retained);
+    (Bus::start(journal).expect("dedicated writer starts"), last)
+}
+
+fn retained_journal(retained: usize) -> (Journal, Seq) {
     let mut journal = Journal::in_memory().expect("in-memory authority");
     journal
         .apply(initial_write(
@@ -369,8 +412,7 @@ fn retained_fleet(retained: usize) -> (Bus, Seq) {
     }
     let applied = journal.apply(bulk).expect("fleet history commits");
     assert_eq!(applied.last().get(), INITIAL_SEQUENCE + retained as u64 - 1);
-    let bus = Bus::start(journal).expect("dedicated writer starts");
-    (bus, applied.last())
+    (journal, applied.last())
 }
 
 #[test]

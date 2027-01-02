@@ -1170,6 +1170,14 @@ pub(super) const CONTRACTS: &[Contract] = &[
         "journal::replay"
     ),
     operator!(
+        ["journal", "board-projection"],
+        "journal board-projection",
+        Read => Direct,
+        [],
+        Reply,
+        "journal::board-projection"
+    ),
+    operator!(
         ["taste"],
         "taste [--name NAME] [--limit N] [--max-bytes N] [--max-text N] [--after CURSOR]",
         Read,

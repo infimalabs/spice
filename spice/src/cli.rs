@@ -220,6 +220,7 @@ pub const fn answer_bound(kind: CommandKind) -> Duration {
         | CommandKind::ConsentRead
         | CommandKind::ConsentPolicy
         | CommandKind::ReplayDiagnosticsRead
+        | CommandKind::BoardProjectionRead
         | CommandKind::HistoryCapRead
         | CommandKind::ConsentDecide
         | CommandKind::TrustPend

@@ -35,6 +35,7 @@ use crate::witness::{Answer, Disposition, Name, TaskHandle};
 mod artifact;
 pub use artifact::{ArtifactEdit, ArtifactEditAnswer, TaskArtifactEdit};
 mod board;
+mod board_projection;
 mod history_cap;
 mod jobs;
 mod replay;
@@ -54,6 +55,10 @@ pub use board::{
     TaskRelationTruncation, TaskRelations, TaskRelationsAnswer, TaskStep, TaskTimeline,
     TaskTimelineAnswer, TaskTimelineEntry, TaskTimelineEvent, TaskTranscriptRecovery, TextAnswer,
     Unallocated, is_open_design, released_construction_root,
+};
+pub use board_projection::{
+    BoardProjectionAnswer, BoardProjectionPage, BoardProjectionProgress, BoardProjectionRead,
+    BoardProjectionReason, BoardProjectionStatus,
 };
 pub use history_cap::{
     HistoryCapAnswer, HistoryCapBasis, HistoryCapBoundary, HistoryCapDecision, HistoryCapEvidence,

@@ -2,14 +2,19 @@
 //! services queued requests at the same boundaries and in the same order.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use journal::crossing::intent::{BoardProjectionPage, BoardProjectionReason};
 use journal::{FactReadBudget, Journal};
 use kens::evidence::{Assessment, Criterion, Evidence};
 
 use super::{BusReadError, REQUEST_CAPACITY, Request, TaskSnapshot, TaskSnapshotState};
 use super::{task_snapshot::advance_task_snapshot, writer_requests};
+
+mod diagnostics;
+pub(super) use diagnostics::Publication;
 
 /// Dispatch policy for the bus-owned board projection, independent of replay.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +34,7 @@ type TaskAnswer = SyncSender<Result<TaskSnapshot, BusReadError>>;
 
 pub(super) struct BoardProjection {
     phases: Option<[Quantum; 2]>,
+    pub(super) diagnostics: Option<Arc<Publication>>,
     tasks: Vec<TaskAnswer>,
     retained: VecDeque<Request>,
 }
@@ -41,6 +47,7 @@ impl BoardProjection {
         };
         Self {
             phases,
+            diagnostics: phases.map(|_| Arc::new(Publication::default())),
             tasks: Vec::new(),
             retained: VecDeque::new(),
         }
@@ -56,7 +63,10 @@ impl BoardProjection {
             if !state.needs_step() {
                 return self.retained.pop_front().or_else(|| requests.recv());
             }
-            self.advance(journal, requests, state);
+            self.advance(journal, requests, state, || {
+                let started = Instant::now();
+                move || started.elapsed()
+            });
             if !state.needs_step() {
                 for answer in self.tasks.drain(..) {
                     let _ = answer.send(state.current());
@@ -81,41 +91,71 @@ impl BoardProjection {
         }
     }
 
-    fn advance(
+    fn advance<C, M>(
         &mut self,
         journal: &Journal,
         requests: &writer_requests::Receiver<Request>,
         state: &mut TaskSnapshotState,
-    ) {
-        if let Some(phases) = &mut self.phases
-            && let Some(phase) = state.page_phase()
-            && requests.any(runnable_during_projection)
-        {
-            let applied = &mut phases[phase as usize];
-            let started = Instant::now();
-            if advance_task_snapshot(journal, state, applied.budget()).is_ok() {
-                *applied = applied.after(started.elapsed());
+        start_clock: C,
+    ) where
+        C: FnOnce() -> M,
+        M: FnOnce() -> Duration,
+    {
+        let Some(phases) = &mut self.phases else {
+            // A pin neither examines the queue for demand nor starts a clock.
+            let _ = advance_task_snapshot(journal, state, RETAINED, None);
+            return;
+        };
+        let diagnostics = self
+            .diagnostics
+            .as_ref()
+            .expect("adaptive projection publishes");
+        let mut progress = None;
+        let phase = state
+            .page_phase()
+            .filter(|_| requests.any(runnable_during_projection));
+        let (budget, next_budget_rows, reason) = if let Some(phase) = phase {
+            let selected = &mut phases[phase as usize];
+            let budget = selected.budget();
+            let elapsed = start_clock();
+            if advance_task_snapshot(journal, state, budget, Some(&mut progress)).is_err() {
+                return;
             }
-            return;
+            let elapsed = elapsed();
+            *selected = selected.after(elapsed);
+            (
+                budget,
+                Some(selected.budget().rows()),
+                BoardProjectionReason::RunnableDemand { elapsed },
+            )
+        } else {
+            // A queued write can discard the warm trust read we are about to start.
+            let protected = state.warm_trust_read(Quantum::Half.budget())
+                && requests.any(|request| {
+                    matches!(
+                        request,
+                        Request::Commit { .. } | Request::Transaction { .. }
+                    )
+                });
+            let (budget, reason) = if protected {
+                (Quantum::Half.budget(), BoardProjectionReason::PendingWrite)
+            } else {
+                (RETAINED, BoardProjectionReason::Incumbent)
+            };
+            if advance_task_snapshot(journal, state, budget, Some(&mut progress)).is_err() {
+                return;
+            }
+            (budget, None, reason)
+        };
+        if let Some((target, progress)) = progress {
+            diagnostics.publish(BoardProjectionPage {
+                target,
+                progress,
+                budget_rows: budget.rows(),
+                next_budget_rows,
+                reason,
+            });
         }
-        // A queued write can discard the trust read we are about to start.
-        // Use the existing protected budget for that work, not for the
-        // indivisible allocation and publication after the last trust page.
-        if self.phases.is_some()
-            && state.warm_trust_read(Quantum::Half.budget())
-            && requests.any(|request| {
-                matches!(
-                    request,
-                    Request::Commit { .. } | Request::Transaction { .. }
-                )
-            })
-        {
-            let _ = advance_task_snapshot(journal, state, Quantum::Half.budget());
-            return;
-        }
-        // Unopposed, unqualified or indivisible operations use the original
-        // turn. A pin neither examines the queue for demand nor starts a clock.
-        let _ = advance_task_snapshot(journal, state, RETAINED);
     }
 }
 
