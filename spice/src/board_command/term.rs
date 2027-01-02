@@ -93,17 +93,32 @@ pub(super) fn candidate_acceptance(
     }
 }
 
-fn design_candidate(row: &impl TermRow) -> Option<(&wire::TaskPreparation, CandidateAcceptance)> {
+/// A pending direct Plan or Design, including one saved but not filed.
+pub(super) fn pending_design_draft<R: TermRow>(row: &R) -> Option<&wire::TaskPreparation> {
     let preparation = row.preparation()?;
     let workflow = row.workflow();
-    (preparation.candidate_for(&preparation.parent, workflow)
+    (workflow.is_draft()
+        && workflow.status.is_pending()
         && wire::head::is_direct_design_output(
             &preparation.parent,
             Some(preparation),
             row.intent(),
             &workflow.flow,
         ))
-    .then(|| (preparation, candidate_acceptance(preparation, row.term())))
+    .then_some(preparation)
+}
+
+/// `None` means saved rather than filed, except for retained implicit filings.
+pub(super) fn filed_acceptance(
+    row: &impl TermRow,
+    preparation: &wire::TaskPreparation,
+) -> Option<CandidateAcceptance> {
+    (!preparation.is_parked(row.workflow())).then(|| candidate_acceptance(preparation, row.term()))
+}
+
+fn design_candidate(row: &impl TermRow) -> Option<(&wire::TaskPreparation, CandidateAcceptance)> {
+    let preparation = pending_design_draft(row)?;
+    Some((preparation, filed_acceptance(row, preparation)?))
 }
 
 #[derive(Clone, Copy)]
@@ -112,22 +127,49 @@ pub(crate) enum DesignChild<'a> {
     Blocking(&'a journal::TaskHeads),
 }
 
-pub(crate) type DesignChildren<'a> =
-    std::collections::BTreeMap<&'a wire::TaskStamp, DesignChild<'a>>;
+/// Per-parent candidate evidence from one live-frontier walk.
+#[derive(Default)]
+pub(crate) struct DesignChildren<'a>(
+    std::collections::BTreeMap<&'a wire::TaskStamp, DesignPreparation<'a>>,
+);
+
+#[derive(Default)]
+struct DesignPreparation<'a> {
+    acceptance: Option<DesignChild<'a>>,
+    preview: research::OfferPreview<'a>,
+}
+
+impl<'a> DesignChildren<'a> {
+    fn acceptance(&self, parent: &wire::TaskStamp) -> Option<DesignChild<'a>> {
+        self.0.get(parent)?.acceptance
+    }
+
+    pub(super) fn preview(&self, parent: &wire::TaskStamp) -> Option<&research::OfferPreview<'a>> {
+        self.0.get(parent).map(|preparation| &preparation.preview)
+    }
+}
 
 impl<'a> DesignChild<'a> {
     fn from_heads(heads: &'a journal::TaskHeads) -> Option<(&'a wire::TaskStamp, Self)> {
         let (preparation, acceptance) = design_candidate(heads)?;
-        let child = match acceptance {
-            CandidateAcceptance::Incomplete => Self::Blocking(heads),
+        let child = Self::for_filed(heads, preparation, acceptance)?;
+        Some((&preparation.parent, child))
+    }
+
+    fn for_filed(
+        heads: &'a journal::TaskHeads,
+        preparation: &wire::TaskPreparation,
+        acceptance: CandidateAcceptance,
+    ) -> Option<Self> {
+        match acceptance {
+            CandidateAcceptance::Incomplete => Some(Self::Blocking(heads)),
             CandidateAcceptance::Substantive
                 if preparation.construction == heads.statement().body().born =>
             {
-                Self::Supporting(heads)
+                Some(Self::Supporting(heads))
             }
-            _ => return None,
-        };
-        Some((&preparation.parent, child))
+            _ => None,
+        }
     }
 
     fn blocks(self) -> bool {
@@ -165,17 +207,23 @@ pub(crate) fn design_child_for<'a>(
     support
 }
 
-/// The first blocking candidate per parent, or the first supporting candidate
-/// when nothing blocks. The frontier visits candidates in task-stamp order.
+/// Gather the bounded claim preview and first acceptance witness in stamp order.
 pub(crate) fn design_children(snapshot: &bus::TaskSnapshot) -> DesignChildren<'_> {
-    let mut children = DesignChildren::new();
-    for (parent, child) in snapshot
-        .allocation_frontier()
-        .filter_map(DesignChild::from_heads)
-    {
-        let selected = children.entry(parent).or_insert(child);
-        if child.blocks() && !selected.blocks() {
-            *selected = child;
+    let mut children = DesignChildren::default();
+    for heads in snapshot.allocation_frontier() {
+        let Some(preparation) = pending_design_draft(heads) else {
+            continue;
+        };
+        let parent = children.0.entry(&preparation.parent).or_default();
+        let filed = filed_acceptance(heads, preparation);
+        parent.preview.record(heads.statement().body(), filed);
+        if let Some(child) =
+            filed.and_then(|filed| DesignChild::for_filed(heads, preparation, filed))
+            && parent
+                .acceptance
+                .is_none_or(|current| child.blocks() && !current.blocks())
+        {
+            parent.acceptance = Some(child);
         }
     }
     children
@@ -194,7 +242,7 @@ pub(super) fn design_readiness<'a>(
         && wire::intent::is_open_design(statement.intent, heads.workflow().body())
     {
         design.steeped = false;
-        children.get(&statement.born).copied()
+        children.acceptance(&statement.born)
     } else {
         None
     };
@@ -414,11 +462,10 @@ pub(crate) fn claim_contracts(
                 occupant: claim.occupant,
                 task: statement.handle(heads.workflow().body().phase),
                 claim: claim.claimed.get(),
-                design_research: design_research(
-                    statement,
-                    heads.workflow().body(),
-                    snapshot.facts().design_items(&statement.born),
-                    design_children.get(&statement.born).copied(),
+                design_research: research::design_claim_guidance(
+                    heads,
+                    snapshot.facts(),
+                    design_children,
                 ),
                 contract: if statement.intent == Some(wire::TaskIntent::Plan) {
                     // A Plan's output may already have concluded, which the

@@ -582,13 +582,7 @@ fn claim_answer(
             pitch: selected.statement().pitch.clone(),
             description: selected.statement().description.clone(),
             term: statement_items_with_handles(&selected.statement().term),
-            design_research: snapshot
-                .answer
-                .tasks
-                .iter()
-                .find(|task| task.statement.body.born == *selected.born())
-                .and_then(BoardTask::design_research)
-                .map(String::into_boxed_str),
+            design_research: research::working_design_claim_guidance(snapshot, selected),
             completion_contract: Some(
                 completion_contract(
                     &selected.statement().term,

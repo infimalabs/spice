@@ -89,6 +89,11 @@ board authority moves the row.
 
 ## Deciding a Design pass
 
+The claim notice previews what the pass would offer now. It distinguishes
+filed Drafts from saved Drafts and those that need repair, and names the last
+selected work to settle when there is any. The preview does not pin or
+release anything.
+
 A completed pass whose Design offers outputs opens in its ordinary Work row.
 The final `task done` pins the revisions of the Design's filed direct Drafts.
 Saved or later-filed Drafts wait for another pass. The row names who can act,

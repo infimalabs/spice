@@ -1,5 +1,7 @@
 //! Which direct candidates supply acceptance to a Design without questions.
 
+use std::collections::BTreeSet;
+
 use wire::rooms::{DesignCycle::*, DesignPassEnd};
 
 use super::super::{
@@ -196,7 +198,14 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
                 Some(NextWorkState::Candidate { task })
                     if task.statement.body.born == design.born().unwrap()
             ));
-            capture_for(&bus, epoch, seat, &design);
+            let claimed = capture_for(&bus, epoch, seat, &design).statement.unwrap();
+            let prior = TaskHandle::for_topic(None, &child.born().unwrap());
+            let guidance = claimed.design_research.unwrap();
+            assert!(guidance.starts_with("Design offer: none;"), "{guidance}");
+            assert!(
+                guidance.contains(&format!("last settled: {prior}")),
+                "{guidance}"
+            );
             refused(
                 complete_share(&bus, epoch, seat, &design),
                 "preparation::pass-empty",
@@ -209,6 +218,94 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
         }
         clean(&root, bus);
     }
+}
+
+#[test]
+fn a_design_claim_previews_the_current_offer_without_submitting_it() {
+    let (root, bus, epoch, seats) = fixture("design-offer-preview", 1);
+    let seat = &seats[0];
+    let lane = Actor::Lane(seat.lane);
+    let design = add_controller(
+        &bus,
+        epoch,
+        "Preview the available options",
+        wire::TaskIntent::Design,
+        None,
+    );
+    let claim = capture_for(&bus, epoch, seat, &design).statement.unwrap();
+    let guidance = claim.design_research.unwrap();
+    assert!(guidance.starts_with("Design offer: none.") && guidance.contains(QUESTION));
+
+    let filed = [
+        "Use the journal cover",
+        "Use the resident cover",
+        "Use the release cover",
+    ]
+    .map(|title| add_plan_output(&bus, epoch, &design, title));
+    let saved = save_candidate(&bus, epoch, seat, &design, wire::TaskIntent::Plan);
+    let child_task = add_output(&bus, epoch, &filed[0], "Implement the journal cover");
+    let repair = add_plan_output(&bus, epoch, &design, "Incomplete proposal");
+    revise_terms(&bus, epoch, &repair, &[]);
+    let before = board(&bus, epoch, lane.clone());
+    let current_handle = |task: &TaskHandle| at(&before, task).statement.body.handle.as_str();
+    free_active(&bus, epoch, &lane, seat, &design);
+
+    let claim = capture_for(&bus, epoch, seat, &design).statement.unwrap();
+    let guidance = claim.design_research.unwrap();
+    let preview = guidance.lines().next().unwrap();
+    let (eligible, others) = preview.split_once("; saved: ").unwrap();
+    assert!(
+        eligible.starts_with("Design offer blocked; eligible: "),
+        "{preview}"
+    );
+    assert!(eligible.contains("+1 more"), "{preview}");
+    let (saved_drafts, blocked) = others.split_once("; needs repair: ").unwrap();
+    assert!(
+        saved_drafts.contains(current_handle(&saved)) && blocked.contains(current_handle(&repair)),
+        "{preview}"
+    );
+    assert!(
+        filed
+            .iter()
+            .filter(|draft| eligible.contains(current_handle(draft)))
+            .count()
+            == 2,
+        "{preview}"
+    );
+    for excluded in [&saved, &repair, &child_task] {
+        assert!(!eligible.contains(current_handle(excluded)), "{preview}");
+    }
+    assert_eq!(
+        held_research(&bus, epoch, &lane, &design),
+        guidance.as_ref()
+    );
+    cover_questions(&bus, epoch, seat, &design);
+    refused(
+        complete_share(&bus, epoch, seat, &design),
+        "preparation::candidate-incomplete",
+    );
+
+    revise_terms(
+        &bus,
+        epoch,
+        &repair,
+        &["The revised output has a testable acceptance."],
+    );
+    assert_committed(complete_share(&bus, epoch, seat, &design));
+    let submitted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let proposal = at(&submitted, &design).design_proposal.as_ref().unwrap();
+    let offered = proposal
+        .outputs
+        .iter()
+        .map(|output| output.task.clone())
+        .collect::<BTreeSet<_>>();
+    let expected = filed
+        .iter()
+        .chain([&repair])
+        .map(|handle| handle.born().unwrap())
+        .collect();
+    assert_eq!(offered, expected);
+    clean(&root, bus);
 }
 
 #[test]

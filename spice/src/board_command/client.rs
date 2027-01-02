@@ -526,8 +526,6 @@ fn existing_next_claim_reply(board: &BoardAnswer, task: &NextWorkTask) -> Reply<
         format!(
             "next: spice task review {handle} --finding clean --note \"description current; ...\""
         )
-    } else if let Some(research) = &task.design_research {
-        format!("next: {research}")
     } else if wire::intent::is_open_design(task.statement.body.intent, &task.workflow.body) {
         design_holder_next(&handle)
     } else {
@@ -541,6 +539,10 @@ fn existing_next_claim_reply(board: &BoardAnswer, task: &NextWorkTask) -> Reply<
     if let Some(ownership) = &task.ownership {
         text.push('\n');
         write_ownership(&mut text, ownership).expect("writing to a String cannot fail");
+    }
+    if let Some(research) = &task.design_research {
+        text.push('\n');
+        text.push_str(research);
     }
     text.push('\n');
     text.push_str(&next);

@@ -77,13 +77,7 @@ pub(super) fn claim_refresh_with_clock(
             pitch: entry.statement().pitch.clone(),
             description: entry.statement().description.clone(),
             term: statement_items_with_handles(&entry.statement().term),
-            design_research: snapshot
-                .answer
-                .tasks
-                .iter()
-                .find(|task| task.statement.body.born == *entry.born())
-                .and_then(BoardTask::design_research)
-                .map(String::into_boxed_str),
+            design_research: research::working_design_claim_guidance(&snapshot, entry),
             completion_contract: Some(
                 completion_contract(
                     &entry.statement().term,

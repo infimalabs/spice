@@ -497,6 +497,7 @@ struct DesignCycleFold {
     arrival: Option<PassArrival>,
     proposal: Option<super::SubmittedPass>,
     facts: DesignCycleFacts,
+    last_settled_work: Option<TaskStamp>,
 }
 
 impl DesignCycleFold {
@@ -632,6 +633,12 @@ impl DesignCycles {
                 ..fold.facts
             })
             .unwrap_or_default()
+    }
+
+    /// Last terminal task this Design released, whether directly or via a Plan.
+    #[must_use]
+    pub fn last_settled_work(&self, design: &TaskStamp) -> Option<&TaskStamp> {
+        self.designs.get(design)?.last_settled_work.as_ref()
     }
 
     /// Exact candidates on the current undecided pass, when recorded.
@@ -891,6 +898,7 @@ impl DesignCycles {
             && let Some(design) = self.designs.get_mut(&controller)
         {
             design.facts.settled = Some(row.seq);
+            design.last_settled_work = Some(settled.clone());
         }
     }
 }
