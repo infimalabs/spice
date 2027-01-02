@@ -45,6 +45,7 @@ pub enum HoldReason {
     NotReached,
     Unsettled(Gap),
     Duplicate,
+    NoTransition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,18 @@ impl<S: Eq> Tracker<S> {
         Self { scope, last: None }
     }
 
+    /// Consume an observation when the owner has no transition to evaluate.
+    pub fn record_hold(&mut self, scope: &S, sequence: u64) -> Result<HoldReason, Refusal> {
+        if scope != &self.scope {
+            return Err(Refusal::WrongScope);
+        }
+        if !self.is_fresh(sequence)? {
+            return Ok(HoldReason::Duplicate);
+        }
+        self.last = Some(sequence);
+        Ok(HoldReason::NoTransition)
+    }
+
     /// Evaluate a new event. Refusals do not advance the watermark. A decision,
     /// including a proposal or a recheck, consumes the event but not the setting.
     pub fn decide<M: PartialEq, T: PartialOrd, R>(
@@ -83,13 +96,8 @@ impl<S: Eq> Tracker<S> {
         if &transition.target == applied {
             return Err(Refusal::AlreadyApplied);
         }
-        if let Some(last) = self.last {
-            if sample.sequence < last {
-                return Err(Refusal::OlderSample);
-            }
-            if sample.sequence == last {
-                return Ok(Decision::Hold(HoldReason::Duplicate));
-            }
+        if !self.is_fresh(sample.sequence)? {
+            return Ok(Decision::Hold(HoldReason::Duplicate));
         }
         let assessment = transition
             .criterion
@@ -112,5 +120,13 @@ impl<S: Eq> Tracker<S> {
         };
         self.last = Some(sample.sequence);
         Ok(decision)
+    }
+
+    fn is_fresh(&self, sequence: u64) -> Result<bool, Refusal> {
+        match self.last {
+            Some(last) if sequence < last => Err(Refusal::OlderSample),
+            Some(last) if sequence == last => Ok(false),
+            _ => Ok(true),
+        }
     }
 }
