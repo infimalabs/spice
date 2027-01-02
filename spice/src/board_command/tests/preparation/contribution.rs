@@ -545,7 +545,10 @@ fn assert_contribution_pages(
     grouped: &Value,
 ) {
     let room = design.as_str();
+    let views = &crate::room_command::ROOM_SOURCE_VIEWS;
+    views.set(0);
     let only = history(root, root, &["--contributions", room]);
+    assert_eq!(views.get(), 2);
     assert_eq!(publications(&only), written, "only contributions, in order");
     assert_eq!(&only["contributions"], grouped);
     let first_page = history(root, root, &["--contributions", "--limit", "2", room]);
@@ -564,6 +567,44 @@ fn assert_contribution_pages(
         &["--contributions", "--after", &written[2], room],
     );
     assert_eq!(publications(&rest), written[2..]);
+
+    // Eager projection would resolve both cited sources even when no row fits.
+    views.set(0);
+    let priced = history(root, root, &["--contributions", "--max-bytes", "1", room]);
+    assert_eq!(views.replace(0), 1);
+    let omission = &priced["page"]["omission"];
+    assert_eq!(omission["population"], written.len());
+    assert_eq!(omission["withheld"], written.len());
+    let first = &only["page"]["rows"][0];
+    assert_eq!(omission["next_bytes"], wire::encoded_len(first).unwrap());
+    let resume: Vec<&str> = omission["continuation"].as_array().unwrap()[2..]
+        .iter()
+        .map(|word| word.as_str().unwrap())
+        .collect();
+    let widened = history(root, root, &resume);
+    assert_eq!(widened["page"]["rows"], json!([first]));
+
+    // Exact export starts at the selected publication, not at the room head.
+    let output = root.join("contributions-export.json");
+    views.set(0);
+    history(
+        root,
+        root,
+        &[
+            "--contributions",
+            "--after",
+            &written[2],
+            "--limit",
+            "1",
+            "--export",
+            output.to_str().unwrap(),
+            room,
+        ],
+    );
+    let exported: Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(exported["rows"], json!([only["page"]["rows"][2]]));
+    assert_eq!(exported["omission"]["population"], written.len() - 2);
+    assert_eq!(views.get(), 1);
 }
 
 #[test]

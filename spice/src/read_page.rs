@@ -240,22 +240,24 @@ impl Page {
         }
     }
 
-    /// Page records already in relevance order and already past the
-    /// caller's cursor, each with the key that resumes at it.
+    /// Page records already in relevance order and past the caller's cursor.
+    /// The iterator is consumed only through the first withheld record.
     pub(crate) fn admit<T: Serialize>(
         self,
-        rows: Vec<(T, String)>,
+        rows: impl IntoIterator<Item = (T, String)>,
         population: usize,
     ) -> Result<Paged<T>, Refusal> {
-        let offered = rows.len();
         let mut admission = Admission::new(self.budget);
         let mut stop = None;
+        let mut offered = 0;
         for (row, key) in rows {
+            offered += 1;
             let admitted = admission
                 .offer(row)
                 .map_err(|error| self.unencodable(&error))?;
-            if !admitted && stop.is_none() {
+            if !admitted {
                 stop = Some(key);
+                break;
             }
         }
         let unretained = population.saturating_sub(offered);
