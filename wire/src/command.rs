@@ -149,6 +149,9 @@ pub enum CommandKind {
     /// Decide one pending consent request.
     ConsentDecide,
 
+    /// Inspect the resident’s last published live replay decision.
+    ReplayDiagnosticsRead,
+
     /// Quarantine a changed executable surface digest.
     TrustPend,
     /// Approve the exact executable digest.

@@ -91,6 +91,9 @@ fn generated_tree_and_contract_rows_are_bijective() {
                 ReplyPositionLaw::Committed,
             )
             | (JournalAccess::Command, ReplyPositionLaw::SnapshotOrCommitted) => {}
+            (JournalAccess::Read, ReplyPositionLaw::Direct) => {
+                assert!(contract.guards.contains(&Guard::Resident));
+            }
             (JournalAccess::Command, ReplyPositionLaw::DirectOrCommitted) => {}
             _ => panic!("reply position does not match the leaf's journal authority: {contract:?}"),
         }

@@ -18,6 +18,7 @@ use wire::{
 use crate::read_page::Page;
 
 pub(crate) mod accounting;
+pub(crate) mod replay;
 pub(crate) mod tape;
 
 const AUTHORITY_MEMBER: &str = "spicejournal.sqlite3";

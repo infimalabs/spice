@@ -1154,6 +1154,14 @@ pub(super) const CONTRACTS: &[Contract] = &[
         "consent::policy"
     ),
     operator!(
+        ["journal", "replay"],
+        "journal replay",
+        Read => Direct,
+        [],
+        Reply,
+        "journal::replay"
+    ),
+    operator!(
         ["taste"],
         "taste [--name NAME] [--limit N] [--max-bytes N] [--max-text N] [--after CURSOR]",
         Read,

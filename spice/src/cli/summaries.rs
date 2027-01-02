@@ -70,6 +70,10 @@ const SUMMARIES: &[(&str, &str)] = &[
     ("consent deny", "Deny one pending consent request"),
     ("consent policy", "Read the tracked consent policy"),
     (
+        "journal replay",
+        "Inspect the resident’s last published replay page decision",
+    ),
+    (
         "demo",
         "Serve the installed appliance from an isolated demo repository",
     ),

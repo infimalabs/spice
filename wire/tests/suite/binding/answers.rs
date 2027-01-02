@@ -265,6 +265,30 @@ pub(super) const ANSWERS: &[(AnswerShape, &str)] = &[
 }"#,
     ),
     (
+        AnswerShape::ReplayDiagnostics,
+        r#"{
+  "resident": "018f82d4-6f59-7d06-92e3-bce9131163c3",
+  "replay": {"state": "completed", "page": {
+    "policy_revision": 2,
+    "admitted": 100,
+    "span": {"sequence": 2, "start": 229, "target": 500, "through": 292},
+    "budget_rows": 64,
+    "budget_decoded_bytes": 1048576,
+    "reason": {
+      "kind": "observed",
+      "source": {"sequence": 1, "start": 101, "target": 400, "through": 228},
+      "reading": {
+        "kind": "contended",
+        "elapsed": {"secs": 0, "nanos": 4000000},
+        "wait": {"secs": 0, "nanos": 3000000},
+        "required": {"secs": 0, "nanos": 1000000}
+      },
+      "adjustment": "narrowed"
+    }
+  }}
+}"#,
+    ),
+    (
         AnswerShape::GlobalSettings,
         r#"{
   "fast_mode": true,

@@ -71,7 +71,7 @@ pub enum JournalAccess {
 /// Journal relationship a successful reply must report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplyPositionLaw {
-    /// The command is daemonless and has no journal position.
+    /// The reply reports no journal position.
     Direct,
     /// The command answers from a read snapshot.
     Snapshot,
@@ -219,6 +219,7 @@ pub const fn answer_bound(kind: CommandKind) -> Duration {
         | CommandKind::SteerCancel
         | CommandKind::ConsentRead
         | CommandKind::ConsentPolicy
+        | CommandKind::ReplayDiagnosticsRead
         | CommandKind::ConsentDecide
         | CommandKind::TrustPend
         | CommandKind::TrustGrant
@@ -399,6 +400,7 @@ fn coordination_landed(path: &[&str]) -> bool {
             | ["consent", "allow"]
             | ["consent", "deny"]
             | ["consent", "policy"]
+            | ["journal", "replay"]
             | ["board"]
             | ["board", "graph"]
             | ["board", "handout"]

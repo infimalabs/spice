@@ -493,6 +493,24 @@ impl NativeInvocation<'_> {
         }
     }
 
+    fn dispatch_journal(&self, contract: &cli::Contract) -> ! {
+        let &Self(leaf, form, _, ambient) = self;
+        match contract.path {
+            ["backup"] => deliver(&journal_command::backup(leaf), form),
+            ["journal"] => deliver_display(&journal_command::report(leaf, contract, ambient), form),
+            ["journal", "compare-writes"] => {
+                deliver_display(&journal_command::accounting::run(leaf), form)
+            }
+            ["journal", "reindex"] => deliver(&journal_command::reindex(), form),
+            ["journal", "replay"] => {
+                deliver(&journal_command::replay::read(contract, ambient), form)
+            }
+            ["journal", "verify"] => deliver(&journal_command::verify(contract, ambient), form),
+            ["thread"] => deliver_display(&journal_command::thread(leaf, contract, ambient), form),
+            _ => unreachable!("journal dispatch requires a journal contract"),
+        }
+    }
+
     fn dispatch_policy(&self, contract: &cli::Contract) {
         let &Self(leaf, form, configuration, ambient) = self;
         match contract.path {
@@ -541,15 +559,8 @@ impl NativeInvocation<'_> {
             | ["task", "authority"] => {
                 self.dispatch_retained_read(contract);
             }
-            ["backup"] => deliver(&journal_command::backup(leaf), form),
+            ["backup"] | ["journal", ..] | ["thread"] => self.dispatch_journal(contract),
             ["restore"] => deliver(&restore_command::restore(leaf), form),
-            ["journal"] => deliver_display(&journal_command::report(leaf, contract, ambient), form),
-            ["journal", "compare-writes"] => {
-                deliver_display(&journal_command::accounting::run(leaf), form)
-            }
-            ["journal", "reindex"] => deliver(&journal_command::reindex(), form),
-            ["journal", "verify"] => deliver(&journal_command::verify(contract, ambient), form),
-            ["thread"] => deliver_display(&journal_command::thread(leaf, contract, ambient), form),
             ["version"] => deliver(&version_outcome(), form),
             ["release", "notes"] => deliver_with_reply_text(
                 &release_command::notes(leaf),

@@ -38,6 +38,9 @@ impl AnswerShape {
             Self::Principal => Ok(CommandAnswer::Principal(source.read()?)),
             Self::LaneJob => Ok(CommandAnswer::LaneJob(Box::new(source.read()?))),
             Self::Rack => Ok(CommandAnswer::Rack(Box::new(source.read()?))),
+            Self::ReplayDiagnostics => {
+                Ok(CommandAnswer::ReplayDiagnostics(Box::new(source.read()?)))
+            }
             Self::RoomScore
             | Self::RoomPost
             | Self::RoomLeave

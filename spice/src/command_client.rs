@@ -70,6 +70,8 @@ pub(crate) enum SelectedCommand<'a> {
     ConsentRead,
     /// Read the tracked consent policy held by the current resident.
     ConsentPolicy,
+    /// Inspect already-published live journal replay evidence.
+    ReplayDiagnosticsRead,
     /// Terminally answer one request from an exact queue snapshot.
     ConsentDecide {
         request: CanonicalUuid,

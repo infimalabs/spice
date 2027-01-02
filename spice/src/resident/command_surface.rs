@@ -206,6 +206,10 @@ impl<'a> Surface<'a> {
             // The body index, not a transient command envelope, owns packet recovery.
             return None;
         }
+        if command.kind() == CommandKind::ReplayDiagnosticsRead {
+            // The diagnostic has no journal position or receipt to replay.
+            return None;
+        }
         let outcome = replay_command(self.bus, command)?;
         let Outcome::Reply(Reply {
             position,
@@ -234,6 +238,14 @@ impl<'a> Surface<'a> {
         command: &wire::AdmittedCommand,
     ) -> CommandDispatch {
         match command.body() {
+            Intent::ReplayDiagnosticsRead(_) => {
+                return CommandDispatch::ordinary(Outcome::Reply(Reply {
+                    position: ReplyPosition::Direct {},
+                    body: CommandAnswer::ReplayDiagnostics(Box::new(
+                        self.reads.replay_diagnostics(self.epoch),
+                    )),
+                }));
+            }
             Intent::TopicRead(wire::topic::TopicRead::Preview { title, pitch }) => {
                 return CommandDispatch::ordinary(crate::board_command::topic_tree::preview(
                     self.bus,
