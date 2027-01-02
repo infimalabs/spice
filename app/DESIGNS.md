@@ -50,6 +50,13 @@ task modify --pitch` for its problem sentence (the why), `task modify
 --description` or a `spice://task/HANDLE/description` write for the how, never
 from the browser, which hosts only principal sessions.
 
+Gathering Input gates initial allocation. After a validated pass, lanes can
+claim follow-up work once the decision and any selected work have settled.
+Changed questions do not delay allocation, but every current question must
+be covered before the final lane can submit a proposal. If a follow-up
+round loses its last holder after an arrival, normal allocation can fill
+the remaining seats without changing the target or repeating completed shares.
+
 ## Finishing a Design
 
 The operator finishes a root Design. A completed pass that offers no output

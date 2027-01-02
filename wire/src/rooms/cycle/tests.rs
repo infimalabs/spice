@@ -473,19 +473,11 @@ fn a_prepared_report_is_never_input_for_an_oops_or_ordinary_design() {
             DesignCycle::GatheringInput,
             "{intent:?}: a report alone never readies the first pass"
         );
-        journal.passed(DecisionOutcome::Concluded { note: None });
-        journal.fold(&added(SECOND, Some(crate::TaskIntent::Plan), true));
-        assert_eq!(
-            journal.cycle(false),
-            DesignCycle::GatheringInput,
-            "{intent:?}: a report after a pass never readies the next"
-        );
     }
 }
 
-/// Charges persist across pass boundaries: a decided Design whose charges
-/// still steep its current statement is ready for the next pass, and charges
-/// recorded before a pass count toward steeping after it.
+/// Charges from either side of a completed pass still contribute to maturity.
+/// A follow-up no longer waits for that maturity to become sufficient.
 #[test]
 fn charges_carry_across_pass_boundaries() {
     for outcome in [
@@ -510,47 +502,38 @@ fn charges_carry_across_pass_boundaries() {
         let mut partial = Journal::new();
         steeping(&mut partial, 2);
         partial.passed(outcome.clone());
-        assert_eq!(partial.cycle(false), DesignCycle::GatheringInput);
+        assert!(!partial.facts().steeped);
         partial
             .fold(&charged_in(OTHER, 1, -2))
             .fold(&charged_in(OTHER, 2, -1));
-        assert_eq!(
-            partial.cycle(false),
-            DesignCycle::GatheringInput,
-            "{outcome:?}: another room's charges never steep this Design"
-        );
+        assert!(!partial.facts().steeped);
+        assert_eq!(partial.cycle(false), DesignCycle::ReadyForPass);
         partial.fold(&charged(1, -2));
-        assert_eq!(
-            partial.cycle(false),
-            DesignCycle::ReadyForPass,
-            "{outcome:?}: one later charge completes maturity begun before the pass"
-        );
+        assert!(partial.facts().steeped);
     }
 }
 
-/// Readiness is never latched: an unclaimed ready Design gathers input again
-/// once its charges stop steeping the current statement.
+/// Editing a question changes its maturity, but only initial allocation waits
+/// for the revised question to steep.
 #[test]
-fn a_ready_design_gathers_again_when_its_maturity_drops() {
-    let mut journal = Journal::new();
-    journal.passed(DecisionOutcome::Concluded { note: None });
-    steeping(&mut journal, 3);
-    assert_eq!(journal.cycle(false), DesignCycle::ReadyForPass);
-    let added_question = [QUESTION.to_owned(), "Who owns the result?".to_owned()];
-    assert_eq!(
-        journal
-            .cycles
-            .facts(&design(), &added_question)
-            .cycle(false),
-        DesignCycle::GatheringInput,
-        "an added question leaves too few items charged"
-    );
-    let reworded = ["Who should own the result now?".to_owned()];
-    assert_eq!(
-        journal.cycles.facts(&design(), &reworded).cycle(false),
-        DesignCycle::GatheringInput,
-        "a rewritten question starts unheard"
-    );
+fn revised_questions_hold_initial_allocation_but_not_followups() {
+    let mut initial = Journal::new();
+    steeping(&mut initial, 3);
+    assert_eq!(initial.cycle(false), DesignCycle::ReadyForPass);
+    let mut followup = initial.clone();
+    followup.passed(returned());
+    for questions in [
+        vec![QUESTION.to_owned(), "Who owns the result?".to_owned()],
+        vec!["Who should own the result now?".to_owned()],
+    ] {
+        assert_eq!(
+            initial.cycles.facts(&design(), &questions).cycle(false),
+            DesignCycle::GatheringInput
+        );
+        let facts = followup.cycles.facts(&design(), &questions);
+        assert!(!facts.steeped);
+        assert_eq!(facts.cycle(false), DesignCycle::ReadyForPass);
+    }
 }
 
 #[test]
@@ -649,14 +632,14 @@ fn decisions_wait_on_released_work_until_it_settles() {
         );
     }
 
-    // A returned or abandoned pass cannot reuse this settlement.
+    // Neither returning nor abandoning a later pass restarts initial gathering.
     let mut completed_pass = accepted.clone();
     completed_pass.fold(&won(DESIGN, "design")).submit();
     assert_eq!(completed_pass.cycle(false), DesignCycle::AwaitingDecision);
     completed_pass.fold(&decided(2, returned()));
-    assert_eq!(completed_pass.cycle(false), DesignCycle::GatheringInput);
+    assert_eq!(completed_pass.cycle(false), DesignCycle::ReadyForPass);
     accepted.fold(&won(DESIGN, "design")).fold(&freed(DESIGN));
-    assert_eq!(accepted.cycle(false), DesignCycle::GatheringInput);
+    assert_eq!(accepted.cycle(false), DesignCycle::ReadyForPass);
 
     for (positive, total) in [(1, 2), (6, 8)] {
         let mut steeped_while_running = Journal::new();

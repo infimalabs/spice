@@ -207,16 +207,36 @@ fn each_completed_pass_owes_one_decision() {
             .is_pending(),
         "a veto closes the output, so no later pass offers it"
     );
+    assert_committed(super::super::edit::correct(
+        &bus,
+        epoch,
+        Actor::TEST_PRINCIPAL,
+        &TaskEdit {
+            term: Some(vec![
+                "Does the revised output address the concern?".to_owned(),
+            ]),
+            ..only(&design)
+        },
+    ));
     assert_eq!(
         open_design_cycle(&bus, epoch, &design_stamp),
-        Some(wire::rooms::DesignCycle::GatheringInput),
-        "a pass that released nothing waits on no work; only steeping or a named claim opens \
-         the next pass"
+        Some(wire::rooms::DesignCycle::ReadyForPass),
+        "a revised question does not hold a follow-up pass"
     );
 
-    // A pass captured by name offers new work built under it.
-    capture_design(&bus, epoch, &seats[0], &design);
+    assert_eq!(offered(&bus, epoch, &seats[0]), Some(design_stamp.clone()));
+    hold(&bus, epoch, &seats[0], &Actor::Lane(seats[0].lane), &design);
     let revised = add_plan_output(&bus, epoch, &design, "Revised output");
+    let before = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    assert_eq!(
+        refusal_reason(&complete_share(&bus, epoch, &seats[0], &design)),
+        "preparation::questions-uncovered"
+    );
+    let after = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let (before, after) = (at(&before, &design), at(&after, &design));
+    assert_eq!(after.claims, before.claims);
+    assert_eq!(after.completion, before.completion);
+    assert!(after.design_proposal.is_none());
     assert_committed(end_pass(&bus, epoch, &seats[0], &design));
     assert_eq!(open_awaiting_selection(&bus, epoch), [design_stamp].into());
     let (_, basis) = read_pass(&bus, epoch, &design);
