@@ -73,10 +73,10 @@ pub(super) fn working_design_claim_guidance(
     }
     let mut offer = OfferPreview::default();
     for row in &snapshot.entries {
-        if let Some(preparation) = term::pending_design_draft(row)
+        if let Some((preparation, draft)) = term::direct_design_draft(row)
             && preparation.parent == statement.born
         {
-            offer.record(row.statement(), term::filed_acceptance(row, preparation));
+            offer.record(row.statement(), draft);
         }
     }
     claim_guidance(statement, workflow, &snapshot.facts, Some(&offer)).map(String::into_boxed_str)
