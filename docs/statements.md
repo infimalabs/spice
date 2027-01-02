@@ -6,20 +6,12 @@ phases, claims, and release; this file owns only the statement.
 
 ## Topics and default reads
 
-- `--topic` accepts an absolute public topic `/a/b`, a relative tail `a/b`
-  joined below the router's public pick, or a private path rooted at one
-  canonical lowercase UUID, such as
-  `018f82d4-6f59-7d06-92e3-bce913116411/task/work-item`. Public components and
-  every component after the private owner use
-  `[0-9a-z_]+(-[0-9a-z_]+)*`: single internal dashes separate nonempty runs.
-  The UUID root has no leading slash and the entire private namespace is never
-  a router target. Empty values, `.`, `..`, repeated separators, invalid
-  components, and noncanonical UUID roots refuse and name the offending input.
-- Pending tasks bind to stable node IDs (final and router-selected) and keep
-  the author's exact topic input. Renaming or reparenting a node moves its
-  subtree without rewriting tasks. Parent walks detect cycles by repeated ID,
-  not depth. A write refuses if its observed path now names another node or no
-  node; reread before retrying. Explicit reassignment chooses new bindings.
+- The system assigns task topics. Task authoring, review follow-ups and task
+  imports take no topic; existing tasks keep their topic and routing history.
+- Pending tasks bind to stable node IDs. Renaming or reparenting a node moves
+  its subtree without rewriting tasks. Parent walks detect cycles by repeated
+  ID, not depth. A write refuses if its observed path now names another node
+  or no node; reread before retrying.
 - A public handle's stem is the last topic component uppercased; every private
   descendant and unplaced task uses `TASK`. A stale stem resolves with a notice
   naming the current handle. `task list --topic /a` lists the `/a` subtree; a
@@ -44,18 +36,17 @@ phases, claims, and release; this file owns only the statement.
   not resurrect a pruned ID. Authored task facts and release landing paths
   remain history, not live references. Pruning deletes projection rows only.
 - Default reads (`task list`, `task status`, dry `task next` counts) use the
-  actor route: every activated row plus the reader's own origin-thread rows, so an
-  authored topic is never invisible to a lane that may be allocated it. This
+  actor route: every activated row plus the reader's own origin-thread rows.
+  Topics do not hide work from lanes that may be allocated it. This
   route is a visibility boundary, not a query filter.
 
 ## Routing
 
-Creation first honors an absolute or private topic exactly. An unnamed
-dependency created by the holder of its parent inherits that parent's exact
-topic; claim-origin provenance alone does not make unrelated work a dependency.
-Complete topics and inherited destinations bypass inference. Any other
-creation, including one with a relative tail, asks the board's topic tree for
-a public destination.
+An unnamed dependency created by the holder of its parent inherits that
+parent's exact topic; claim-origin provenance alone does not make unrelated
+work a dependency. Other tasks ask the board's topic tree for a public
+destination. Dedicated system intake such as `task oops` keeps its fixed
+destination. A saved draft keeps any existing topic or relative tail.
 
 The board has one tree. It holds the newest 256 eligible statements on the
 whole board, each read as its authored title, pitch, description and
@@ -125,9 +116,9 @@ Authority is checked on the proposal, last. The reserved `/oops` subtree,
 private topics and every topic outside the creator team's drive and ownership
 policy for the task's phase are not usable. A proposal the filer may not use
 is reported as `task::route-not-admitted` with its topic and leaves the task
-unplaced; the agent can choose with `--topic`. A team's `unmatched` topic
-receives only a statement the tree could not name, or one it would seat at or
-beneath that topic. Runtime switches still govern actual activation and
+unplaced. A team's `unmatched` topic receives only a statement the tree
+could not name, or one it would seat at or beneath that topic. Runtime
+switches still govern actual activation and
 allocation; pausing an owner does not route around it. Existing tasks retain
 their immutable creator team for `task place`; an invoking operator does not
 replace it. Each new resolution rechecks whether that creator team is live.
@@ -137,10 +128,10 @@ policy's optional unmatched destination.
 The tree lives in resident memory, not on disk. At startup the worker replays
 at most 1,024 eligible arrivals from one board-wide arrival index. Without a
 completed tree, preview returns `topic::preview-catching-up` and inferred
-placement returns no pick. Explicit filing does not wait. Later journal
-changes are batched by the worker; a reader keeps its complete tree until its
-decision finishes, even when the worker publishes a replacement. A stale
-projection cannot authorize a filing.
+placement returns no pick. Filing a draft that already has a topic does not
+wait. Later journal changes are batched by the worker; a reader keeps its
+complete tree until its decision finishes, even when the worker publishes
+a replacement. A stale projection cannot authorize a filing.
 
 A forecast can reuse the last complete tree. The resident checks the journal
 delta, not elapsed seconds. It examines at most one window (256 positions
@@ -151,11 +142,11 @@ changes identity, or a topic subtree moves, the tree cannot supply a pick.
 Earlier groups describe the displayed tree projection; member titles,
 destination node and permissions come from the current journal. A pick made
 this way includes `tree_lag` with the lineage and both projection positions.
-An approval digest for that pick cannot silently switch generations.
+Filing rechecks placement authority against the captured generation.
 
 An edit keeps the lineage unless it changes the task's prepared statement,
-arrival identity, or eligibility. Editing dependencies or refiling a task
-between public topics keeps the lineage; previews show its current title.
+arrival identity, or eligibility. Editing dependencies or moving a public
+topic node keeps the lineage; previews show the current title.
 
 `placement_min_lead` in `[team.default]` or `[team.NAME]` gates automatic
 filing (integer 0–100, default 0/off). It compares fitted cosine likeness
@@ -167,29 +158,28 @@ seat minus the strongest elsewhere in that parent is the lead, in whole
 percentage points. A missing match counts as zero. A lead below the setting
 leaves the task unplaced with `task::placement-weak-match`. A value of 1
 requires the seat to hold the nearer neighbour, so a statement that joined no
-group is not filed automatically. Explicit topics, parent inheritance,
-configured unmatched intake and manual `task place --apply` retain their
-existing rules.
+group is not filed automatically. Parent inheritance and configured
+unmatched intake retain their existing rules.
 
-Approval stores journal node identities, not group numbers. Rebuilding the
+Filing stores journal node identities, not group numbers. Rebuilding the
 tree changes no existing filing. Moving a durable topic remains an explicit
 operator operation.
 
 Board replies carry the authoritative projection barrier captured before row
 filtering, covering task statements, workflows and topic metadata.
 
-`spice task place HANDLE` previews the exact destination, its owners and any
-drive refusal without filing or creating a node. Repeat with `--apply DIGEST`
-to accept. A changed task, source, actor, policy, membership or destination
-invalidates the digest. Applying
-changes no phase or claim; `spice task file` advances a placed draft.
+`spice task place HANDLE` previews the router's proposal, its owners and any
+drive refusal. It never modifies the task or creates a node.
 
-An undecided creation preserves its authored tail in a submitted draft, with
-`task::placement-required` in its receipt. In draft, `task modify --topic`
-stores a relative tail or places at a complete topic, and `task place` works
-as above. The
-[phase-zero validator](#phases-and-the-draft) owns placement at activation;
-ownership, carried claims and answer handles then use the resolved topic.
+An undecided creation rests in a submitted draft with `task::placement-required`
+in its receipt. Clarify its statement or check the creator team's routing
+policy, then retry. The [phase-zero validator](#phases-and-the-draft) owns
+placement at activation; ownership, carried claims and answer handles then
+use the resolved topic.
+
+Portable task export omits placement. Import routes the new tasks in their
+destination repository; remove any `topic` fields from an older task-set
+file before importing it. A file with such a field is refused before creation.
 
 ## Team policy
 
@@ -424,7 +414,7 @@ The new workflow head invalidates a decision basis or authorization pinned to
 its predecessor.
 
 The hand-off act and the advance are the same command. `task file HANDLE
-[--into TOPIC] [--claim]` on an uncontrolled draft runs the validator in one
+[--claim]` on an uncontrolled draft runs the validator in one
 write, in this order: current statement and workflow witnesses; at least one
 substantive phase after draft (`task::flow-invalid`); drive admission for
 (destination topic, first substantive phase, creator team) against the
@@ -436,9 +426,8 @@ completion not required; placement from the saved exact topic, else the router
 judging the entered phase, else the creator team's `unmatched` destination,
 else `task::placement-required`; the disposed-construction rule and taste
 review, which keeps any taste hold on the advanced row; and the optional atomic
-claim, refused for controlled rows. When it passes, the row advances and
-`--into` names the complete public or UUID-owned private destination. When only
-construction is incomplete (flow, pitch, acceptance, a dependency, or
+claim, refused for controlled rows. When it passes, the row advances.
+When only construction is incomplete (flow, pitch, acceptance, a dependency, or
 placement) the row is instead marked submitted with the diagnostic in its
 receipt and stays in draft; an authority refusal (drive, witness, disposed
 construction) refuses without marking and writes nothing.

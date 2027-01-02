@@ -17,11 +17,7 @@ pub(super) fn choose(
         return Ok(catching_up(statement));
     };
     let prepared = statement.prepare();
-    let minimum = if statement.for_approval {
-        0
-    } else {
-        authority.placement_min_lead()
-    };
+    let minimum = authority.placement_min_lead();
     let (seat, lag) = match tree.with_current(&observed, |state| {
         let authored = statement.authored();
         (
@@ -56,7 +52,9 @@ pub(super) fn choose(
         return Ok(unavailable(
             statement.tail,
             "task::placement-weak-match",
-            &format!("lead {lead} below required {minimum}; choose --topic or approve task place"),
+            &format!(
+                "lead {lead} below required {minimum}; refine the statement or check the creator team's placement policy"
+            ),
         ));
     }
     Ok(chosen)
@@ -88,7 +86,7 @@ pub(in crate::board_command) fn decide(
                 tail,
                 "task::route-not-admitted",
                 &format!(
-                    "the tree proposes {topic}, which this filer may not use; choose a topic with --topic"
+                    "the router proposes {topic}, which the creator team may not use; review the statement or routing policy"
                 ),
             );
         }

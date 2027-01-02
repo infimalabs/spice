@@ -17,7 +17,7 @@ fn text(title: String, term: Vec<String>) -> SweepText {
 
 fn preview(until: Option<Instant>, files: &[&str]) -> SweepPreview {
     SweepPreview {
-        topic: "/gate".parse().expect("fixture topic"),
+        topic: spice::gate::sweep::sweep_topic(),
         until,
         plan: text(
             format!("Sweep latched bound debt across {} files", files.len()),

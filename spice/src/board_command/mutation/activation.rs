@@ -1,6 +1,6 @@
 //! The phase-zero advance: the one validator that takes a row out of draft.
 //!
-//! Three commands reach it: `task file HANDLE [--into TOPIC] [--claim]` on an
+//! Three commands reach it: `task file HANDLE [--claim]` on an
 //! uncontrolled draft, the holder's `task done` on a draft it holds, and a
 //! creation without `--draft`, which creates and advances in one write. The
 //! checks run in one order after the caller's witnesses: drive admission for
@@ -356,9 +356,9 @@ pub(in crate::board_command) fn placement_required(
         "task::placement-required",
         Some(format!("{handle}{detail}")),
         format!(
-            "the router cannot place this task from its statement; name its topic with \
-             spice task modify {handle} --topic TOPIC or apply spice task place {handle}, then \
-             advance it again"
+            "the router cannot place this task from its statement; refine the statement \
+             or check the creator team's routing policy, then advance it again; \
+             spice task place {handle} previews the current result"
         ),
     )
 }

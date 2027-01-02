@@ -47,7 +47,7 @@ fn add_line(
             design: design.clone(),
             title: text.to_owned(),
             origin: Some(fixture_origin()),
-            topic: Some("/board/test".parse().expect("fixture topic")),
+            topic: None,
         },
     )) else {
         panic!("OOPS intake returned another answer shape");
@@ -91,7 +91,7 @@ fn concurrent_distinct_first_reports_converge_on_one_oops_design() {
         design,
         title: text.to_owned(),
         origin: Some(fixture_origin()),
-        topic: Some("/board/test".parse().expect("fixture topic")),
+        topic: None,
     };
     assert_committed(issue(
         &bus,
@@ -186,7 +186,7 @@ fn unrelated_board_churn_does_not_refuse_oops_intake() {
             design,
             title: "Report after unrelated churn".to_owned(),
             origin: Some(fixture_origin()),
-            topic: Some("/board/test".parse().expect("fixture topic")),
+            topic: None,
         },
     ));
     clean(&root, bus);
@@ -267,7 +267,7 @@ fn an_overlong_report_keeps_its_full_text_beneath_a_bounded_title() {
             design,
             title: text.clone(),
             origin: Some(fixture_origin()),
-            topic: Some("/board/test".parse().expect("fixture topic")),
+            topic: None,
         },
     )) else {
         panic!("OOPS intake returned another answer shape");

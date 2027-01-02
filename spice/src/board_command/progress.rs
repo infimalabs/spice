@@ -989,7 +989,7 @@ fn review_verdict(
         return Err(refusal(
             "review::followup-required",
             Some(review.finding.clone()),
-            "track an unclean review with --then \"title=... | topic=/...\" or --followup HANDLE",
+            "track an unclean review with --then \"title=... | description=...\" or --followup HANDLE",
         ));
     }
     let note = review

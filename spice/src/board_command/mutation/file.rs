@@ -63,13 +63,7 @@ fn file_work(
     repository: Option<Host<'_>>,
     recovered_from: Option<&BoardTask>,
 ) -> Outcome<CommandAnswer> {
-    let mut statement = entry.statement().clone();
-    if let Some(topic) = &file.topic {
-        statement.topic = match exact_topic(topic) {
-            Ok(topic) => topic,
-            Err(outcome) => return outcome,
-        };
-    }
+    let statement = entry.statement().clone();
     let activates_oops_design = statement
         .intent
         .is_some_and(wire::TaskIntent::is_opportunistic_design)
@@ -165,11 +159,11 @@ fn admit_file_entry(
             "a held draft advances through its holder's spice task done",
         ));
     }
-    if entry.is_controlled() && (file.claim || file.topic.is_some()) {
+    if entry.is_controlled() && file.claim {
         return Err(refusal(
             "task::claim-controlled",
             Some(file.task.to_string()),
-            "file a planning candidate without --claim or --into; only its parent can release it",
+            "file a planning candidate without --claim; only its parent can release it",
         ));
     }
     Ok(())

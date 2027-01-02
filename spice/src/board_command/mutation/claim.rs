@@ -337,7 +337,7 @@ pub(super) fn prepare_capture_claim<'a>(
                 refusal(
                     "git::recovery-transaction-missing",
                     None,
-                    "start atomic adoption through `spice task capture --title TITLE --topic TOPIC`",
+                    "start atomic adoption through `spice task capture --title TITLE`",
                 )
             })?;
         let boundary = grant.git.clone().ok_or_else(|| {

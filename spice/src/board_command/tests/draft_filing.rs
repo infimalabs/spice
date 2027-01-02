@@ -149,7 +149,7 @@ fn origin_refusal_offers_the_draft_route_only_to_an_operator_add() {
         let explanation = refusal.explanation();
         assert!(explanation.contains("--origin ack:"), "{explanation}");
         assert_eq!(
-            explanation.contains("--draft --topic /TOPIC"),
+            explanation.contains("record a Draft with --draft"),
             offered,
             "{actor:?} draft={draft}: {explanation}",
         );
@@ -197,17 +197,11 @@ fn an_operator_draft_keeps_editable_content_off_the_allocator() {
                 intent: wire::TaskIntent::Plan,
             }),
             flow: Some("plan,review".to_owned()),
-            topic: Some("/board/identity".parse().expect("fixture topic")),
             ..only(&draft)
         },
     ));
-    let revised_handle = TaskHandle::for_phase(
-        Some(&"/board/identity".parse().expect("fixture topic")),
-        &draft.born().expect("draft handle carries a birth stamp"),
-        wire::Phase::Draft,
-    );
     let revised = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let heads = at(&revised, &revised_handle);
+    let heads = at(&revised, &draft);
     assert_eq!(heads.presentation_title, "Revised prospective work");
     assert_eq!(heads.statement.body.term, ["The revised criterion holds"]);
     assert_eq!(heads.statement.body.intent, Some(wire::TaskIntent::Plan));
@@ -219,7 +213,7 @@ fn an_operator_draft_keeps_editable_content_off_the_allocator() {
             .path
             .as_ref()
             .map(wire::Topic::as_str),
-        Some("/board/identity")
+        Some("/board/test")
     );
     assert_eq!(flow_of(heads), ["draft", "plan", "review"]);
     assert!(heads.workflow.body.is_draft());

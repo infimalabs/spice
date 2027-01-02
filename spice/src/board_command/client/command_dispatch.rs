@@ -18,6 +18,26 @@ fn validate_explicit_resources(
     }
 }
 
+// Historical request bodies remain decodable so a committed receipt can
+// replay, but none of these fields authorizes a new task topic mutation.
+fn manual_task_placement(intent: &wire::intent::Intent) -> bool {
+    use wire::intent::Intent;
+
+    match intent {
+        Intent::TaskAdd(add) => add.topic.is_some(),
+        Intent::TaskEdit(edit) => edit.topic.is_some(),
+        Intent::TaskFile(file) => file.topic.is_some(),
+        Intent::TaskOopsAdd(add) => add.topic.is_some(),
+        Intent::TaskPlace(place) => place.apply.is_some(),
+        Intent::TaskReview(review) => review
+            .then
+            .iter()
+            .any(|followup| followup.add.topic.is_some()),
+        Intent::TaskSweep(sweep) => sweep.content.topic != spice::gate::sweep::sweep_topic(),
+        _ => false,
+    }
+}
+
 pub(crate) fn dispatch_with_resources(
     bus: &Bus,
     command: &wire::AdmittedCommand,
@@ -26,6 +46,13 @@ pub(crate) fn dispatch_with_resources(
     profiles: OccupantProfiles<'_>,
     resources: Option<&resources::ResourceClaims>,
 ) -> Option<Outcome<CommandAnswer>> {
+    if manual_task_placement(command.body()) {
+        return Some(refusal(
+            "task::topic-managed",
+            None,
+            "task topics are assigned by the system; omit placement fields or preview with spice task place",
+        ));
+    }
     // A command witnessing what a pending publication relies on waits behind it.
     if let Some(outcome) = repository
         .and_then(|host| host.remote)

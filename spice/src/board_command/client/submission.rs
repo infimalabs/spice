@@ -2,45 +2,6 @@
 
 use super::*;
 
-/// The `--topic` spelling, refused whole when it names no topic.
-pub(super) fn topic_argument(
-    matches: &ArgMatches,
-) -> Result<Option<wire::TopicInput>, Outcome<CommandAnswer>> {
-    matches
-        .get_one::<String>("topic")
-        .map(|written| {
-            written.parse().map_err(|error: wire::TopicError| {
-                refusal(
-                    "task::topic-invalid",
-                    Some(error.spelling().to_owned()),
-                    error.to_string(),
-                )
-            })
-        })
-        .transpose()
-}
-
-/// Filing takes an exact destination, never a routed relative tail.
-pub(super) fn filing_topic_argument(
-    matches: &ArgMatches,
-) -> Result<Option<wire::TopicInput>, Outcome<CommandAnswer>> {
-    matches
-        .get_one::<String>("into")
-        .map(|written| {
-            written
-                .parse::<wire::Topic>()
-                .map(Into::into)
-                .map_err(|error| {
-                    refusal(
-                        "task::topic-invalid",
-                        Some(error.spelling().to_owned()),
-                        error.to_string(),
-                    )
-                })
-        })
-        .transpose()
-}
-
 /// Every handle written for one repeatable argument, in order.
 pub(super) fn handle_arguments(
     matches: &ArgMatches,
@@ -60,10 +21,6 @@ pub(super) fn client_add(
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
     let title = required(matches, "TITLE");
-    let topic = match topic_argument(matches) {
-        Ok(topic) => topic,
-        Err(outcome) => return outcome,
-    };
     let description = matches.get_one::<String>("description").cloned();
     let term = matches
         .get_many::<String>("term")
@@ -125,7 +82,7 @@ pub(super) fn client_add(
             .get_one::<String>("pitch")
             .cloned()
             .unwrap_or_default(),
-        topic,
+        topic: None,
         description,
         term,
         requirements,
@@ -223,7 +180,7 @@ pub(super) fn client_capture(
                     format!(
                         "an existing HANDLE cannot be combined with --{field}; \
                          run `spice task capture HANDLE` without creation-only fields, \
-                         or omit HANDLE and use `spice task capture --title TITLE --topic TOPIC` \
+                         or omit HANDLE and use `spice task capture --title TITLE` \
                          to create new work"
                     ),
                 );
@@ -284,8 +241,7 @@ fn handoff_argument(
 
 /// Every value option `task capture` takes that describes new work: each
 /// refuses beside an existing HANDLE, which keeps its own statement.
-const CAPTURE_CREATION_FIELDS: &[&str] =
-    &["title", "pitch", "topic", "origin", "description", "term"];
+const CAPTURE_CREATION_FIELDS: &[&str] = &["title", "pitch", "origin", "description", "term"];
 
 fn capture_new_task_field(matches: &ArgMatches) -> Option<&'static str> {
     CAPTURE_CREATION_FIELDS
@@ -359,17 +315,6 @@ fn capture_new_task(
             spice::task_git::UNOWNED_WORK_REMEDY,
         );
     }
-    let topic = match topic_argument(matches) {
-        Ok(Some(topic)) => topic,
-        Ok(None) => {
-            return refusal(
-                "task::capture-topic-missing",
-                None,
-                spice::task_git::UNOWNED_WORK_REMEDY,
-            );
-        }
-        Err(outcome) => return outcome,
-    };
     let dirty = match spice::task_git::has_dirty_work(&repository, repository.ambient) {
         Ok(dirty) => dirty,
         Err(error) => return task_git_outcome(error),
@@ -386,7 +331,7 @@ fn capture_new_task(
                     "git::nothing-to-capture",
                     None,
                     format!(
-                        "run `spice task add {} --topic {topic} --claim` for new work with no paths or commits to adopt",
+                        "run `spice task add {} --claim` for new work with no paths or commits to adopt",
                         written_title.as_deref().unwrap_or("TITLE"),
                     ),
                 );
@@ -420,7 +365,7 @@ fn capture_new_task(
         intent: None,
         title,
         pitch,
-        topic: Some(topic),
+        topic: None,
         description,
         term: matches
             .get_many::<String>("term")
@@ -484,11 +429,7 @@ pub(super) fn client_oops(
         Ok(origin) => origin,
         Err(outcome) => return outcome,
     };
-    let topic = match topic_argument(matches) {
-        Ok(topic) => topic,
-        Err(outcome) => return outcome,
-    };
-    submit_oops_add(repository, contract, text, origin, topic)
+    submit_oops_add(repository, contract, text, origin)
 }
 
 type ClientMapping = (CommandKind, Vec<Witness>, serde_json::Value);
@@ -498,7 +439,6 @@ pub(super) fn submit_oops_add(
     contract: &Contract,
     title: String,
     origin: Option<wire::Origin>,
-    topic: Option<wire::TopicInput>,
 ) -> Outcome<CommandAnswer> {
     let read = |tasks| BoardRead::Tasks {
         tasks,
@@ -587,7 +527,7 @@ pub(super) fn submit_oops_add(
                         design,
                         title: title.clone(),
                         origin: origin.clone(),
-                        topic: topic.clone(),
+                        topic: None,
                     })
                     .expect("typed intent encodes"),
                 ))

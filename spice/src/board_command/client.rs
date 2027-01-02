@@ -765,7 +765,6 @@ fn client_file(
     matches: &ArgMatches,
 ) -> Outcome<CommandAnswer> {
     mutate_task_from_board(repository, contract, matches, |board, task, heads| {
-        let topic = submission::filing_topic_argument(matches)?;
         let claim = matches.get_flag("claim");
         let mut expected = vec![
             statement_witness(heads),
@@ -784,7 +783,7 @@ fn client_file(
         }
         let body = wire::intent::TaskFile {
             task: task.clone(),
-            topic,
+            topic: None,
             claim,
             recover: matches.get_flag("recover"),
         };
@@ -889,7 +888,6 @@ fn client_modify(
         let description = matches.get_one::<String>("description").cloned();
         let term = edited_term(matches, &heads.statement.body.term)?;
         let priority = matches.get_one::<String>("priority").cloned();
-        let topic = submission::topic_argument(matches)?;
         let intent = intent_edit(matches)?;
         let flow = matches.get_one::<String>("flow").cloned();
         let related = submission::handle_arguments(matches, "related")
@@ -899,7 +897,6 @@ fn client_modify(
             && description.is_none()
             && term.is_none()
             && priority.is_none()
-            && topic.is_none()
             && intent.is_none()
             && flow.is_none()
             && related.is_empty()
@@ -907,7 +904,7 @@ fn client_modify(
             return Err(refusal(
                 "task::edit-empty",
                 None,
-                "name at least one of --title, --pitch, --description, --term, --replace-term, --remove-term, --priority, --topic, --intent, --clear-intent, --flow, or --related",
+                "name at least one of --title, --pitch, --description, --term, --replace-term, --remove-term, --priority, --intent, --clear-intent, --flow, or --related",
             ));
         }
         let mut expected = vec![statement_witness(heads)];
@@ -944,7 +941,7 @@ fn client_modify(
                 term,
                 requirements: None,
                 priority,
-                topic,
+                topic: None,
                 flow,
                 related,
             })

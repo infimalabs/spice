@@ -248,7 +248,45 @@ pub(super) fn issue<B: Serialize>(
     body: &B,
 ) -> Outcome<CommandAnswer> {
     let command = fixture_command(epoch, actor, kind, expected, body);
+    if let wire::intent::Intent::TaskAdd(add) = command.body()
+        && add.topic.is_some()
+    {
+        // Seed rows with historical topic metadata for tests of the board,
+        // not as requests through today's task authoring boundary.
+        return seed_task_add(bus, &command, add, None);
+    }
     dispatch(bus, &command).expect("board command owns fixture kind")
+}
+
+pub(super) fn seed_task_add(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    add: &TaskAdd,
+    repository: Option<Host<'_>>,
+) -> Outcome<CommandAnswer> {
+    mutation::task_add_with(bus, command, add, repository, || {})
+}
+
+pub(super) fn move_topic(bus: &Bus, epoch: CanonicalUuid, from: &str, to: &str) {
+    let mut write = JournalWrite::new(
+        Actor::TEST_PRINCIPAL,
+        format!("resident:{epoch}").parse().unwrap(),
+        current_instant().unwrap(),
+        Producer::CommandDoor,
+    );
+    write
+        .fact(
+            wire::topic::TopicMoved {
+                from: from.parse().unwrap(),
+                to: to.parse().unwrap(),
+            },
+            FactCause::Root,
+        )
+        .unwrap();
+    assert!(matches!(
+        bus.commit(write).unwrap(),
+        CommitOutcome::Committed(_)
+    ));
 }
 
 pub(super) fn fixture_command<B: Serialize>(

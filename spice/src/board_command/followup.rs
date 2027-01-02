@@ -7,7 +7,7 @@ use super::*;
 // `clean` are the same verdict.
 
 /// Fields one `--then` record may carry.
-const FOLLOWUP_FIELDS: &str = "title, topic, description, term, flow or intent";
+const FOLLOWUP_FIELDS: &str = "title, description, term, flow or intent";
 
 /// The `--then` fields that accrue rather than refusing a second value.
 ///
@@ -62,13 +62,6 @@ fn parse_followup(spec: &str) -> Result<TaskAdd, String> {
         }
         match key {
             "title" => add.title = value,
-            "topic" => {
-                add.topic = Some(
-                    value
-                        .parse()
-                        .map_err(|error: wire::TopicError| error.to_string())?,
-                );
-            }
             "description" => add.description = Some(value),
             "term" => add.term.push(value),
             "intent" => add.intent = Some(value.parse()?),
@@ -455,7 +448,7 @@ fn create_followup(
         &context.reviewed_task.statement.body.handle,
     )
     .filter(|entry| entry.claim_of(context.command.actor()).is_some());
-    if held_parent.is_some() && followup.add.topic.is_none() {
+    if held_parent.is_some() {
         guard(write, vec![claim_witness(context.reviewed_task)]);
     }
     let (flow, intent) = prepare_followup_policy(context, &followup.add)?;
@@ -463,7 +456,7 @@ fn create_followup(
         context.bus,
         context.snapshot,
         context.command.actor(),
-        followup.add.topic.as_ref(),
+        None,
         super::mutation::task_add_statement(&followup.add, &flow[1]),
         super::routing::OriginView::of(context.bus, &context.origin.provenance)?,
         held_parent.map(|entry| &entry.statement().topic),
@@ -557,15 +550,11 @@ mod followup_tests {
     #[test]
     fn a_then_record_carries_every_supported_field() {
         let add = parse_followup(
-            "title=Cover the refusal | topic=/task/cli | description=why \
+            "title=Cover the refusal | description=why \
              | term=first | term=second | flow=todo,review",
         )
         .expect("a well-formed record parses");
         assert_eq!(add.title, "Cover the refusal");
-        assert_eq!(
-            add.topic.as_ref().map(wire::TopicInput::as_str),
-            Some("/task/cli")
-        );
         assert_eq!(add.description.as_deref(), Some("why"));
         assert_eq!(add.term, vec!["first", "second"]);
         assert_eq!(add.flow.as_deref(), Some("todo,review"));
@@ -577,15 +566,10 @@ mod followup_tests {
             "title=Cover the refusal\n\
              description=Exercise the negative path\n\
              term=first\n\
-             term=second\n\
-             topic=/task/cli",
+             term=second",
         )
         .expect("newlines delimit fields in one record");
         assert_eq!(add.title, "Cover the refusal");
-        assert_eq!(
-            add.topic.as_ref().map(wire::TopicInput::as_str),
-            Some("/task/cli")
-        );
         assert_eq!(
             add.description.as_deref(),
             Some("Exercise the negative path")
@@ -595,7 +579,7 @@ mod followup_tests {
 
     #[test]
     fn a_then_record_without_a_title_is_refused() {
-        let error = parse_followup("topic=/task/cli").expect_err("no title is refused");
+        let error = parse_followup("description=No title").expect_err("no title is refused");
         assert!(
             error.contains("title"),
             "the refusal names the field: {error}"
@@ -608,7 +592,6 @@ mod followup_tests {
         // earlier value.
         for spec in [
             "title=First | title=Second",
-            "title=A | topic=/task/cli | topic=/task/board",
             "title=A | description=one | description=two",
         ] {
             let Err(error) = parse_followup(spec) else {
@@ -642,6 +625,7 @@ mod followup_tests {
             unknown.contains("priority") && unknown.contains("term"),
             "the refusal names the bad key and the accepted ones: {unknown}"
         );
+        assert!(parse_followup("title=A | topic=/task/cli").is_err());
         let shapeless =
             parse_followup("title=A | topic").expect_err("a field with no value is refused");
         assert!(

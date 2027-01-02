@@ -65,7 +65,7 @@ fn command(
         vec![statement_witness(heads), workflow_witness(heads)],
         &request,
     );
-    super::super::placement::run(bus, &command, &request, None)
+    dispatch(bus, &command).expect("the board owns placement")
 }
 
 fn preview(outcome: Outcome<CommandAnswer>) -> TaskPlaceAnswer {
@@ -104,7 +104,7 @@ fn create(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, draft: bool) -> TaskHand
 }
 
 #[test]
-fn an_explicit_topic_bypasses_forecast_even_when_public_roots_are_ambiguous() {
+fn a_fresh_wire_request_cannot_bypass_automatic_creation() {
     let (root, bus, epoch, seats) = fixture("placement-pitch", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
@@ -113,29 +113,28 @@ fn an_explicit_topic_bypasses_forecast_even_when_public_roots_are_ambiguous() {
 
     let explicit = authored_add("Compiler parser syntax", "/storage", Some("todo"), &[]);
     let explicit_born = stamp("pitch-explicit-creation");
-    let CommandAnswer::Task(explicit_answer) = assert_committed(issue(
+    let before = bus.cursor().unwrap();
+    let outcome = dispatch(
         &bus,
-        epoch,
-        Actor::Lane(seat.lane),
-        CommandKind::TaskAdd,
-        vec![Witness::Absence {
-            task: explicit_born,
-        }],
-        &explicit,
-    )) else {
-        panic!("explicit creation returns a task receipt")
-    };
-    let explicit_placement = explicit_answer
-        .placement
-        .expect("explicit creation describes its placement");
-    assert_eq!(explicit_placement.topic.unwrap().as_str(), "/storage");
-    assert_eq!(explicit_placement.router, None);
+        &fixture_command(
+            epoch,
+            Actor::Lane(seat.lane),
+            CommandKind::TaskAdd,
+            vec![Witness::Absence {
+                task: explicit_born,
+            }],
+            &explicit,
+        ),
+    )
+    .expect("the board owns creation");
+    assert_eq!(refusal_reason(&outcome), "task::topic-managed");
+    assert_eq!(bus.cursor().unwrap(), before);
 
     clean(&root, bus);
 }
 
 #[test]
-fn preview_uses_creator_roots_and_apply_rejects_changed_corpus_without_advancing_a_draft() {
+fn preview_uses_creator_roots_and_cannot_be_applied_by_an_operator() {
     let (root, bus, epoch, seats) = fixture("placement-draft", 1);
     fs::write(
         root.join("spice.toml"),
@@ -151,43 +150,10 @@ fn preview_uses_creator_roots_and_apply_rejects_changed_corpus_without_advancing
     assert_eq!(first.ownership.as_ref().unwrap().teams, vec![seats[0].team]);
     assert_eq!(first.phase, wire::Phase::Draft);
 
-    describe(&bus, epoch, "/allowed", "durable storage journal records");
-    let before = bus.cursor().unwrap();
-    let stale = command(&bus, epoch, Actor::TEST_PRINCIPAL, &task, first.preview);
-    assert!(matches!(stale, Outcome::Refusal(_)), "{stale:?}");
+    let old_apply = Digest::compute(Domain::TaskPlacementPlan, b"previous preview digest");
+    let refused = command(&bus, epoch, Actor::TEST_PRINCIPAL, &task, Some(old_apply));
+    assert_eq!(refusal_reason(&refused), "task::topic-managed");
     assert_eq!(bus.cursor().unwrap(), before);
-    let current = preview(command(&bus, epoch, Actor::TEST_PRINCIPAL, &task, None));
-    assert_eq!(picked(&current.route), "/parser");
-    assert!(current.preview.is_some());
-    let CommandAnswer::TaskPlace(applied) = assert_committed(command(
-        &bus,
-        epoch,
-        Actor::TEST_PRINCIPAL,
-        &task,
-        current.preview,
-    )) else {
-        panic!("placement returns its committed receipt")
-    };
-    assert!(applied.applied);
-    assert_eq!(applied.phase, wire::Phase::Draft);
-    assert_eq!(
-        applied.next,
-        Some(format!("spice task file {}", applied.task))
-    );
-    let visible = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let placed = at(&visible, &applied.task);
-    assert_eq!(
-        placed
-            .statement
-            .body
-            .topic
-            .path
-            .as_ref()
-            .map(wire::Topic::as_str),
-        Some("/parser")
-    );
-    assert!(placed.workflow.body.is_draft());
-    assert!(placed.claims.is_empty());
     clean(&root, bus);
 }
 
@@ -234,7 +200,7 @@ fn sparse_add(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, born: &str) -> Outco
 }
 
 #[test]
-fn undecided_creation_rests_in_draft_until_task_place_lands_it_on_the_declared_unmatched_topic() {
+fn undecided_creation_can_file_to_the_creators_configured_unmatched_topic() {
     let (root, bus, epoch, seats) = fixture("placement-unmatched", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
@@ -293,12 +259,11 @@ fn undecided_creation_rests_in_draft_until_task_place_lands_it_on_the_declared_u
         panic!("a declared unmatched topic receives unresolved work")
     };
     assert_eq!(topic.as_str(), "/triage");
-    assert_committed(command(
+    assert_committed(draft_filing::file_as(
         &bus,
         epoch,
-        Actor::TEST_PRINCIPAL,
         &answer.task,
-        shown.preview,
+        Actor::Lane(seat.lane),
     ));
     assert_eq!(
         topic_of(&bus, epoch, &answer.task).as_deref(),
@@ -309,7 +274,7 @@ fn undecided_creation_rests_in_draft_until_task_place_lands_it_on_the_declared_u
 }
 
 #[test]
-fn tail_creation_can_start_with_only_the_policy_declared_destination() {
+fn automatic_creation_can_start_with_only_the_policy_declared_destination() {
     let (root, bus, epoch, seats) = fixture("placement-empty-corpus", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
@@ -321,7 +286,7 @@ fn tail_creation_can_start_with_only_the_policy_declared_destination() {
     let _trees = warm_topics(&root, &bus);
     let mut add = authored_add(NAMELESS, "/unused", Some("todo"), &[]);
     add.pitch = NAMELESS.to_owned();
-    add.topic = Some("intake".parse().unwrap());
+    add.topic = None;
     let CommandAnswer::Task(answer) = assert_committed(issue(
         &bus,
         epoch,
@@ -335,7 +300,7 @@ fn tail_creation_can_start_with_only_the_policy_declared_destination() {
         panic!("tail creation returns a task receipt")
     };
     let placement = answer.placement.unwrap();
-    assert_eq!(placement.topic.unwrap().as_str(), "/triage/intake");
+    assert_eq!(placement.topic.unwrap().as_str(), "/triage");
     assert!(matches!(
         placement.router,
         Some(TaskRoute::Pick {
@@ -345,20 +310,20 @@ fn tail_creation_can_start_with_only_the_policy_declared_destination() {
     ));
     assert_eq!(
         topic_of(&bus, epoch, &answer.task).as_deref(),
-        Some("/triage/intake")
+        Some("/triage")
     );
     clean(&root, bus);
 }
 
 #[test]
-fn tail_creation_recaptures_a_changed_topic_snapshot_without_changing_authored_input() {
+fn automatic_creation_recaptures_a_changed_topic_snapshot() {
     let (root, bus, epoch, seats) = fixture("placement-corpus-race", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
     let _tree = warm_topics(&root, &bus);
     let mut add = authored_add("Compiler parser syntax", "/unused", Some("todo"), &[]);
     add.pitch = "Make the compiler reject malformed input".to_owned();
-    add.topic = Some("notes".parse().unwrap());
+    add.topic = None;
     let born = stamp("automatic-corpus-race");
     let request = fixture_command(
         epoch,
@@ -377,7 +342,7 @@ fn tail_creation_recaptures_a_changed_topic_snapshot_without_changing_authored_i
     let placement = answer.placement.unwrap();
     assert_eq!(
         placement.topic.as_ref().map(wire::Topic::as_str),
-        Some("/compiler/notes")
+        Some("/compiler")
     );
     assert!(matches!(
         placement.router,
@@ -392,14 +357,14 @@ fn tail_creation_recaptures_a_changed_topic_snapshot_without_changing_authored_i
     assert_eq!(saved.pitch, add.pitch);
     assert_eq!(
         saved.topic.path.as_ref().map(wire::Topic::as_str),
-        Some("/compiler/notes")
+        Some("/compiler")
     );
     assert_eq!(saved.topic.named, add.topic);
     clean(&root, bus);
 }
 
 #[test]
-fn an_undecided_tail_creation_stays_unplaced_and_placement_composes_the_tail() {
+fn a_historical_unplaced_tail_is_preserved_and_composed_at_filing() {
     let (root, bus, epoch, seats) = fixture("placement-stored-tail", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
@@ -445,30 +410,39 @@ fn an_undecided_tail_creation_stays_unplaced_and_placement_composes_the_tail() {
         None,
     ));
     assert_eq!(picked(&shown.route), "/storage/render/css");
-    let CommandAnswer::TaskPlace(applied) = assert_committed(command(
+    let current = board(&bus, epoch, Actor::Lane(seat.lane));
+    assert_committed(issue(
         &bus,
         epoch,
-        Actor::TEST_PRINCIPAL,
+        Actor::Lane(seat.lane),
+        CommandKind::TaskEdit,
+        vec![statement_witness(at(&current, &created.task))],
+        &TaskEdit {
+            term: Some(vec!["The history remains available".into()]),
+            ..only(&created.task)
+        },
+    ));
+    let after_edit = preview(command(
+        &bus,
+        epoch,
+        Actor::Lane(seat.lane),
         &created.task,
-        shown.preview,
-    )) else {
-        panic!("placement returns its committed receipt")
-    };
+        None,
+    ));
+    let proposed = picked(&after_edit.route);
+    let base = proposed.strip_suffix("/render/css").unwrap();
+    assert_committed(draft_filing::file_as(
+        &bus,
+        epoch,
+        &created.task,
+        Actor::Lane(seat.lane),
+    ));
     let visible = board(&bus, epoch, Actor::TEST_PRINCIPAL);
-    let placed = at(&visible, &applied.task);
+    let placed = at(&visible, &created.task);
     let topic = &placed.statement.body.topic;
-    assert_eq!(
-        topic.path.as_ref().map(wire::Topic::as_str),
-        Some("/storage/render/css")
-    );
-    assert_eq!(
-        topic.placed.as_ref().map(wire::Topic::as_str),
-        Some("/storage")
-    );
+    assert_eq!(topic.path.as_ref().map(wire::Topic::as_str), Some(proposed));
+    assert_eq!(topic.placed.as_ref().map(wire::Topic::as_str), Some(base));
     assert_eq!(topic.named.as_ref(), Some(&tail));
-    assert!(
-        placed.workflow.body.is_submitted_draft(),
-        "placement lands the row without advancing it"
-    );
+    assert_eq!(placed.workflow.body.phase, wire::Phase::Todo);
     clean(&root, bus);
 }

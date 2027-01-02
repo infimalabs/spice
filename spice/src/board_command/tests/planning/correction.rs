@@ -83,7 +83,6 @@ fn amended_correction_fixture() -> AmendedCorrectionFixture {
             then: vec![wire::intent::ReviewFollowup {
                 task: correction_born,
                 add: TaskAdd {
-                    topic: Some("/board/test".parse().expect("fixture topic")),
                     term: vec!["The child amendment answers the finding".to_owned()],
                     ..adding(
                         "Amend the child contract",

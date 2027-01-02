@@ -23,7 +23,6 @@ fn workflow_handle(born: &TaskStamp) -> TaskHandle {
 /// An add the issuing lane holds at once, under fixture steering.
 fn claimed_add(title: &str, depends: Vec<TaskHandle>) -> TaskAdd {
     TaskAdd {
-        topic: Some("/task/workflow".parse().expect("fixture topic")),
         term: vec!["the fixture work is verified".to_owned()],
         origin: Some("ack:1kLGp2NJx".parse().expect("fixture steering origin")),
         flow: Some("todo,review".to_owned()),
@@ -31,6 +30,15 @@ fn claimed_add(title: &str, depends: Vec<TaskHandle>) -> TaskAdd {
         claim: true,
         ..adding(title.to_owned(), "This work keeps the fixture honest.")
     }
+}
+
+fn claim_routing(root: &Path, bus: &Bus) -> std::sync::Arc<topic_tree::TopicTree> {
+    fs::write(
+        root.join("spice.toml"),
+        "[team.default]\nunmatched = \"/task/workflow\"\n",
+    )
+    .unwrap();
+    warm_topics(root, bus)
 }
 
 /// Admit a create-and-claim of `add` born as `born`, witnessed against the
@@ -117,76 +125,26 @@ fn complete_review(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, task: &TaskHand
 }
 
 #[test]
-fn task_plan_and_design_creation_admit_a_public_topic_at_any_depth() {
-    let (root, bus, epoch, _) = fixture("creation-authored-root", 1);
-    for (name, intent, flow) in [
-        ("ordinary", None, "todo,review"),
-        ("plan", Some(wire::TaskIntent::Plan), "plan,review"),
-        ("design", Some(wire::TaskIntent::Design), "design"),
-    ] {
-        let create = |label: &str, topic: &str| {
-            let born = stamp(&format!("{name}-{label}"));
-            let mut add = dependent_add(Vec::new(), Some(flow));
-            add.title = format!("Authored {name} topic");
-            add.topic = Some(topic.parse().expect("fixture topic"));
-            add.intent = intent;
-            add.term = vec!["Reach the outcome".to_owned()];
-            let command = fixture_command(
-                epoch,
-                Actor::TEST_PRINCIPAL,
-                CommandKind::TaskAdd,
-                vec![Witness::Absence { task: born }],
-                &add,
-            );
-            task_add(&bus, &command, &add, None)
-        };
-        for (label, topic) in [
-            ("single", "/foreign"),
-            ("nested", "/foreign/work"),
-            ("deep", "/foreign/one/two/three/four"),
-        ] {
-            assert_committed(create(label, topic));
-            assert!(
-                board(&bus, epoch, Actor::TEST_PRINCIPAL)
-                    .tasks
-                    .iter()
-                    .any(|task| task
-                        .statement
-                        .body
-                        .topic
-                        .path
-                        .as_ref()
-                        .map(wire::Topic::as_str)
-                        == Some(topic)
-                        && task.statement.body.intent == intent),
-                "{name} {topic} was not stored",
-            );
-        }
-    }
-    clean(&root, bus);
-}
-
-#[test]
 fn create_and_claim_is_one_transaction_and_active_claim_refusal_is_zero_write() {
     let (root, bus, epoch, seats) = fixture("create-and-claim", 1);
     let seat = &seats[0];
     let actor = Actor::Lane(seat.lane);
     authorize_lane_creation(&bus, epoch, seat);
+    let _tree = claim_routing(&root, &bus);
     let born = stamp("CLAIM-add00001");
-    let handle = workflow_handle(&born);
     let add = claimed_add("Board and hold this work", Vec::new());
     let Outcome::Reply(Reply {
         position: ReplyPosition::Committed(range),
         body: CommandAnswer::Task(answer),
-    }) = issue_claimed_add(&bus, epoch, seat, born, &add)
+    }) = issue_claimed_add(&bus, epoch, seat, born.clone(), &add)
     else {
         panic!("create-and-claim did not commit")
     };
     let held = answer
         .claim
         .expect("task add --claim returns its held claim");
-    assert_eq!(answer.task, handle);
-    assert_eq!(held.task, handle);
+    assert_eq!(answer.task.born().unwrap(), born);
+    assert_eq!(held.task, answer.task);
     assert_eq!(held.holder, Some(actor.clone()));
     assert_eq!(
         held.phase.as_ref().map(|phase| phase.name.as_str()),
@@ -205,7 +163,7 @@ fn create_and_claim_is_one_transaction_and_active_claim_refusal_is_zero_write() 
     assert!(committed.contains(&wire::FactKind::TaskAdded));
     assert!(committed.contains(&wire::FactKind::ClaimWon));
     let current = board(&bus, epoch, actor.clone());
-    let claim = at(&current, &handle)
+    let claim = at(&current, &answer.task)
         .latest_claim()
         .map(|held| &held.claim)
         .expect("created task is held");
@@ -213,13 +171,12 @@ fn create_and_claim_is_one_transaction_and_active_claim_refusal_is_zero_write() 
     assert_eq!(claim.body.disposition, ClaimDisposition::Active);
 
     let refused_born = stamp("CLAIM-add00002");
-    let refused_handle = workflow_handle(&refused_born);
     let facts_before = fact_count(&bus);
     let outcome = issue_claimed_add(
         &bus,
         epoch,
         seat,
-        refused_born,
+        refused_born.clone(),
         &TaskAdd {
             title: "A second held task must refuse".to_owned(),
             ..add
@@ -240,7 +197,7 @@ fn create_and_claim_is_one_transaction_and_active_claim_refusal_is_zero_write() 
         after
             .tasks
             .iter()
-            .all(|task| task.statement.body.handle != refused_handle),
+            .all(|task| task.statement.body.born != refused_born),
         "refused task must not exist",
     );
     clean(&root, bus);
@@ -256,6 +213,7 @@ fn create_and_claim_of_blocked_work_refuses_without_naming_the_uncreated_task() 
     let actor = Actor::Lane(seat.lane);
     authorize_lane_creation(&bus, epoch, seat);
     let prerequisite = todo_task(&bus, epoch, "CLAIM-first001", "Open prerequisite");
+    let _tree = claim_routing(&root, &bus);
     let born = stamp("CLAIM-block001");
     let handle = workflow_handle(&born);
     let facts_before = fact_count(&bus);
@@ -298,6 +256,7 @@ fn create_and_claim_of_an_incomplete_contract_refuses_without_a_draft() {
     let (root, bus, epoch, seats) = fixture("create-and-claim-incomplete", 1);
     let seat = &seats[0];
     authorize_lane_creation(&bus, epoch, seat);
+    let _tree = claim_routing(&root, &bus);
     let born = stamp("CLAIM-unacc001");
     let facts_before = fact_count(&bus);
     let outcome = issue_claimed_add(
@@ -787,6 +746,7 @@ fn create_and_claim_observes_and_guards_a_dormant_trust_grant() {
         let (root, bus, epoch, seats) = fixture(label, 1);
         let seat = &seats[0];
         authorize_lane_creation(&bus, epoch, seat);
+        let _tree = claim_routing(&root, &bus);
         let digest: Digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             .parse()
             .expect("fixture digest");
@@ -796,14 +756,13 @@ fn create_and_claim_observes_and_guards_a_dormant_trust_grant() {
         } else {
             "CLAIM-trust001"
         });
-        let handle = workflow_handle(&born);
         let add = TaskAdd {
             requirements: wire::EnvironmentRequirements::one(
                 wire::EnvironmentRequirement::trust_grant(digest.clone()),
             ),
             ..claimed_add("Claim work under a dormant grant", Vec::new())
         };
-        let command = claimed_add_command(&bus, epoch, seat, born, &add);
+        let command = claimed_add_command(&bus, epoch, seat, born.clone(), &add);
         let outcome = task_add_with(&bus, &command, &add, None, || {
             if moving {
                 revoke_trust(&bus, &digest);
@@ -824,14 +783,17 @@ fn create_and_claim_observes_and_guards_a_dormant_trust_grant() {
                 board(&bus, epoch, Actor::TEST_PRINCIPAL)
                     .tasks
                     .iter()
-                    .all(|task| task.statement.body.handle != handle),
+                    .all(|task| task.statement.body.born != born),
                 "refused atomic claim must not create its task",
             );
         } else {
-            assert_committed(outcome);
+            let CommandAnswer::Task(answer) = assert_committed(outcome) else {
+                panic!("create-and-claim returns its task receipt");
+            };
+            assert_eq!(answer.task.born().unwrap(), born);
             let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
             assert!(
-                at(&current, &handle).latest_claim().is_some(),
+                at(&current, &answer.task).latest_claim().is_some(),
                 "the task is created and held under the dormant grant",
             );
         }

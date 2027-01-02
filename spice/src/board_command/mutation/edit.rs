@@ -39,7 +39,7 @@ pub(in crate::board_command) fn task_edit(
     }
     // The OOPS generation names one open opportunistic Design in its fixed
     // topic; its statement text amends like any Design's.
-    if (edit.intent.is_some() || edit.topic.is_some())
+    if edit.intent.is_some()
         && entry
             .statement()
             .intent
@@ -110,7 +110,7 @@ fn names_only_relations(edit: &TaskEdit) -> bool {
         requirements,
         intent,
         priority,
-        topic,
+        topic: _,
         flow,
         related,
     } = edit;
@@ -122,7 +122,6 @@ fn names_only_relations(edit: &TaskEdit) -> bool {
         && requirements.is_none()
         && intent.is_none()
         && priority.is_none()
-        && topic.is_none()
         && flow.is_none()
 }
 
@@ -361,7 +360,6 @@ fn corrected_statement(
         && edit.requirements.is_none()
         && edit.intent.is_none()
         && edit.priority.is_none()
-        && edit.topic.is_none()
         && edit.flow.is_none()
     {
         return Err(refusal(
@@ -407,16 +405,6 @@ fn corrected_statement(
     }
     if let Some(priority) = &edit.priority {
         statement.priority = Some(declared_priority(priority)?);
-    }
-    if let Some(topic) = &edit.topic {
-        // An unplaced task keeps a relative tail for its placement at the
-        // close of its first phase; a complete topic places it now.
-        statement.topic = match topic {
-            wire::TopicInput::Tail(tail) if statement.topic.path.is_none() => {
-                wire::TaskTopic::unplaced(Some(tail.clone()))
-            }
-            _ => exact_topic(topic)?,
-        };
     }
     // A Design walks one phase: judge the pair this edit leaves, so an intent
     // and a Draft route edited together are checked as they will stand.

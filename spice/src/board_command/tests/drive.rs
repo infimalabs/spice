@@ -52,12 +52,9 @@ fn drive_admission_uses_final_topic_and_phase_but_drafts_confer_no_exemption() {
         );
         let born = stamp(name);
         let command = add_command(epoch, seat.lane, &born, &add);
-        let CommandAnswer::Task(answer) = assert_committed(mutation::task_add(
-            &bus,
-            &command,
-            &add,
-            Some(host(&repository)),
-        )) else {
+        let CommandAnswer::Task(answer) =
+            assert_committed(seed_task_add(&bus, &command, &add, Some(host(&repository))))
+        else {
             panic!("creation returns its task receipt")
         };
         let placement = answer.placement.expect("creation describes its placement");
@@ -87,7 +84,7 @@ fn drive_admission_uses_final_topic_and_phase_but_drafts_confer_no_exemption() {
     draft.draft = true;
     let born = stamp("draft-drive-admission");
     let command = add_command(epoch, seat.lane, &born, &draft);
-    assert_committed(mutation::task_add(
+    assert_committed(seed_task_add(
         &bus,
         &command,
         &draft,
@@ -144,7 +141,7 @@ fn drive_denied_creation_advances_after_its_team_policy_changes() {
         Some("todo"),
         &["The work follows its current policy"],
     );
-    let CommandAnswer::Task(answer) = assert_committed(mutation::task_add(
+    let CommandAnswer::Task(answer) = assert_committed(seed_task_add(
         &bus,
         &add_command(epoch, seat.lane, &born, &add),
         &add,
@@ -222,7 +219,7 @@ fn drive_denied_create_and_claim_refuses_without_a_draft() {
         &add,
     );
     let before = bus.cursor().unwrap();
-    let outcome = mutation::task_add(&bus, &command, &add, Some(host(&repository)));
+    let outcome = seed_task_add(&bus, &command, &add, Some(host(&repository)));
     let Outcome::Refusal(refusal) = &outcome else {
         panic!("a drive-denied create-and-claim must refuse: {outcome:?}");
     };
@@ -263,12 +260,7 @@ fn policy_movement_after_capture_refuses_publication_and_fresh_authority_can_ret
     assert!(matches!(outcome, Outcome::Refusal(_)), "{outcome:?}");
     assert_eq!(bus.cursor().unwrap(), before);
     let command = add_command(epoch, seat.lane, &born, &add);
-    assert_committed(mutation::task_add(
-        &bus,
-        &command,
-        &add,
-        Some(host(&repository)),
-    ));
+    assert_committed(seed_task_add(&bus, &command, &add, Some(host(&repository))));
     let snapshot = bus.task_snapshot().unwrap();
     let heads = snapshot
         .tasks()
@@ -306,12 +298,7 @@ fn membership_movement_refuses_captured_creation_and_retry_uses_the_new_team() {
     assert!(matches!(outcome, Outcome::Refusal(_)), "{outcome:?}");
     assert_eq!(bus.cursor().unwrap(), moved_cursor.get());
     let command = add_command(epoch, seat.lane, &born, &add);
-    assert_committed(mutation::task_add(
-        &bus,
-        &command,
-        &add,
-        Some(host(&repository)),
-    ));
+    assert_committed(seed_task_add(&bus, &command, &add, Some(host(&repository))));
     let snapshot = bus.task_snapshot().unwrap();
     let heads = snapshot
         .tasks()

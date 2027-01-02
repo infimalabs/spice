@@ -65,8 +65,7 @@ const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 /// than a sequence of refusals, determines the next command.
 pub const UNOWNED_WORK_REMEDY: &str = concat!(
     "preserve unowned paths and commits with `spice task capture HANDLE` for an ",
-    "existing ready execution task or `spice task capture --title TITLE --topic ",
-    "TOPIC` for new execution work",
+    "existing ready execution task or `spice task capture --title TITLE` for new execution work",
 );
 
 /// Task facts used to build one durable integration commit message.

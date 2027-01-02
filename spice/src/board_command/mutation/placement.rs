@@ -9,6 +9,62 @@ pub(in crate::board_command) struct CreationPlacement {
     pub(in crate::board_command) capture: Option<super::super::routing::Capture>,
 }
 
+pub(super) struct AdmittedAdd {
+    pub(super) placement: CreationPlacement,
+    pub(super) origin: CreationCause,
+    pub(super) snapshot: ValidatedSnapshot,
+    pub(super) flow: Vec<Phase>,
+    pub(super) dependency_witnesses: Vec<Witness>,
+}
+
+/// Forecast every unnamed creation. An author-held or controlled draft reports
+/// the proposal without binding it until filing.
+pub(super) fn admit_add_topic(
+    bus: &Bus,
+    command: &wire::AdmittedCommand,
+    add: &TaskAdd,
+    repository: Option<&Repository>,
+    saved_topic: Option<&wire::TopicInput>,
+) -> Result<AdmittedAdd, Outcome<CommandAnswer>> {
+    let roots = task_add_roots(add);
+    let snapshot = validated_task_creation_snapshot_for_tasks(
+        bus,
+        repository,
+        command.actor().clone(),
+        &roots,
+    )?;
+    let origin = resolve_creation_origin(
+        add.origin.as_ref(),
+        command.actor(),
+        &snapshot,
+        operator_draft_origin(command, add.draft),
+        command.holds(wire::principal::PrincipalRole::Operator),
+    )?;
+    let (flow, dependency_witnesses) =
+        task_flow_for_dependencies(command, add, &snapshot, &origin)?;
+    let controlled = planning::preparation_parent(&snapshot.answer, add)?
+        .is_some_and(|parent| !planning::ordinary_parent(parent));
+    let mut placement = place_creation(
+        bus,
+        &snapshot,
+        command.actor(),
+        saved_topic,
+        task_add_statement(add, &flow[1]),
+        super::super::routing::OriginView::of(bus, &origin.provenance)?,
+        None,
+    )?;
+    if (add.draft || controlled) && saved_topic.is_none() {
+        placement.topic = wire::TaskTopic::unplaced(None);
+    }
+    Ok(AdmittedAdd {
+        placement,
+        origin,
+        snapshot,
+        flow,
+        dependency_witnesses,
+    })
+}
+
 pub(in crate::board_command) fn place_creation(
     bus: &Bus,
     snapshot: &ValidatedSnapshot,
@@ -88,7 +144,7 @@ pub(super) fn place_oops_creation(
         refusal(
             error.reason(),
             Some(error.to_string()),
-            "correct the named team policy or name an explicitly admitted topic",
+            "check the named team routing policy",
         )
     })?;
     Ok(CreationPlacement {

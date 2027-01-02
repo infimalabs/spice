@@ -38,7 +38,7 @@ pub struct TaskSetTask {
     pub title: String,
     /// One plain sentence saying who can do what once the task lands and why.
     pub pitch: String,
-    /// Exact public destination, or an unresolved relative tail.
+    /// Placement carried by older exports; fresh imports require omission.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

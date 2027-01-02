@@ -47,7 +47,6 @@ pub(super) struct Statement<'a> {
     term: &'a [String],
     phase: &'a Phase,
     tail: Option<&'a wire::TopicTail>,
-    for_approval: bool,
 }
 
 impl<'a> Statement<'a> {
@@ -65,7 +64,6 @@ impl<'a> Statement<'a> {
             term,
             phase,
             tail: None,
-            for_approval: false,
         }
     }
 
@@ -88,12 +86,6 @@ impl<'a> Statement<'a> {
         self
     }
 
-    /// Manual approval still checks scope and freshness, but not the automatic filing floor.
-    pub(super) fn for_approval(mut self) -> Self {
-        self.for_approval = true;
-        self
-    }
-
     fn prepare(&self) -> Prepared {
         topic::evidence::prepare_statement("", self.title, self.pitch, self.description, self.term)
     }
@@ -108,14 +100,14 @@ impl<'a> Statement<'a> {
 }
 
 /// Revision-bound origin of a filing.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone)]
 pub(super) struct OriginView {
     source: wire::TaskProvenance,
     revision: Option<Seq>,
 }
 
 impl OriginView {
-    /// Capture a task or steering revision so approval cannot outlive its origin.
+    /// Capture a task or steering revision so publication cannot outlive its origin.
     pub(super) fn of(
         bus: &Bus,
         provenance: &wire::TaskProvenance,
@@ -163,7 +155,6 @@ pub(super) struct Capture {
     policy: Arc<drive::PolicyCapture>,
     residency: Seq,
     generation: Option<u64>,
-    fingerprint: Digest,
     origin: Option<(wire::TaskProvenance, Option<Seq>)>,
     restricted: Result<Routed, RouteError>,
     barrier: Digest,
@@ -257,29 +248,10 @@ impl Capture {
                 bus, snapshot, &authority, &roots, &nodes, &statement,
             )?),
         };
-        let binding = serde_json::to_string(&(
-            snapshot.policy.config(),
-            snapshot.answer.residency.position,
-            creator,
-            generation,
-            (
-                statement.title,
-                statement.pitch,
-                &snapshot.answer.task_barrier,
-                statement.description,
-                statement.term,
-                statement.phase,
-                statement.tail.map(wire::TopicTail::as_str),
-            ),
-            &origin,
-            restricted.as_ref().ok().map(|routed| &routed.route),
-        ))
-        .map_err(|error| protocol_fault("task::routing-binding-invalid", error.to_string()))?;
         Ok(Self {
             policy: Arc::clone(&snapshot.policy),
             residency: snapshot.answer.residency.position,
             generation,
-            fingerprint: board::digest_of(&binding),
             origin: origin.map(|origin| (origin.source, origin.revision)),
             restricted,
             barrier: snapshot.answer.task_barrier.clone(),
@@ -288,10 +260,6 @@ impl Capture {
 
     pub(super) fn restricted(&self) -> Result<Routed, RouteError> {
         self.restricted.clone()
-    }
-
-    pub(super) fn fingerprint(&self) -> &Digest {
-        &self.fingerprint
     }
 
     pub(super) fn guard(&self, write: &mut JournalWrite) {
@@ -327,7 +295,7 @@ pub(super) fn undecided(tail: Option<&wire::TopicTail>) -> Routed {
     unavailable(
         tail,
         UNDECIDED_ROUTE,
-        "no unique admitted filing destination; choose a topic with --topic",
+        "no unique admitted filing destination; refine the statement or check the creator team's unmatched policy",
     )
 }
 

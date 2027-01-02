@@ -126,6 +126,13 @@ pub(crate) fn import(matches: &ArgMatches, ambient: &Ambient) -> Outcome<TaskSet
             );
         }
     };
+    if let Some(task) = set.tasks.iter().find(|task| task.topic.is_some()) {
+        return refuse(
+            "task::topic-managed",
+            Some(format!("task {} in {}", task.id, path.display())),
+            "remove topic fields from the task set before importing; the system routes each new task",
+        );
+    }
     let order = match set.creation_order() {
         Ok(order) => order,
         Err(error) => {
@@ -359,17 +366,11 @@ fn project(board: &BoardAnswer) -> Result<(TaskSet, usize), Outcome<TaskSetExpor
                 detail,
             )
         })?;
-        let topic = statement
-            .topic
-            .path
-            .clone()
-            .map(wire::TopicInput::from)
-            .or_else(|| statement.topic.named.clone());
         tasks.push(TaskSetTask {
             id: u32::try_from(index + 1).expect("task-set bound fits u32"),
             title: task.presentation_title().to_owned(),
             pitch: statement.pitch.clone(),
-            topic,
+            topic: None,
             description: statement.description.clone(),
             term: statement.term.clone(),
             requirements,
@@ -577,7 +578,7 @@ fn imported_add(
     Ok(TaskAdd {
         title: task.title.clone(),
         pitch: task.pitch.clone(),
-        topic: task.topic.clone(),
+        topic: None,
         description: task.description.clone(),
         term: task.term.clone(),
         requirements: task.requirements.clone(),
