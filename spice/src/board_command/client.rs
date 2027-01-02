@@ -914,22 +914,23 @@ fn client_modify(
         if flow.is_some() {
             expected.push(workflow_witness(heads));
             expected.push(completion_witness(heads));
-        }
-        let authority = if heads.workflow.body.is_draft() {
-            heads
-                .statement
-                .body
-                .preparation
-                .as_ref()
-                .map(|preparation| task_heads_by_stamp(board, &preparation.parent))
-                .transpose()?
-        } else {
-            flow.as_ref().map(|_| heads)
-        };
-        if let Some(authority) = authority
-            && let Some(claim) = authority.held_by(&board.principal)
-        {
-            expected.push(claim.witness(&authority.statement.body.born));
+            let authority = if heads.workflow.body.is_draft() {
+                heads
+                    .statement
+                    .body
+                    .preparation
+                    .as_ref()
+                    .map(|preparation| task_heads_by_stamp(board, &preparation.parent))
+                    .transpose()?
+                    .map(|parent| planning::construction_claim_task(board, parent))
+            } else {
+                Some(heads)
+            };
+            if let Some(authority) = authority
+                && let Some(claim) = authority.held_by(&board.principal)
+            {
+                expected.push(claim.witness(authority.born()));
+            }
         }
         Ok((
             CommandKind::TaskEdit,

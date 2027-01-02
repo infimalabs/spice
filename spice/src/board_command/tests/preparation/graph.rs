@@ -297,3 +297,103 @@ fn ambient_construction_keeps_incomplete_work_in_draft_without_association_depen
     }
     clean(&root, bus);
 }
+
+#[test]
+fn only_the_current_design_holder_can_prepare_work_through_another_authors_draft_plan() {
+    let (root, bus, epoch, seats) = fixture("construction-design-holder", 2);
+    let [owner, other] = seats.as_slice() else {
+        unreachable!("two seats requested");
+    };
+    let design = add_controller(&bus, epoch, "Exact Design", wire::TaskIntent::Design, None);
+    let unrelated = add_controller(&bus, epoch, "Other Design", wire::TaskIntent::Design, None);
+    let plan = add_plan_output(&bus, epoch, &design, "Another author's Draft Plan");
+    for (seat, design) in [(owner, &design), (other, &unrelated)] {
+        authorize_lane_creation(&bus, epoch, seat);
+        capture_design(&bus, epoch, seat, design);
+    }
+    let owner_actor = Actor::Lane(owner.lane);
+    let other_actor = Actor::Lane(other.lane);
+    let add = |seat: &Seat, title: &str| {
+        let actor = Actor::Lane(seat.lane);
+        let current = board(&bus, epoch, actor.clone());
+        let parent = at(&current, &plan);
+        issue(
+            &bus,
+            epoch,
+            actor,
+            CommandKind::TaskAdd,
+            vec![
+                Witness::Absence { task: stamp(title) },
+                statement_witness(parent),
+                workflow_witness(parent),
+                residency(&current, seat),
+            ],
+            &TaskAdd {
+                preparation: Some(plan.clone()),
+                origin: Some(fixture_origin()),
+                draft: true,
+                term: vec!["The work runs only after its Plan releases it.".to_owned()],
+                ..adding(title, "Prepare an independently accepted change.")
+            },
+        )
+    };
+    let title = "Prepared implementation";
+    assert_eq!(
+        refusal_reason(&add(other, title)),
+        "task::construction-authority"
+    );
+    let CommandAnswer::Task(created) = assert_committed(add(owner, title)) else {
+        panic!("preparation did not return a Draft");
+    };
+    let work = created.task;
+    let current = board(&bus, epoch, owner_actor.clone());
+    let controller_claim = held_claim_witness(at(&current, &design));
+    let edit = |actor: Actor, flow: &str| {
+        let current = board(&bus, epoch, actor.clone());
+        let row = at(&current, &work);
+        issue(
+            &bus,
+            epoch,
+            actor,
+            CommandKind::TaskEdit,
+            vec![
+                statement_witness(row),
+                workflow_witness(row),
+                completion_witness(row),
+                controller_claim.clone(),
+            ],
+            &TaskEdit {
+                flow: Some(flow.to_owned()),
+                ..only(&work)
+            },
+        )
+    };
+    let file = |actor| super::super::draft_filing::file_as(&bus, epoch, &work, actor);
+    assert_eq!(
+        refusal_reason(&edit(other_actor.clone(), "plan,todo,review")),
+        "task::flow-authority"
+    );
+    assert_eq!(refusal_reason(&file(other_actor)), "task::file-authority");
+    assert_committed(edit(owner_actor.clone(), "plan,todo,review"));
+    assert_committed(file(owner_actor.clone()));
+
+    free_active(&bus, epoch, &owner_actor, owner, &design);
+    assert_eq!(
+        refusal_reason(&add(owner, "Unclaimed implementation")),
+        "task::construction-authority"
+    );
+    assert_eq!(
+        refusal_reason(&edit(owner_actor.clone(), "todo,review")),
+        "task::flow-authority"
+    );
+    assert_eq!(refusal_reason(&file(owner_actor)), "task::file-authority");
+    let current = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+    let row = at(&current, &work);
+    assert!(row.workflow.body.is_submitted_draft());
+    assert_eq!(row.workflow.body.flow[1], wire::Phase::Plan);
+    assert_eq!(
+        row.statement.body.preparation.as_ref().unwrap().parent,
+        plan.born().unwrap()
+    );
+    clean(&root, bus);
+}

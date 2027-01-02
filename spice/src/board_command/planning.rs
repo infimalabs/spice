@@ -109,10 +109,61 @@ pub(super) fn owns_unclaimed_draft(parent: &BoardTask, actor: &Actor) -> bool {
         )
 }
 
-fn construction_authority(
+/// Claimed construction uses the immediate parent unless it is an unheld
+/// Draft Plan prepared directly under the actor's open Design.
+pub(super) fn construction_claim_task<'a>(
+    board: &'a BoardAnswer,
+    parent: &'a BoardTask,
+) -> &'a BoardTask {
+    let statement = &parent.statement.body;
+    let workflow = &parent.workflow.body;
+    if !workflow.is_draft()
+        || !workflow.status.is_pending()
+        || !declares_plan(statement.intent, &workflow.flow)
+        || parent.active_claims().next().is_some()
+    {
+        return parent;
+    }
+    let Some(preparation) = &statement.preparation else {
+        return parent;
+    };
+    board
+        .tasks
+        .iter()
+        .find(|design| {
+            design.born() == &preparation.parent
+                && wire::intent::is_open_design(design.statement.body.intent, &design.workflow.body)
+                && design.held_by(&board.principal).is_some()
+        })
+        .unwrap_or(parent)
+}
+
+pub(super) fn construction_claim_witnesses(
+    board: &BoardAnswer,
+    task: &BoardTask,
+    active: &board::Active<'_>,
+) -> Option<[Witness; 3]> {
+    let held = task.held_by(active.actor())?;
+    Some([
+        held.witness(task.born()),
+        held.lease_witness(task.born())?,
+        client::residency_witness(board, active.lane(), active.occupant()),
+    ])
+}
+
+pub(super) fn construction_lineage_witnesses(plan: &BoardTask, design: &BoardTask) -> [Witness; 3] {
+    [
+        claim_witness(plan),
+        statement_witness(design),
+        workflow_witness(design),
+    ]
+}
+
+pub(super) fn construction_authority(
     snapshot: &ValidatedSnapshot,
     command: &wire::AdmittedCommand,
     parent: &BoardTask,
+    denied: impl Fn() -> Outcome<CommandAnswer>,
 ) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
     if command.holds(wire::principal::PrincipalRole::Operator) {
         return Ok(Vec::new());
@@ -120,30 +171,26 @@ fn construction_authority(
     if owns_unclaimed_draft(parent, command.actor()) {
         return Ok(vec![claim_witness(parent)]);
     }
-    let denied = || {
-        refusal(
-            "task::construction-authority",
-            Some(parent.statement.body.handle.to_string()),
-            "construct work under your own saved Draft, hold the parent task, or act as operator",
-        )
-    };
-    let born = parent.born();
+    let authority = construction_claim_task(&snapshot.answer, parent);
     let entry = snapshot
         .entries
         .iter()
-        .find(|entry| entry.born() == born)
-        .ok_or_else(denied)?;
+        .find(|entry| entry.born() == authority.born())
+        .ok_or_else(&denied)?;
     let active =
         board::Active::admit(entry, command.actor(), current_instant()?).map_err(|_| denied())?;
     if active.epoch() != command.epoch() {
         return Err(denied());
     }
-    let held = parent.held_by(command.actor()).ok_or_else(denied)?;
-    Ok(vec![
-        held.witness(born),
-        held.lease_witness(born).ok_or_else(denied)?,
-        client::residency_witness(&snapshot.answer, active.lane(), held.claim.body.occupant),
-    ])
+    let claim =
+        construction_claim_witnesses(&snapshot.answer, authority, &active).ok_or_else(denied)?;
+    if authority.born() == parent.born() {
+        return Ok(Vec::from(claim));
+    }
+    Ok(claim
+        .into_iter()
+        .chain(construction_lineage_witnesses(parent, authority))
+        .collect())
 }
 
 fn admit_parent(parent: &BoardTask) -> Result<&BoardTask, Outcome<CommandAnswer>> {
@@ -181,7 +228,13 @@ pub(super) fn admit_preparation(
         )?;
         let ordinary = ordinary_parent(parent);
         let authority = if ordinary || parent.workflow.body.is_draft() {
-            construction_authority(snapshot, command, parent)?
+            construction_authority(snapshot, command, parent, || {
+                refusal(
+                    "task::construction-authority",
+                    Some(parent.statement.body.handle.to_string()),
+                    "hold the parent or its controlling Design, prepare your own saved Draft, or act as operator",
+                )
+            })?
         } else {
             Vec::new()
         };
