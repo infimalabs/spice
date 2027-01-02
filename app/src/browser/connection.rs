@@ -250,6 +250,7 @@ async fn pump_session(
         principal,
         mut hydrating,
     } = established;
+    let _history_socket = diagnostics::history::Socket::open();
     send_subscription(&principal, data, &mut writer).await?;
     send_refresh(&principal, &mut writer, actions, &handles.submissions).await?;
     refresh::send_task_detail_reads(&principal, &mut writer, actions, data).await?;
@@ -515,13 +516,11 @@ async fn dispatch_action(
                 .await
                 .map(Some)
         }
-        ClientAction::MessageHistory {
-            generation,
-            lane,
-            before,
-        } => send_message_history(principal, writer, *generation, *lane, *before)
-            .await
-            .map(|_| None),
+        ClientAction::MessageHistory { cursor, trace } => {
+            send_message_history(principal, writer, *cursor, *trace)
+                .await
+                .map(|_| None)
+        }
         ClientAction::LaneState { request } => {
             send_member_lane_state(principal, writer, actions, request)
                 .await
@@ -795,24 +794,24 @@ async fn send_global_settings(
 async fn send_message_history(
     principal: &Principal,
     writer: &mut SocketWriter,
-    generation: u64,
-    lane: CanonicalUuid,
-    before: Option<wire::MessageLocus>,
+    cursor: wire::MessageHistoryCursor,
+    trace: Option<std::num::NonZeroU64>,
 ) -> Result<(), String> {
+    let id = random_uuid()?;
     send_stream_request(
         writer,
         &StreamRequest::MessageHistory {
             v: WireVersion::CURRENT,
-            id: random_uuid()?,
+            id,
             epoch: principal.epoch(),
-            frontiers: vec![wire::MessageHistoryCursor {
-                generation,
-                lane,
-                before,
-            }],
+            frontiers: vec![cursor],
         },
     )
-    .await
+    .await?;
+    if let Some(trace) = trace {
+        diagnostics::history::sent(trace, id, cursor);
+    }
+    Ok(())
 }
 
 /// Steer one lane's occupant, `residency` naming the occupancy the resident

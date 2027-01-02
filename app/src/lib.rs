@@ -1,10 +1,10 @@
 //! The browser body.
 //!
 //! This crate compiles to wasm and is embedded in the appliance that serves
-//! it. It depends only on `wire`, so the socket is its complete system
-//! boundary: journal, board, lane, and trust machinery are unreachable
-//! from browser code, and a server field the app needs but wire lacks is a
-//! compile-time contract gap rather than an internal import.
+//! The socket is its complete system boundary: journal, board, lane, and
+//! trust machinery are unreachable from browser code, and a server field the
+//! app needs but wire lacks is a compile-time contract gap rather than an
+//! internal import.
 //!
 //! The inbound path is three floors. [`socket`] admits bytes against one
 //! current opening, [`runtime`] holds what was admitted, and [`pane`] decides

@@ -467,9 +467,8 @@ pub(super) fn use_target(
                             let _ = super::admit_action(
                                 &sender,
                                 super::ClientAction::MessageHistory {
-                                    generation: cursor.generation,
-                                    lane: cursor.lane,
-                                    before: cursor.before,
+                                    cursor: *cursor,
+                                    trace: None,
                                 },
                             );
                         } else if status

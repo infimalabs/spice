@@ -782,7 +782,7 @@ impl ActionMailbox {
             return Ok(());
         }
         let history = match &action {
-            ClientAction::MessageHistory { lane, before, .. } => Some((*lane, *before)),
+            ClientAction::MessageHistory { cursor, .. } => Some((cursor.lane, cursor.before)),
             _ => None,
         };
         if let Some(key) = history.filter(|key| self.history.contains(key)) {
@@ -1422,9 +1422,12 @@ mod tests {
     fn a_newer_generation_supersedes_a_queued_history_request_for_the_same_frontier() {
         let (queue, _wakes) = ActionQueue::new();
         let history = |generation| ClientAction::MessageHistory {
-            generation,
-            lane: id(50),
-            before: None,
+            cursor: wire::MessageHistoryCursor {
+                generation,
+                lane: id(50),
+                before: None,
+            },
+            trace: None,
         };
         queue
             .admit(history(1), None)
@@ -1437,12 +1440,44 @@ mod tests {
         let lease = queue.lease().expect("one history request leases");
         assert!(matches!(
             lease.action(),
-            ClientAction::MessageHistory { generation: 2, .. }
+            ClientAction::MessageHistory {
+                cursor: wire::MessageHistoryCursor { generation: 2, .. },
+                ..
+            }
         ));
         drop(lease.commit());
         assert!(
             queue.lease().is_none(),
             "the frontier sends one request at its newest generation"
         );
+    }
+
+    #[test]
+    fn a_full_history_queue_refuses_a_frontier_until_a_slot_reopens() {
+        let (queue, _wakes) = ActionQueue::new();
+        let history = |n| ClientAction::MessageHistory {
+            cursor: wire::MessageHistoryCursor {
+                generation: 1,
+                lane: id(n),
+                before: None,
+            },
+            trace: None,
+        };
+        let limit = u8::try_from(HISTORY_RECORD_LIMIT).unwrap();
+        for n in 0..limit {
+            queue.admit(history(n), None).unwrap();
+        }
+        assert!(matches!(
+            queue.admit(history(limit), None),
+            Err(ActionAdmissionError::History)
+        ));
+        let first = queue.lease().expect("the admitted head remains");
+        assert!(
+            matches!(first.action(), ClientAction::MessageHistory { cursor, .. } if cursor.lane == id(0))
+        );
+        drop(first.commit());
+        queue
+            .admit(history(limit), None)
+            .expect("refusal remains retryable");
     }
 }

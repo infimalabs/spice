@@ -2,10 +2,13 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 
 use wasm_bindgen::prelude::*;
 
 use super::APP_SOURCE_IDENTITY;
+
+pub(super) mod history;
 
 const STORAGE_KEY: &str = "spice:app-trace";
 const RETAINED_RECORDS: usize = 256;
@@ -28,6 +31,8 @@ pub(in crate::browser) struct Metadata {
     pub(in crate::browser) composing: Option<bool>,
     pub(in crate::browser) selection_start: Option<u32>,
     pub(in crate::browser) selection_end: Option<u32>,
+    pub(in crate::browser) history_page: Option<NonZeroU64>,
+    pub(in crate::browser) history_socket: Option<u64>,
 }
 
 pub(in crate::browser) struct Span {
@@ -56,12 +61,14 @@ struct OpenSpan {
 struct Retained {
     marks: Vec<String>,
     measure: Option<String>,
+    history_anchor: Option<NonZeroU64>,
 }
 
 struct Trace {
     performance: web_sys::Performance,
     next: u64,
     retained: VecDeque<Retained>,
+    history: history::History,
 }
 
 impl Trace {
@@ -75,6 +82,7 @@ impl Trace {
             performance: window.performance()?,
             next: 0,
             retained: VecDeque::with_capacity(RETAINED_RECORDS),
+            history: history::History::default(),
         })
     }
 
@@ -88,14 +96,26 @@ impl Trace {
         label
     }
 
-    fn instant(&mut self, phase: &str, metadata: Metadata) {
+    fn instant(&mut self, phase: &'static str, metadata: Metadata) {
+        self.mark(phase, metadata, None);
+    }
+
+    fn mark(
+        &mut self,
+        phase: &'static str,
+        metadata: Metadata,
+        history_anchor: Option<NonZeroU64>,
+    ) -> bool {
         let mark = self.label(phase, metadata);
-        if self.performance.mark(&mark).is_ok() {
-            self.retain(Retained {
-                marks: vec![mark],
-                measure: None,
-            });
+        if self.performance.mark(&mark).is_err() {
+            return false;
         }
+        self.retain(Retained {
+            marks: vec![mark],
+            measure: None,
+            history_anchor,
+        });
+        true
     }
 
     fn start(&mut self, phase: &str, metadata: Metadata) -> Option<OpenSpan> {
@@ -121,6 +141,7 @@ impl Trace {
         self.retain(Retained {
             marks: vec![open.start, open.end],
             measure: measured.then_some(open.measure),
+            history_anchor: None,
         });
     }
 
@@ -139,7 +160,10 @@ impl Trace {
         }
     }
 
-    fn clear_record(&self, record: Retained) {
+    fn clear_record(&mut self, record: Retained) {
+        if let Some(anchor) = record.history_anchor {
+            self.history.forget(anchor);
+        }
         for mark in record.marks {
             self.performance.clear_marks_with_mark_name(&mark);
         }
@@ -168,6 +192,8 @@ impl Metadata {
         append(label, "selection_start", self.selection_start);
         append(label, "selection_end", self.selection_end);
         append(label, "focused", self.focused.map(u8::from));
+        append(label, "page", self.history_page);
+        append(label, "socket", self.history_socket);
     }
 }
 
@@ -209,6 +235,13 @@ pub(in crate::browser) fn install() {
         clear.as_ref().unchecked_ref(),
     );
     clear.forget();
+    let history = Closure::<dyn FnMut() -> JsValue>::new(history::report);
+    let _ = js_sys::Reflect::set(
+        &control,
+        &JsValue::from_str("history"),
+        history.as_ref().unchecked_ref(),
+    );
+    history.forget();
     let _ = js_sys::Reflect::set(window.as_ref(), &JsValue::from_str(CONTROL_NAME), &control);
     instant("trace.start", Metadata::default);
 }

@@ -43,11 +43,15 @@ fn handle_stream_frame(
             .ok_or_else(|| "stream frame arrived before runtime acceptance".to_owned())?;
         stale.resolve_steering_rooms(runtime.room_projection().conversation());
         stale.resolve_invitations(runtime);
+        let history = diagnostics::history::Response::prepare(admitted.get(), runtime);
         let application = runtime.apply_stream_frame(&admitted);
         if application.board_stale() {
             stale.invalidate_configuration();
         }
         let changed = application.changed();
+        if let Some(history) = history {
+            history.finish(changed, runtime);
+        }
         if changed && let wire::StreamFrame::MessageGeneration { generation, .. } = admitted.get() {
             stale.invalidate_messages(runtime.lanes(), &generation.messages);
         }
