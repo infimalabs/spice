@@ -299,6 +299,17 @@ impl PassReceipt {
                 format!("receipt output tail exceeds {OUTPUT_TAIL_LIMIT} bytes"),
             ));
         }
+        if self
+            .diagnostics
+            .as_ref()
+            .and_then(|diagnostics| diagnostics.cargo_test_v1.as_ref())
+            .is_some_and(|timing| timing.exceeds_capture_bound())
+        {
+            return Err(EvidenceStoreError::new(
+                "gate-evidence::receipt-diagnostics-invalid",
+                "receipt test timing exceeds its executable capture bound",
+            ));
+        }
         if !self.passed {
             return Err(EvidenceStoreError::new(
                 "gate-evidence::receipt-not-passing",
@@ -1415,63 +1426,8 @@ mod invariant_tests {
             .map(|action| action.receipt().clone())
     }
 
-    #[test]
-    fn execution_diagnostics_and_producer_never_change_what_a_receipt_proves() {
-        use crate::execution_diagnostics::{
-            CargoArtifactCounts, ExecutionDiagnostics, ExecutionPhase, PhaseTiming,
-        };
+    mod diagnostics;
 
-        let action = derive_action_key(b"diagnosed action");
-        let bare = receipt(&action, b"result");
-        let diagnosed = PassReceipt::new(PassReceiptFields {
-            action_key: action.clone(),
-            action_spec: bare.action_spec().clone(),
-            input_manifest: bare.input_manifest().clone(),
-            typed_result: bare.typed_result().clone(),
-            started_at: "2026-09-04T13:00:00.000Z".parse().unwrap(),
-            finished_at: "2026-09-04T13:02:31.361Z".parse().unwrap(),
-            duration_millis: 151_361,
-            artifacts: Vec::new(),
-            producer: ProducerRecord {
-                appliance_generation: Some(Digest::compute(Domain::DistArtifact, b"appliance")),
-                target: Some("aarch64-macos".to_owned()),
-                profile: Some("release".to_owned()),
-                run: Some("00000000-0000-4000-8000-000000000001".parse().unwrap()),
-                ..ProducerRecord::default()
-            },
-            diagnostics: Some(ExecutionDiagnostics {
-                queue_millis: Some(3),
-                phases: vec![
-                    PhaseTiming {
-                        phase: ExecutionPhase::Prebuild,
-                        millis: 151_292,
-                    },
-                    PhaseTiming {
-                        phase: ExecutionPhase::Execution,
-                        millis: 30,
-                    },
-                ],
-                cargo: Some(CargoArtifactCounts {
-                    fresh: 12,
-                    rebuilt: 340,
-                }),
-                output_tail: Some("Finished `release` profile".to_owned()),
-            }),
-        })
-        .unwrap();
-
-        assert_eq!(
-            PassReceipt::decode(&diagnosed.encode().unwrap()).unwrap(),
-            diagnosed
-        );
-        assert_ne!(bare.id().unwrap(), diagnosed.id().unwrap());
-        assert_eq!(bare.action(), diagnosed.action());
-        assert_eq!(bare.input_manifest(), diagnosed.input_manifest());
-        assert_eq!(bare.typed_result(), diagnosed.typed_result());
-        for receipt in [&bare, &diagnosed] {
-            assert_eq!(reused_alone(receipt), Some(receipt.id().unwrap()));
-        }
-    }
     #[test]
     fn only_the_current_receipt_schema_is_admitted() {
         let current = receipt(&derive_action_key(b"versioned action"), b"result");

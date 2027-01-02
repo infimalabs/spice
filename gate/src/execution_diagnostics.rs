@@ -9,6 +9,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+mod cargo_test;
+pub(crate) use cargo_test::CargoTestClock;
+pub use cargo_test::{
+    CargoExecutableEnd, CargoExecutableObservation, CargoPrebuildObservation, CargoTestInterval,
+    CargoTestTiming,
+};
+
 /// Most trailing output bytes one execution retains on a passing receipt.
 pub const OUTPUT_TAIL_LIMIT: usize = 8 * 1024;
 
@@ -59,6 +66,9 @@ pub struct ExecutionDiagnostics {
     pub phases: Vec<PhaseTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cargo: Option<CargoArtifactCounts>,
+    /// Shared-build and direct executable boundaries, scoped to the producer run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_test_v1: Option<CargoTestTiming>,
     /// At most [`OUTPUT_TAIL_LIMIT`] trailing bytes of the trunk build's output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_tail: Option<String>,

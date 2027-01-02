@@ -1,7 +1,9 @@
 //! Stable proof actions for canonical Cargo typecheck and test shards.
 
 use super::*;
-use crate::execution_diagnostics::{self, ExecutionPhase};
+use crate::execution_diagnostics::{
+    self, CargoPrebuildObservation, CargoTestClock, ExecutionPhase,
+};
 
 mod input_provenance;
 mod progress;
@@ -895,10 +897,63 @@ fn pinned_rustflags(
 
 /// Shared compilation source and prebuild for every Cargo shard of one proof.
 /// Hold the native cache lease until the last test has read its executable.
-#[derive(Default)]
 pub struct CargoGatePrebuild {
     workspace: std::sync::OnceLock<Result<crate::toolchain::RustWorkspace, String>>,
     messages: std::sync::OnceLock<Result<Vec<u8>, WorkspaceTestError>>,
+    clock_origin: Instant,
+}
+
+impl Default for CargoGatePrebuild {
+    fn default() -> Self {
+        Self {
+            workspace: std::sync::OnceLock::new(),
+            messages: std::sync::OnceLock::new(),
+            clock_origin: Instant::now(),
+        }
+    }
+}
+
+impl CargoGatePrebuild {
+    fn acquire_messages(
+        &self,
+        clock: Option<CargoTestClock>,
+        initialize: impl FnOnce() -> Result<Vec<u8>, WorkspaceTestError>,
+    ) -> Result<&[u8], WorkspaceTestError> {
+        let result = if let Some(result) = self.messages.get() {
+            if let Some(clock) = clock {
+                clock.prebuild(CargoPrebuildObservation::Available {
+                    at_us: clock.offset(),
+                    ready: result.is_ok(),
+                });
+            }
+            result
+        } else {
+            let awaiting = clock.map(CargoTestClock::offset);
+            let mut owned = false;
+            let result = self.messages.get_or_init(|| {
+                owned = true;
+                let start = clock.map(CargoTestClock::offset);
+                let result = initialize();
+                if let Some((clock, start)) = clock.zip(start) {
+                    clock.prebuild(CargoPrebuildObservation::Owner {
+                        interval: clock.interval(start),
+                        ready: result.is_ok(),
+                    });
+                }
+                result
+            });
+            if !owned && let Some((clock, start)) = clock.zip(awaiting) {
+                clock.prebuild(CargoPrebuildObservation::Awaiting {
+                    interval: clock.interval(start),
+                    ready: result.is_ok(),
+                });
+            }
+            result
+        };
+        result
+            .as_deref()
+            .map_err(|error| WorkspaceTestError::new(error.detail.clone()))
+    }
 }
 
 /// Execute one planned Cargo shard with fixed proof-runner bounds.
@@ -922,36 +977,39 @@ pub fn run_cargo_gate_shard_at(
         super::reuse_environment(environment, workspace, None)?,
         &shard.appended_rustflags,
     )?;
+    let clock = (shard.kind == CargoGateShardKind::Test)
+        .then(|| CargoTestClock::observed(prebuild.clock_origin))
+        .flatten();
     let runs = if shard.kind == CargoGateShardKind::Test {
         notify(activity, CargoGateActivity::AwaitingPrebuild);
         // Only the shard that runs Cargo owns its diagnostics. Other shards
         // consume the same artifacts under their own execution deadlines.
-        let messages = prebuild
-            .messages
-            .get_or_init(|| {
-                notify(activity, CargoGateActivity::Prebuild);
-                let started = Instant::now();
-                let messages = prebuild::capture_workspace_test_prebuild(
-                    &workspace.source,
-                    &environment,
-                    cargo,
-                    &shard.argv,
-                    shard.action_id(),
-                    capture,
-                    observe_cargo(activity),
-                )?;
-                execution_diagnostics::record_phase(ExecutionPhase::Prebuild, started.elapsed());
-                execution_diagnostics::record_cargo_messages(&messages);
-                Ok(messages)
-            })
-            .as_ref()
-            .map_err(|error| WorkspaceTestError::new(error.detail.clone()))?;
+        let messages = prebuild.acquire_messages(clock, || {
+            notify(activity, CargoGateActivity::Prebuild);
+            let started = Instant::now();
+            let messages = prebuild::capture_workspace_test_prebuild(
+                &workspace.source,
+                &environment,
+                cargo,
+                &shard.argv,
+                shard.action_id(),
+                capture,
+                observe_cargo(activity),
+            )?;
+            execution_diagnostics::record_phase(ExecutionPhase::Prebuild, started.elapsed());
+            execution_diagnostics::record_cargo_messages(&messages);
+            Ok(messages)
+        })?;
         let package = shard.manifest.as_deref().ok_or_else(|| {
             WorkspaceTestError::new(format!("{} names no package manifest", shard.action_id))
         })?;
         let manifest = workspace.source.join(package);
         let package_root = root.join(Path::new(package).parent().unwrap_or(Path::new("")));
-        prebuild::package_test_executables(messages, &manifest, &shard.targets)?
+        let executables = prebuild::package_test_executables(messages, &manifest, &shard.targets)?;
+        if let Some(clock) = clock {
+            clock.available_executables(executables.len());
+        }
+        executables
             .into_iter()
             .map(|executable| {
                 (
@@ -994,7 +1052,7 @@ pub fn run_cargo_gate_shard_at(
         } else {
             observe_cargo(activity)
         };
-        run_shard_process(shard, spec, capture, observation)?;
+        run_shard_process(shard, spec, capture, observation, clock)?;
     }
     execution_diagnostics::record_phase(ExecutionPhase::Execution, execution_started.elapsed());
     notify(activity, CargoGateActivity::ExecutionFinished);
@@ -1017,15 +1075,30 @@ fn run_shard_process(
     spec: Spec,
     output: &mut impl Write,
     observation: Option<Observation>,
+    clock: Option<CargoTestClock>,
 ) -> Result<(), WorkspaceTestError> {
-    let outcome = crate::measure::spawn_observed(spec, observation)
-        .map_err(|error| {
-            WorkspaceTestError::new(format!("{} launch failed: {error}", shard.action_id))
-        })?
-        .wait()
-        .map_err(|error| {
-            WorkspaceTestError::new(format!("{} wait failed: {error}", shard.action_id))
-        })?;
+    let start = clock.map(CargoTestClock::offset);
+    let running = crate::measure::spawn_observed(spec, observation).map_err(|error| {
+        if let Some((clock, start)) = clock.zip(start) {
+            clock.executable(start, None);
+        }
+        WorkspaceTestError::new(format!("{} launch failed: {error}", shard.action_id))
+    })?;
+    let outcome = running.wait();
+    if let Some((clock, start)) = clock.zip(start) {
+        clock.executable(
+            start,
+            Some(
+                outcome
+                    .as_ref()
+                    .map(|outcome| outcome.completion())
+                    .map_err(|_| ()),
+            ),
+        );
+    }
+    let outcome = outcome.map_err(|error| {
+        WorkspaceTestError::new(format!("{} wait failed: {error}", shard.action_id))
+    })?;
     for captured in [outcome.stdout(), outcome.stderr()].into_iter().flatten() {
         output.write_all(captured.bytes()).map_err(output_error)?;
         if captured.truncated() || !captured.complete() {
