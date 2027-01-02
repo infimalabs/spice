@@ -659,6 +659,7 @@ fn prove_leased(
         || validate_source(repository, ambient, staged.anchor(), &candidate_tree),
         || staged.reject_state().map_err(ProveFailure::run),
         &output::Progress::stderr("gate prove", live),
+        live,
         &output::captures(repository.common_dir()),
     )?;
     record_arm_times(repository, &published)?;

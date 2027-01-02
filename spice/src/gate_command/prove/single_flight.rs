@@ -33,9 +33,44 @@ const PRODUCTION_TIMING: Timing = Timing {
 pub(super) fn run(
     store: &EvidenceStore,
     actions: Vec<PreparedAction>,
-    mut validate: impl FnMut() -> Result<(), ProveFailure>,
+    validate: impl FnMut() -> Result<(), ProveFailure>,
     cleanup: impl FnOnce() -> Result<(), ProveFailure>,
     progress: &Progress,
+    live: bool,
+    captures: &Captures,
+) -> Result<Vec<ProveActionReport>, ProveFailure> {
+    progress.notices(live && !actions.is_empty(), |notices| {
+        run_observed(
+            store,
+            actions,
+            validate,
+            cleanup,
+            ProofProgress { progress, notices },
+            captures,
+        )
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ProofProgress<'a> {
+    progress: &'a Progress,
+    notices: Option<&'a mpsc::SyncSender<String>>,
+}
+
+impl ProofProgress<'_> {
+    fn notice(self, text: std::fmt::Arguments<'_>) {
+        if let Some(notices) = self.notices {
+            let _ = notices.try_send(text.to_string());
+        }
+    }
+}
+
+fn run_observed(
+    store: &EvidenceStore,
+    actions: Vec<PreparedAction>,
+    mut validate: impl FnMut() -> Result<(), ProveFailure>,
+    cleanup: impl FnOnce() -> Result<(), ProveFailure>,
+    progress: ProofProgress<'_>,
     captures: &Captures,
 ) -> Result<Vec<ProveActionReport>, ProveFailure> {
     // One identity correlates this run's leases and every receipt it mints.
@@ -194,7 +229,7 @@ fn run_wave(
     run: wire::CanonicalUuid,
     budget: schedule::Budget,
     validate: &mut impl FnMut() -> Result<(), ProveFailure>,
-    progress: &Progress,
+    progress: ProofProgress<'_>,
     captures: &Captures,
 ) -> Result<Vec<ProveActionReport>, ProveFailure> {
     let mode = wave_admission(&actions, budget);
@@ -206,20 +241,37 @@ fn run_wave(
             queued: Instant::now(),
         })
         .collect();
+    let explain_hold = |work: &ExecutionWork, hold: schedule::Hold| {
+        progress.notice(format_args!("{} dispatch held: {hold}", work.step));
+    };
     let executed = schedule::execute(
         work,
         mode,
         schedule::host_load,
+        progress
+            .notices
+            .map(|_| &explain_hold as &schedule::ExplainHold<'_, ExecutionWork>),
         |work, prebuild| {
-            let claimed = claim(store, owner, &work.action.action, &work.action.action_key);
+            let claimed = claim(
+                store,
+                owner,
+                &work.action.action,
+                &work.action.action_key,
+                || {
+                    progress.notice(format_args!(
+                        "{} lease wait after dispatch: peer owns the lease",
+                        work.step
+                    ));
+                },
+            );
             match claimed {
                 Ok(Claim::Present(report)) => {
-                    progress.line(format_args!("{} reused", work.step));
+                    progress.progress.line(format_args!("{} reused", work.step));
                     ExecutionResult::Present(report)
                 }
                 Err(error) => ExecutionResult::ClaimFailed(error),
                 Ok(Claim::Lease(lease)) => {
-                    work.run_leased(lease, run, progress, captures, prebuild)
+                    work.run_leased(lease, run, progress.progress, captures, prebuild)
                 }
             }
         },
@@ -235,6 +287,15 @@ fn run_wave(
             ),
         )
     })?;
+    finish_wave(store, executed, validate, progress.progress)
+}
+
+fn finish_wave(
+    store: &EvidenceStore,
+    executed: Vec<ExecutionResult>,
+    validate: &mut impl FnMut() -> Result<(), ProveFailure>,
+    progress: &Progress,
+) -> Result<Vec<ProveActionReport>, ProveFailure> {
     let mut reports = Vec::with_capacity(executed.len());
     let mut failure = None;
     for execution in executed {
@@ -308,8 +369,9 @@ fn claim(
     owner: &str,
     action: &str,
     action_key: &gate::ActionKey,
+    on_busy: impl FnOnce(),
 ) -> Result<Claim, ProveFailure> {
-    claim_with_timing(store, owner, action, action_key, PRODUCTION_TIMING)
+    claim_with_timing(store, owner, action, action_key, PRODUCTION_TIMING, on_busy)
 }
 
 fn claim_with_timing(
@@ -318,6 +380,7 @@ fn claim_with_timing(
     action: &str,
     action_key: &gate::ActionKey,
     timing: Timing,
+    on_busy: impl FnOnce(),
 ) -> Result<Claim, ProveFailure> {
     if let Some(receipt) = store.lookup(action_key).map_err(ProveFailure::store)? {
         return present(action, action_key, receipt);
@@ -338,6 +401,7 @@ fn claim_with_timing(
         LeaseAcquisition::Busy { .. } => {}
     }
     let started = std::time::Instant::now();
+    on_busy();
     let (changes, receiver) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event| {
         let _ = changes.send(event);

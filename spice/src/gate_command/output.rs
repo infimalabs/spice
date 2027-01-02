@@ -120,6 +120,26 @@ impl Progress {
         let _ = writeln!(sink, "[{}] {text}", self.command).and_then(|()| sink.flush());
     }
 
+    /// Drain best-effort notices separately from the work making decisions.
+    pub(super) fn notices<T>(
+        &self,
+        live: bool,
+        work: impl FnOnce(Option<&mpsc::SyncSender<String>>) -> T,
+    ) -> T {
+        if !live {
+            return work(None);
+        }
+        std::thread::scope(|scope| {
+            let (lines, pending) = mpsc::sync_channel::<String>(PROGRESS_LINE_QUEUE);
+            scope.spawn(move || {
+                for line in pending {
+                    self.line(format_args!("{line}"));
+                }
+            });
+            work(Some(&lines))
+        })
+    }
+
     /// Run `work` while a heartbeat names `step` once per interval.
     ///
     /// The heartbeat thread ends before this returns, so no heartbeat follows
