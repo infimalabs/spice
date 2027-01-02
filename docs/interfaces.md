@@ -377,6 +377,14 @@ installation, and release roster through bounded journal indexes, independent
 of history length. `spice journal verify` owns whole-journal checks.
 Host probes never enter hook verdicts.
 
+`spice journal compare-writes TRACE DIGEST PAIR [--json]` compares a named
+adaptive/pin pair from an exported writer-accounting JSONL artifact. Use the
+artifact's payload digest and the rows' `matched` ID. It checks completed
+offers and durable spans before comparing counts, ordered group sizes and
+timing. A missing or incompatible run cannot establish parity. The result
+covers only the captured guarded writes, not other write paths or the live
+journal. The command reads the export, not the journal.
+
 `spice demo` uses the real renderer and an isolated seeded root, without model
 calls or caller-repository mutation. Canned turns are room posts in the seeded
 task sheet; simulated lanes never run or show agent prose in the team plane.

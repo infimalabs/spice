@@ -544,6 +544,9 @@ impl NativeInvocation<'_> {
             ["backup"] => deliver(&journal_command::backup(leaf), form),
             ["restore"] => deliver(&restore_command::restore(leaf), form),
             ["journal"] => deliver_display(&journal_command::report(leaf, contract, ambient), form),
+            ["journal", "compare-writes"] => {
+                deliver_display(&journal_command::accounting::run(leaf), form)
+            }
             ["journal", "reindex"] => deliver(&journal_command::reindex(), form),
             ["journal", "verify"] => deliver(&journal_command::verify(contract, ambient), form),
             ["thread"] => deliver_display(&journal_command::thread(leaf, contract, ambient), form),

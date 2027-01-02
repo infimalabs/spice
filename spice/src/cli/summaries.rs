@@ -141,6 +141,10 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     ("journal", "Inspect, verify, or reindex the event journal"),
     (
+        "journal compare-writes",
+        "Compare guarded writer counts and timing from an exact retained capture",
+    ),
+    (
         "journal reindex",
         "Rebuild the derived thread and room-authority indexes",
     ),

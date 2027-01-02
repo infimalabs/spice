@@ -353,6 +353,7 @@ fn repository_landed(path: &[&str]) -> bool {
             | ["backup"]
             | ["restore"]
             | ["journal"]
+            | ["journal", "compare-writes"]
             | ["journal", "reindex"]
             | ["journal", "verify"]
             | ["thread"]
