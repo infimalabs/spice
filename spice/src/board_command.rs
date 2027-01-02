@@ -117,7 +117,7 @@ pub(crate) use term::{
     substantive_term,
 };
 mod research;
-pub(crate) use research::{design_coverage, design_research};
+pub(crate) use research::{design_claim_guidance, design_coverage, design_research};
 mod client;
 pub(super) use client::*;
 mod client_sweep;

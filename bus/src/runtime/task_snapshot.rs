@@ -1373,6 +1373,15 @@ impl TaskFacts {
             .facts(&statement.born, &statement.term)
     }
 
+    /// Last settled work released by this Design.
+    #[must_use]
+    pub fn last_settled_design_work(
+        &self,
+        design: &journal::crossing::TaskStamp,
+    ) -> Option<&journal::crossing::TaskStamp> {
+        self.indexes.design_cycles.last_settled_work(design)
+    }
+
     /// Exact statement and outputs submitted by this Design's undecided pass.
     #[must_use]
     pub fn design_proposal(

@@ -87,8 +87,9 @@ pub(in crate::board_command) fn read_next_work_with_resources(
     let match_score = |entry: &Entry| matcher.as_ref().map_or(0.0, |matcher| matcher.score(entry));
     let state = if let Some(index) = held {
         let (heads, entry) = (frontier_heads[index], &entries[index]);
+        let guidance = design_claim_guidance(heads, observed.facts(), &design_children);
         NextWorkState::Active {
-            task: next_task(heads, &principal, entry, owners, Some(&design_children)),
+            task: next_task(heads, &principal, entry, owners, guidance),
         }
     } else if let Some(decision) = decision {
         decision
@@ -382,23 +383,11 @@ fn next_task(
     principal: &wire::Actor,
     entry: &Entry,
     owners: &board::OwnershipSnapshot,
-    design_children: Option<&term::DesignChildren<'_>>,
+    design_research: Option<String>,
 ) -> NextWorkTask {
     let mut statement = positioned(heads.statement());
     withhold_taste_findings(principal, &mut statement.body.taste);
     let ownership = owners.owners(entry);
-    let design_research = design_children.and_then(|children| {
-        let statement = heads.statement().body();
-        if !term::termless_design(statement.intent, &statement.term) {
-            return None;
-        }
-        design_research(
-            statement,
-            entry.workflow(),
-            None,
-            children.get(entry.born()).copied(),
-        )
-    });
     NextWorkTask {
         ownership: Some(wire::intent::TaskOwnership {
             teams: ownership.teams.clone(),

@@ -10,7 +10,7 @@
 //! detached occupant driver deduplicates repeated resident observations by
 //! their authority identities.
 
-use crate::board_command::{DesignChildren, design_children, design_research};
+use crate::board_command::{DesignChildren, design_children, design_claim_guidance};
 use journal::TaskHeads;
 
 use super::*;
@@ -182,12 +182,7 @@ fn assignment_notices(
                     task: statement.handle(heads.workflow().body().phase).to_string(),
                     claim: claim.claimed.get(),
                     phase: heads.workflow().body().phase,
-                    design_research: design_research(
-                        statement,
-                        heads.workflow().body(),
-                        snapshot.facts().design_items(&statement.born),
-                        children.get(&statement.born).copied(),
-                    ),
+                    design_research: design_claim_guidance(heads, snapshot.facts(), children),
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
                         &statement.born,
@@ -542,12 +537,7 @@ fn task_notices(
                     editor: envelope.actor.to_string(),
                     position: advance.position.get(),
                     taste,
-                    design_research: design_research(
-                        statement,
-                        heads.workflow().body(),
-                        facts.design_items(&statement.born),
-                        children.get(&statement.born).copied(),
-                    ),
+                    design_research: design_claim_guidance(heads, facts, children),
                     completion_contract: crate::board_command::completion_contract(
                         &statement.term,
                         &statement.born,
