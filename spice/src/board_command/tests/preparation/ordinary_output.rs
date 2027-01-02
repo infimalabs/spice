@@ -100,6 +100,43 @@ fn a_retained_offer_of_execution_or_descendants_can_return_but_cannot_resolve() 
         assert!(at(&after, &design).design_cycle.pass.is_none());
         assert_eq!(at(&after, &output).workflow, at(&before, &output).workflow);
         assert_eq!(at(&after, &output).workflow.body.phase, wire::Phase::Draft);
+        let seat = &seats[0];
+        let lane = Actor::Lane(seat.lane);
+        let current = capture_for(&bus, epoch, seat, &design)
+            .statement
+            .unwrap()
+            .design_research
+            .unwrap();
+        let preview = current.lines().next().unwrap();
+        let output_handle = &at(&after, &output).statement.body.handle;
+        let Some(NextWorkState::Active { task }) = next_board(&bus, epoch, lane.clone()).next
+        else {
+            panic!("the lane holds the Design");
+        };
+        assert_eq!(task.design_research.as_deref(), Some(current.as_ref()));
+        if direct {
+            let (_, repair) = preview.split_once("; needs repair: ").expect(preview);
+            assert!(preview.starts_with("Design offer blocked; eligible: none;"));
+            assert!(repair.contains(output_handle.as_str()), "{preview}");
+            assert_eq!(
+                refusal_reason(&end_pass(&bus, epoch, seat, &design)),
+                "preparation::invalid-child"
+            );
+            super::pass::withdraw(&bus, epoch, &output);
+            let Some(NextWorkState::Active { task }) = next_board(&bus, epoch, lane.clone()).next
+            else {
+                panic!("the same lane still holds the Design");
+            };
+            let guidance = task.design_research.unwrap();
+            assert_eq!(guidance.lines().next().unwrap(), "Design offer: none.");
+            post_observation(&bus, epoch, lane, &design, "No new output is needed.");
+        } else {
+            let parent_handle = &at(&after, &parent).statement.body.handle;
+            assert!(preview.contains(parent_handle.as_str()), "{preview}");
+            assert!(!preview.contains(output_handle.as_str()), "{preview}");
+            assert!(!preview.contains("blocked"), "{preview}");
+        }
+        assert_committed(end_pass(&bus, epoch, seat, &design));
         clean(&root, bus);
     }
 }

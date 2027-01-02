@@ -93,32 +93,42 @@ pub(super) fn candidate_acceptance(
     }
 }
 
-/// A pending direct Plan or Design, including one saved but not filed.
-pub(super) fn pending_design_draft<R: TermRow>(row: &R) -> Option<&wire::TaskPreparation> {
-    let preparation = row.preparation()?;
-    let workflow = row.workflow();
-    (workflow.is_draft()
-        && workflow.status.is_pending()
-        && wire::head::is_direct_design_output(
-            &preparation.parent,
-            Some(preparation),
-            row.intent(),
-            &workflow.flow,
-        ))
-    .then_some(preparation)
+/// How a pending direct Draft participates in its Design's offer preview.
+pub(super) enum DesignDraft {
+    Saved,
+    InvalidKind,
+    Filed(CandidateAcceptance),
 }
 
-/// `None` means saved rather than filed, except for retained implicit filings.
-pub(super) fn filed_acceptance(
+pub(super) fn direct_design_draft(
     row: &impl TermRow,
-    preparation: &wire::TaskPreparation,
-) -> Option<CandidateAcceptance> {
-    (!preparation.is_parked(row.workflow())).then(|| candidate_acceptance(preparation, row.term()))
+) -> Option<(&wire::TaskPreparation, DesignDraft)> {
+    let preparation = row.preparation()?;
+    let workflow = row.workflow();
+    if !workflow.is_draft() || !workflow.status.is_pending() {
+        return None;
+    }
+    let admitted = wire::head::is_direct_design_output(
+        &preparation.parent,
+        Some(preparation),
+        row.intent(),
+        &workflow.flow,
+    );
+    let draft = if preparation.is_parked(workflow) {
+        admitted.then_some(DesignDraft::Saved)?
+    } else if admitted {
+        DesignDraft::Filed(candidate_acceptance(preparation, row.term()))
+    } else {
+        DesignDraft::InvalidKind
+    };
+    Some((preparation, draft))
 }
 
 fn design_candidate(row: &impl TermRow) -> Option<(&wire::TaskPreparation, CandidateAcceptance)> {
-    let preparation = pending_design_draft(row)?;
-    Some((preparation, filed_acceptance(row, preparation)?))
+    let (preparation, DesignDraft::Filed(acceptance)) = direct_design_draft(row)? else {
+        return None;
+    };
+    Some((preparation, acceptance))
 }
 
 #[derive(Clone, Copy)]
@@ -211,14 +221,30 @@ pub(crate) fn design_child_for<'a>(
 pub(crate) fn design_children(snapshot: &bus::TaskSnapshot) -> DesignChildren<'_> {
     let mut children = DesignChildren::default();
     for heads in snapshot.allocation_frontier() {
-        let Some(preparation) = pending_design_draft(heads) else {
+        let Some((preparation, draft)) = direct_design_draft(heads) else {
             continue;
         };
+        if matches!(draft, DesignDraft::InvalidKind)
+            && !snapshot
+                .task_heads(&preparation.parent)
+                .is_some_and(|parent| {
+                    wire::intent::is_open_design(
+                        parent.statement().body().intent,
+                        parent.workflow().body(),
+                    )
+                })
+        {
+            continue;
+        }
         let parent = children.0.entry(&preparation.parent).or_default();
-        let filed = filed_acceptance(heads, preparation);
-        parent.preview.record(heads.statement().body(), filed);
-        if let Some(child) =
-            filed.and_then(|filed| DesignChild::for_filed(heads, preparation, filed))
+        let child = match draft {
+            DesignDraft::Filed(acceptance) => {
+                DesignChild::for_filed(heads, preparation, acceptance)
+            }
+            _ => None,
+        };
+        parent.preview.record(heads.statement().body(), draft);
+        if let Some(child) = child
             && parent
                 .acceptance
                 .is_none_or(|current| child.blocks() && !current.blocks())
