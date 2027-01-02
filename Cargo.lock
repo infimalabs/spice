@@ -96,6 +96,7 @@ dependencies = [
  "gloo-timers 0.3.0",
  "isolang",
  "js-sys",
+ "kens",
  "pulldown-cmark",
  "serde",
  "serde_json",

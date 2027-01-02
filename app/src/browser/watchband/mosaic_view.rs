@@ -364,6 +364,7 @@ fn use_layout_properties(
     width: i32,
     keys: Vec<String>,
     plane: Option<crate::mosaic_plane::PersistentLanePlane<String>>,
+    trace_plane: u64,
 ) {
     use_effect_with((host, width, keys, plane), move |(host, width, _, _)| {
         if *width < MIN_MEASURABLE_WIDTH_PX {
@@ -384,6 +385,7 @@ fn use_layout_properties(
                 .expect("a Mosaic card is an HTML element");
             copy_layout_properties(&card, &CARD_LAYOUT_PROPERTIES);
         }
+        crate::browser::diagnostics::history::placed(trace_plane, &host);
     });
 }
 
@@ -627,7 +629,7 @@ pub(in crate::browser) fn mosaic_plane(properties: &MosaicPlaneProps) -> Html {
         } else {
             &properties.history_targets
         };
-    use_history_paging(
+    let trace_plane = use_history_paging(
         host.clone(),
         &cards,
         paging_targets,
@@ -643,6 +645,7 @@ pub(in crate::browser) fn mosaic_plane(properties: &MosaicPlaneProps) -> Html {
         measurement_width,
         card_keys,
         rendered_plane.clone(),
+        trace_plane,
     );
     let committed_spans = committed_spans(rendered_plane.as_ref());
     let measurements = use_state_eq(|| Rc::new(Vec::<ActivityMeasurement>::new()));

@@ -1,8 +1,10 @@
 //! Member-local progressive history requests for one merged Mosaic plane.
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU64;
 
 use super::*;
+use crate::browser::diagnostics;
 
 #[derive(Clone)]
 pub(in crate::browser) struct HistorySender(SenderHandle);
@@ -12,15 +14,8 @@ impl HistorySender {
         Self(sender)
     }
 
-    fn request(&self, cursor: wire::MessageHistoryCursor) -> bool {
-        admit_action(
-            &self.0,
-            ClientAction::MessageHistory {
-                generation: cursor.generation,
-                lane: cursor.lane,
-                before: cursor.before,
-            },
-        )
+    fn request(&self, cursor: wire::MessageHistoryCursor, trace: Option<NonZeroU64>) -> bool {
+        admit_action(&self.0, ClientAction::MessageHistory { cursor, trace })
     }
 }
 
@@ -141,6 +136,7 @@ fn frontier_is_near(observed: &web_sys::Element, viewport: &web_sys::DomRect, ke
 
 /// One registration's view of the plane and its member frontiers.
 struct HistoryPager {
+    trace_plane: u64,
     observed: web_sys::Element,
     targets: Vec<HistoryTarget>,
     requested: Rc<RefCell<HashMap<HistoryRequestKey, u64>>>,
@@ -193,12 +189,25 @@ impl HistoryPager {
                 orphaned,
                 frontier_near,
             ) {
+                if fresh_demand
+                    && self.trace_plane != 0
+                    && let Some(id) = NonZeroU64::new(diagnostics::instance())
+                {
+                    diagnostics::history::demand(self.trace_plane, target.cursor, false, false, id);
+                }
                 continue;
             }
             self.requested
                 .borrow_mut()
                 .insert(target.request_key, target.completion);
-            if self.request.request(target.cursor) {
+            let trace = (self.trace_plane != 0)
+                .then(diagnostics::instance)
+                .and_then(NonZeroU64::new);
+            let admitted = self.request.request(target.cursor, trace);
+            if let Some(id) = trace {
+                diagnostics::history::demand(self.trace_plane, target.cursor, true, admitted, id);
+            }
+            if admitted {
                 *self.last_admitted.borrow_mut() = Some(target.cursor.lane);
                 self.orphaned.borrow_mut().remove(&target.cursor.lane);
             } else {
@@ -216,7 +225,11 @@ pub(super) fn use_history_paging(
     revision: u64,
     commits: u64,
     request: HistorySender,
-) {
+) -> u64 {
+    let trace_plane = *use_state(diagnostics::instance);
+    use_effect_with(trace_plane, |&plane| {
+        move || diagnostics::history::retire_plane(plane)
+    });
     let targets = history_targets(cards, targets, revision);
     let requested = use_mut_ref(HashMap::<HistoryRequestKey, u64>::new);
     let orphaned = use_mut_ref(HashSet::<CanonicalUuid>::new);
@@ -238,6 +251,7 @@ pub(super) fn use_history_paging(
                 .borrow_mut()
                 .retain(|key, _| current.contains(key));
             let pager = HistoryPager {
+                trace_plane,
                 observed: element.clone(),
                 targets: targets.clone(),
                 requested: requested.clone(),
@@ -288,4 +302,5 @@ pub(super) fn use_history_paging(
             inspect(false);
         }
     });
+    trace_plane
 }

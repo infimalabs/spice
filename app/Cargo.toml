@@ -14,6 +14,7 @@ pulldown-cmark = { version = "0.13.4", default-features = false, features = ["ht
 isolang = "2.4.0"
 serde = "1.0.229"
 thiserror = "2.0.19"
+kens = { path = "../kens" }
 wire = { path = "../wire" }
 
 # Browser crates are Wasm dependencies. `rust_analyzer` also admits them when

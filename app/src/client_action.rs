@@ -321,9 +321,8 @@ pub(crate) enum ClientAction {
         expected: Vec<wire::Witness>,
     },
     MessageHistory {
-        generation: u64,
-        lane: CanonicalUuid,
-        before: Option<wire::MessageLocus>,
+        cursor: wire::MessageHistoryCursor,
+        trace: Option<std::num::NonZeroU64>,
     },
     RenewLane {
         topology_revision: u64,
