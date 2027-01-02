@@ -43,10 +43,15 @@ from `spice gate prove --json`. The report covers only the supplied IDs, even
 when every one is readable. `--run` distinguishes receipts produced in that
 run from historical receipts, including reused results; it does not make
 those receipts observations of the named run. Recorded zero differs from
-missing timing; unlisted phases were not observed in that receipt. Phase
-durations do not establish executable overlap; without compatible intervals
-the report shows unknown. This read opens no proof or publication path and
-never copies the raw capture into its output.
+missing timing; unlisted phases were not observed in that receipt. Cargo
+test timing also reports the shared-build role and recorded launcher
+coverage for each receipt. With `--run`, `executable_overlap_us` measures
+time covered by at least two distinct requested actions' launcher calls if
+all requested receipts supply complete, consistent intervals from that run.
+Repeated IDs count once. Different-run, missing or incomplete observations,
+and duration-only receipts leave overlap unknown. This is neither CPU time
+nor evidence about unrequested actions. The read opens no proof or
+publication path and never copies the raw capture into its output.
 
 A packaged toolchain arm's action specification carries the commands its
 declaration states, so changing what an arm runs changes its key. The app arm
