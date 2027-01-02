@@ -286,36 +286,13 @@ fn file_candidate(
                 detail,
             ));
         }
-        let author = planning::owns_unclaimed_draft(parent, command.actor());
-        if author {
-            expected.push(claim_witness(parent));
-        } else if !command.holds(wire::principal::PrincipalRole::Operator) {
-            let parent_entry = snapshot
-                .entries
-                .iter()
-                .find(|row| row.born() == &preparation.parent)
-                .expect("validated parent row has an entry");
-            let denied = || {
-                refusal(
-                    "task::file-authority",
-                    Some(parent.statement.body.handle.to_string()),
-                    "hold the current parent claim or file as operator",
-                )
-            };
-            let active = board::Active::admit(parent_entry, command.actor(), current_instant()?)
-                .map_err(|_| denied())?;
-            let held = parent.held_by(command.actor()).ok_or_else(denied)?;
-            if active.epoch() != command.epoch() {
-                return Err(denied());
-            }
-            expected.push(held.witness(&preparation.parent));
-            expected.push(held.lease_witness(&preparation.parent).ok_or_else(denied)?);
-            expected.push(client::residency_witness(
-                &snapshot.answer,
-                active.lane(),
-                held.claim.body.occupant,
-            ));
-        }
+        expected.extend(planning::construction_authority(snapshot, command, parent, || {
+            refusal(
+                "task::file-authority",
+                Some(parent.statement.body.handle.to_string()),
+                "hold the parent or its controlling Design, prepare your own saved Draft, or file as operator",
+            )
+        })?);
         if !preparation.is_parked(entry.workflow()) {
             expected.extend_from_slice(command.expected());
             check_witnesses(bus, expected)?;

@@ -214,9 +214,11 @@ fn prepare_correction(
         review_taste(repository, snapshot, command, &mut statement)?;
     }
     let at = current_instant()?;
-    if flow.is_some() {
-        admit_edit_authority(snapshot, entry, command, at)?;
-    }
+    let authority = if flow.is_some() {
+        admit_edit_authority(snapshot, entry, command, at)?
+    } else {
+        Vec::new()
+    };
     let environment =
         observe_requirement_environment(bus, edit, &statement, snapshot.answer.environment())?;
     let requirement_change = requirements::prepare(
@@ -291,6 +293,7 @@ fn prepare_correction(
         status,
         at,
         requirement_change,
+        authority,
         route,
     };
     Ok((statement, publication))
@@ -462,33 +465,35 @@ fn admit_edit_authority(
     entry: &Entry,
     command: &wire::AdmittedCommand,
     at: Instant,
-) -> Result<(), Outcome<CommandAnswer>> {
+) -> Result<Vec<Witness>, Outcome<CommandAnswer>> {
     if command.holds(wire::principal::PrincipalRole::Operator) {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let authority = if entry.is_draft() {
+    let parent = if entry.is_draft() {
         let Some(preparation) = &entry.statement().preparation else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        snapshot
+        Some(planning::visible_task(snapshot, &preparation.parent)?)
+    } else {
+        None
+    };
+    let delegated =
+        parent.map(|parent| planning::construction_claim_task(&snapshot.answer, parent));
+    let authority = match delegated {
+        Some(heads) => snapshot
             .entries
             .iter()
-            .find(|candidate| candidate.born() == &preparation.parent)
+            .find(|candidate| candidate.born() == heads.born())
             .ok_or_else(|| {
-                refusal(
-                    "task::preparation-parent-absent",
-                    Some(preparation.parent.to_string()),
-                    "read the controlled Draft with its immediate Plan or Design",
-                )
-            })?
-    } else {
-        entry
+                protocol_fault("task::snapshot-incoherent", "missing route authority")
+            })?,
+        None => entry,
     };
     let active = board::Active::admit(authority, command.actor(), at).map_err(|error| {
         refusal(
             "task::flow-authority",
             Some(error.to_string()),
-            "edit an active route only as its exact current holder, or edit a controlled Draft while holding its immediate preparation parent",
+            "hold the task to edit its active route, or hold the parent or controlling Design to edit a controlled Draft’s route",
         )
     })?;
     if active.epoch() != command.epoch() {
@@ -515,7 +520,21 @@ fn admit_edit_authority(
             "read the current holder claim and retry the route edit",
         ));
     }
-    Ok(())
+    let (Some(parent), Some(design)) = (parent, delegated) else {
+        return Ok(Vec::new());
+    };
+    if parent.born() == design.born() {
+        return Ok(Vec::new());
+    }
+    let [_, lease, residency] =
+        planning::construction_claim_witnesses(&snapshot.answer, design, &active).ok_or_else(
+            || protocol_fault("task::snapshot-incoherent", "missing route claim witnesses"),
+        )?;
+    Ok([lease, residency]
+        .into_iter()
+        .chain(planning::construction_lineage_witnesses(parent, design))
+        .chain([statement_witness(parent), workflow_witness(parent)])
+        .collect())
 }
 
 fn declared_priority(priority: &str) -> Result<wire::TaskPriority, Outcome<CommandAnswer>> {
@@ -536,6 +555,7 @@ struct CorrectionPublication {
     status: String,
     at: Instant,
     requirement_change: requirements::Change,
+    authority: Vec<Witness>,
     /// The replacement route and any staffing head it changes.
     route: Option<RoutePublication>,
 }
@@ -544,6 +564,15 @@ struct RoutePublication {
     workflow: wire::WorkflowHead,
     completion: Option<wire::CompletionHead>,
     change: body::TaskFlowEdit,
+}
+
+impl RoutePublication {
+    fn append(self, write: &mut JournalWrite, task: &wire::TaskStamp, edited: PendingFact) {
+        write.workflow_head(task.clone(), edited, move |_| self.workflow);
+        if let Some(completion) = self.completion {
+            write.completion_head(task.clone(), edited, move |_| completion);
+        }
+    }
 }
 
 fn publish_correction(
@@ -562,6 +591,7 @@ fn publish_correction(
         at,
         requirement_change,
         route,
+        authority,
     } = publication;
     let revision = u32::try_from(statement.revision.get())
         .unwrap_or(u32::MAX)
@@ -571,7 +601,15 @@ fn publish_correction(
         Err(outcome) => return outcome,
     };
     let mut write = JournalWrite::new(command.actor().clone(), origin, at, Producer::CommandDoor);
-    guard(&mut write, command.expected().to_vec());
+    guard(
+        &mut write,
+        command
+            .expected()
+            .iter()
+            .cloned()
+            .chain(authority)
+            .collect(),
+    );
     snapshot.guard_ownership(&mut write);
     if edit.intent.is_some() || route.is_some() {
         guard_task_projection(&mut write, snapshot.answer.task_barrier.clone());
@@ -600,15 +638,7 @@ fn publish_correction(
         return outcome;
     }
     if let Some(route) = route {
-        let RoutePublication {
-            workflow,
-            completion,
-            ..
-        } = route;
-        write.workflow_head(statement.born.clone(), edited, move |_| workflow);
-        if let Some(completion) = completion {
-            write.completion_head(statement.born.clone(), edited, move |_| completion);
-        }
+        route.append(&mut write, &statement.born, edited);
     }
     let phase = snapshot
         .entries
