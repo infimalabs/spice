@@ -36,6 +36,7 @@ mod artifact;
 pub use artifact::{ArtifactEdit, ArtifactEditAnswer, TaskArtifactEdit};
 mod board;
 mod jobs;
+mod replay;
 pub use board::{
     BoardActorRoute, BoardAnswer, BoardClaim, BoardGraph, BoardHandout, BoardRead, BoardStatement,
     BoardTask, BoardedElsewhere, CompletionWait, DesignRequest, DesignRequestAsk, DesignStanding,
@@ -56,6 +57,10 @@ pub use board::{
 pub use jobs::{
     KeptJob, LaneJobAnswer, LaneJobCatalog, LaneJobPhase, LaneJobRef, LaneJobScope, LaneJobsAnswer,
     LaneJobsRead,
+};
+pub use replay::{
+    ReplayAdjustment, ReplayDiagnosticsAnswer, ReplayDiagnosticsRead, ReplayPageReason,
+    ReplayPageSnapshot, ReplayPageSpan, ReplayReading, ReplayStatus,
 };
 mod simple_answers;
 pub use simple_answers::{RecognitionAnswer, TasteAnswer};

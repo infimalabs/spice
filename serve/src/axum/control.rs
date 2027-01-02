@@ -80,6 +80,7 @@ pub(super) const fn class(kind: CommandKind) -> Class {
         | CommandKind::QuoteRead
         | CommandKind::ConsentRead
         | CommandKind::ConsentPolicy
+        | CommandKind::ReplayDiagnosticsRead
         | CommandKind::ConsentDecide
         | CommandKind::TrustPend
         | CommandKind::TrustGrant

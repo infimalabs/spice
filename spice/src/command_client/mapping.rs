@@ -13,6 +13,13 @@ impl MappedCommand {
             SelectedCommand::Down => Self::down(contract),
             SelectedCommand::ConsentRead => Self::consent_read(contract),
             SelectedCommand::ConsentPolicy => Self::consent_policy(contract),
+            SelectedCommand::ReplayDiagnosticsRead => Self::new(
+                contract,
+                &["journal", "replay"],
+                CommandKind::ReplayDiagnosticsRead,
+                Vec::new(),
+                &wire::intent::ReplayDiagnosticsRead {},
+            ),
             SelectedCommand::ConsentDecide {
                 request,
                 answer,

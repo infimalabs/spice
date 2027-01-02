@@ -25,17 +25,17 @@ use super::{
     GlobalSettingsSet, InboxAnswer, LaneAnswer, LaneChangeAnswer, LaneEffortRetune, LaneFastRetune,
     LaneJobAnswer, LaneJobRef, LaneJobsAnswer, LaneJobsRead, LaneRead, LaneRecall, LaneRenewal,
     LaneRenewalAnswer, LaneRetune, LaneSeat, LaneState, LineArm, LineArmAnswer, QuoteRead,
-    RackAnswer, RackRead, RecallAnswer, RecognitionAnswer, Recognize, RoomContribute,
-    RoomContributeAnswer, RoomContributionRead, RoomContributionReadAnswer, RoomConversationText,
-    RoomConversationTextAnswer, RoomLeave, RoomLeaveAnswer, RoomScore, RoomScoreAnswer,
-    StateAnswer, SteerInbox, SteerLineAnswer, SteerLineControl, SteerSend, TaskAdd, TaskAnswer,
-    TaskClose, TaskConclude, TaskDefer, TaskDelete, TaskDepends, TaskDetail, TaskDetailAnswer,
-    TaskDone, TaskEdit, TaskFile, TaskInvite, TaskInviteAnswer, TaskJoin, TaskListAnswer,
-    TaskMedia, TaskNote, TaskOopsAdd, TaskPlace, TaskPlaceAnswer, TaskRef, TaskRelations,
-    TaskRelationsAnswer, TaskReview, TaskShowAnswer, TaskSweep, TaskTarget, TaskTimeline,
-    TaskTimelineAnswer, TaskWake, TasteAnswer, TeamArrange, TeamConfigure, TextAnswer, TrustAnswer,
-    TrustRef, TrustReportAnswer, TrustReportRead, TrustShowAnswer, UpChange, VendorCatalog,
-    VendorCatalogAnswer,
+    RackAnswer, RackRead, RecallAnswer, RecognitionAnswer, Recognize, ReplayDiagnosticsAnswer,
+    ReplayDiagnosticsRead, RoomContribute, RoomContributeAnswer, RoomContributionRead,
+    RoomContributionReadAnswer, RoomConversationText, RoomConversationTextAnswer, RoomLeave,
+    RoomLeaveAnswer, RoomScore, RoomScoreAnswer, StateAnswer, SteerInbox, SteerLineAnswer,
+    SteerLineControl, SteerSend, TaskAdd, TaskAnswer, TaskClose, TaskConclude, TaskDefer,
+    TaskDelete, TaskDepends, TaskDetail, TaskDetailAnswer, TaskDone, TaskEdit, TaskFile,
+    TaskInvite, TaskInviteAnswer, TaskJoin, TaskListAnswer, TaskMedia, TaskNote, TaskOopsAdd,
+    TaskPlace, TaskPlaceAnswer, TaskRef, TaskRelations, TaskRelationsAnswer, TaskReview,
+    TaskShowAnswer, TaskSweep, TaskTarget, TaskTimeline, TaskTimelineAnswer, TaskWake, TasteAnswer,
+    TeamArrange, TeamConfigure, TextAnswer, TrustAnswer, TrustRef, TrustReportAnswer,
+    TrustReportRead, TrustShowAnswer, UpChange, VendorCatalog, VendorCatalogAnswer,
 };
 
 /// Which intent DTO a command kind's body decodes into.
@@ -149,6 +149,8 @@ pub enum BodyShape {
     ConsentRead,
     /// [`ConsentPolicy`]
     ConsentPolicy,
+    /// [`ReplayDiagnosticsRead`]
+    ReplayDiagnosticsRead,
     /// [`TrustReportRead`]
     TrustReportRead,
     /// [`TrustRef`]
@@ -250,6 +252,8 @@ pub enum AnswerShape {
     ConsentQueue,
     /// [`ConsentPolicyAnswer`]
     ConsentPolicy,
+    /// [`ReplayDiagnosticsAnswer`]
+    ReplayDiagnostics,
     /// [`RackAnswer`]
     Rack,
     /// [`GlobalSettingsAnswer`]
@@ -348,6 +352,8 @@ pub enum CommandAnswer {
     ConsentQueue(ConsentQueueAnswer),
     /// [`AnswerShape::ConsentPolicy`]
     ConsentPolicy(ConsentPolicyAnswer),
+    /// [`AnswerShape::ReplayDiagnostics`]
+    ReplayDiagnostics(Box<ReplayDiagnosticsAnswer>),
     /// [`AnswerShape::Rack`]
     Rack(Box<RackAnswer>),
     /// [`AnswerShape::GlobalSettings`]
@@ -421,6 +427,7 @@ impl CommandAnswer {
             Self::LineArm(_) => AnswerShape::LineArm,
             Self::ConsentQueue(_) => AnswerShape::ConsentQueue,
             Self::ConsentPolicy(_) => AnswerShape::ConsentPolicy,
+            Self::ReplayDiagnostics(_) => AnswerShape::ReplayDiagnostics,
             Self::Rack(_) => AnswerShape::Rack,
             Self::GlobalSettings(_) => AnswerShape::GlobalSettings,
             Self::VendorCatalog(_) => AnswerShape::VendorCatalog,
@@ -570,6 +577,7 @@ impl CommandKind {
             | Self::ConsentRead
             | Self::ConsentPolicy
             | Self::ConsentDecide
+            | Self::ReplayDiagnosticsRead
             | Self::TrustPend
             | Self::TrustGrant
             | Self::TrustRevoke
@@ -702,6 +710,9 @@ impl CommandKind {
             Self::ConsentDecide => Binding::of(B::ConsentDecide, A::Consent),
             Self::ConsentRead => Binding::of(B::ConsentRead, A::ConsentQueue),
             Self::ConsentPolicy => Binding::of(B::ConsentPolicy, A::ConsentPolicy),
+            Self::ReplayDiagnosticsRead => {
+                Binding::of(B::ReplayDiagnosticsRead, A::ReplayDiagnostics)
+            }
             Self::TrustPend | Self::TrustGrant | Self::TrustRevoke => {
                 Binding::of(B::TrustRef, A::Trust)
             }
@@ -772,6 +783,8 @@ pub enum Intent {
     RackRead(RackRead),
     /// [`BodyShape::GlobalSettingsRead`]
     GlobalSettingsRead(GlobalSettingsRead),
+    /// [`BodyShape::ReplayDiagnosticsRead`]
+    ReplayDiagnosticsRead(ReplayDiagnosticsRead),
     /// [`BodyShape::GlobalSettingsSet`]
     GlobalSettingsSet(GlobalSettingsSet),
     /// [`BodyShape::VendorCatalog`]
@@ -951,6 +964,7 @@ impl Intent {
             | Self::ConsentDecide(_)
             | Self::ConsentRead(_)
             | Self::ConsentPolicy(_)
+            | Self::ReplayDiagnosticsRead(_)
             | Self::TrustReportRead(_)
             | Self::TrustRef(_)
             | Self::LaneRead(_)
@@ -1048,6 +1062,7 @@ impl Intent {
             Self::ConsentDecide(_) => BodyShape::ConsentDecide,
             Self::ConsentRead(_) => BodyShape::ConsentRead,
             Self::ConsentPolicy(_) => BodyShape::ConsentPolicy,
+            Self::ReplayDiagnosticsRead(_) => BodyShape::ReplayDiagnosticsRead,
             Self::TrustReportRead(_) => BodyShape::TrustReportRead,
             Self::TrustRef(_) => BodyShape::TrustRef,
             Self::LaneRead(_) => BodyShape::LaneRead,
@@ -1250,6 +1265,7 @@ impl BodyShape {
                 | Self::ConsentDecide
                 | Self::ConsentRead
                 | Self::ConsentPolicy
+                | Self::ReplayDiagnosticsRead
                 | Self::RackRead
                 | Self::GlobalSettingsRead
                 | Self::GlobalSettingsSet
@@ -1289,6 +1305,7 @@ impl BodyShape {
             Self::ConsentDecide => Intent::ConsentDecide(crate::decode(bytes)?),
             Self::ConsentRead => Intent::ConsentRead(crate::decode(bytes)?),
             Self::ConsentPolicy => Intent::ConsentPolicy(crate::decode(bytes)?),
+            Self::ReplayDiagnosticsRead => Intent::ReplayDiagnosticsRead(crate::decode(bytes)?),
             Self::RackRead => Intent::RackRead(crate::decode(bytes)?),
             Self::GlobalSettingsRead => Intent::GlobalSettingsRead(crate::decode(bytes)?),
             Self::GlobalSettingsSet => Intent::GlobalSettingsSet(crate::decode(bytes)?),

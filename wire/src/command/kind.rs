@@ -69,6 +69,7 @@ impl CommandKind {
         Self::ConsentRead,
         Self::ConsentPolicy,
         Self::ConsentDecide,
+        Self::ReplayDiagnosticsRead,
         Self::TrustPend,
         Self::TrustGrant,
         Self::TrustRevoke,
@@ -157,6 +158,7 @@ impl CommandKind {
             | Self::QuoteRead
             | Self::TopicRead
             | Self::TopicEdit
+            | Self::ReplayDiagnosticsRead
             | Self::ConsentRead
             | Self::ConsentPolicy
             | Self::ConsentDecide => self.coordination_spelling(),
@@ -296,6 +298,7 @@ impl CommandKind {
             Self::ConsentRead => "consent::read",
             Self::ConsentPolicy => "consent::policy",
             Self::ConsentDecide => "consent::decide",
+            Self::ReplayDiagnosticsRead => "journal::replay",
             _ => panic!("command spelling partition is closed"),
         }
     }
@@ -367,6 +370,7 @@ impl CommandKind {
                 | Self::TopicRead
                 | Self::ConsentRead
                 | Self::ConsentPolicy
+                | Self::ReplayDiagnosticsRead
                 | Self::LaneRead
                 | Self::LaneJobsRead
                 | Self::LaneJobRead

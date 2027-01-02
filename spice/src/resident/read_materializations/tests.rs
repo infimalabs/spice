@@ -1,5 +1,6 @@
 use journal::{FactCause, JournalWrite};
 use wire::body::{ConsentAsked, ConsentQueueCause, ConsentQueued};
+use wire::intent::{ReplayAdjustment, ReplayPageReason};
 use wire::{Actor, CanonicalUuid, Producer};
 
 use super::*;
@@ -71,8 +72,15 @@ fn noncompeting_live_reads_and_mode_switches_preserve_exact_replay() {
     let initial = append(&bus, seed);
     let reads = CurrentReads::initialize(&bus, &policy, budget).expect("initial state");
     let reader = &reads.reader;
-    let state = &reads.state;
-    finish(reader, state, &policy, &bus, initial);
+    assert_eq!(
+        reads.replay_diagnostics(uuid(2)).replay,
+        ReplayStatus::InitialReplay
+    );
+    finish(&reads, &policy, &bus, initial);
+    assert_eq!(
+        reads.replay_diagnostics(uuid(2)).replay,
+        ReplayStatus::NoCompletedLivePage
+    );
     reads.set_live_page_mode(LivePageMode::Adaptive).unwrap();
 
     let mut delta = write();
@@ -82,38 +90,92 @@ fn noncompeting_live_reads_and_mode_switches_preserve_exact_replay() {
     let mut authority = append(&bus, delta);
     let mut through = initial.get();
     let mut page = |rows, authority| {
+        let start = through + 1;
         through += rows;
-        assert!(matches!(
-            advance_generation(reader, state).expect("current page advances"),
-            Published::Pending { through: Some(cursor), authority: horizon }
-                if cursor.get() == through && horizon == authority
-        ));
+        assert!(step(&reads));
+        let diagnostic = reads.replay_diagnostics(uuid(2));
+        assert_eq!(diagnostic.resident, uuid(2));
+        let ReplayStatus::Completed { page } = diagnostic.replay else {
+            panic!("published page did not produce a diagnostic: {diagnostic:?}");
+        };
+        assert_eq!(page.admitted, initial);
+        assert_eq!(page.span.start.get(), start);
+        assert_eq!(page.span.through.get(), through);
+        assert_eq!(page.span.target, authority);
+        assert_eq!(page.budget_rows, rows as usize);
+        page
     };
     reader.app_heads().expect("background publication barrier");
     reader.cursor().expect("consent currency barrier");
-    page(128, authority);
-    page(128, authority);
-    page(256, authority);
+    let probe = page(128, authority);
+    assert_eq!(probe.reason, ReplayPageReason::Initial);
+    let held = page(128, authority);
+    assert!(matches!(held.reason, ReplayPageReason::Observed {
+        source, adjustment: ReplayAdjustment::Held, ..
+    } if source == probe.span));
+    let widened = page(256, authority);
+    assert!(matches!(widened.reason, ReplayPageReason::Observed {
+        source, adjustment: ReplayAdjustment::Restored, ..
+    } if source == held.span));
     let mut extension = write();
     ask(&mut extension, 800, "new authority".to_owned());
     authority = append(&bus, extension);
+    assert_eq!(
+        reads.replay_diagnostics(uuid(2)).replay,
+        ReplayStatus::Completed { page: widened }
+    );
     reader
         .foreground_app_heads()
         .expect("app history between pages");
-    page(256, authority);
+    let extended = page(256, authority);
+    assert!(
+        matches!(extended.reason, ReplayPageReason::Observed { source, .. }
+        if source == widened.span && source.target < extended.span.target)
+    );
     let pin = journal::FactReadBudget::new(7, budget.decoded_bytes()).unwrap();
     reads.set_live_page_mode(LivePageMode::Pinned(pin)).unwrap();
-    page(7, authority);
+    assert_eq!(
+        reads.replay_diagnostics(uuid(2)).replay,
+        ReplayStatus::PolicyChanged
+    );
+    let pinned = page(7, authority);
+    assert_eq!(pinned.reason, ReplayPageReason::Pinned);
+    assert_ne!(pinned.policy_revision, widened.policy_revision);
+    assert!(
+        reads
+            .state
+            .lock()
+            .unwrap()
+            .current
+            .unwrap()
+            .last
+            .unwrap()
+            .turn
+            .is_none()
+    );
     reader
         .foreground_app_heads()
         .expect("interactive work while pinned");
     page(7, authority);
     reads.set_live_page_mode(LivePageMode::Adaptive).unwrap();
-    page(256, authority);
+    assert_eq!(
+        reads.replay_diagnostics(uuid(2)).replay,
+        ReplayStatus::PolicyChanged
+    );
+    assert_eq!(page(256, authority).reason, ReplayPageReason::Initial);
     reader
         .foreground_app_heads()
         .expect("foreground read without a competing page after unpin");
-    finish(reader, state, &policy, &bus, authority);
+    finish(&reads, &policy, &bus, authority);
+    let ReplayStatus::Completed { page } = reads.replay_diagnostics(uuid(2)).replay else {
+        panic!("settled replay lost its final diagnostic");
+    };
+    assert_eq!(page.span.through, authority);
+    assert!(!step(&reads));
+    assert_eq!(
+        reads.replay_diagnostics(uuid(2)).replay,
+        ReplayStatus::Completed { page }
+    );
 }
 
 #[test]
@@ -122,51 +184,55 @@ fn bounded_replay_resumes_after_an_indivisible_fact_and_tracks_moving_authority(
     let budget = journal::FactReadBudget::new(2, 1_024).expect("test budget");
     let bus =
         Bus::start(journal::Journal::in_memory().expect("fixture journal")).expect("fixture bus");
-    let reader = bus.reader();
     let mut seed = write();
     ask(&mut seed, 10, "a".repeat(2 * budget.decoded_bytes()));
     let seeded = append(&bus, seed);
-    let (_, state) = build_initial(&bus, &policy, budget).expect("initial state");
-    let state = Arc::new(Mutex::new(state));
+    // Start the fixture with the seed already durable, as resident startup does.
+    let reads = CurrentReads::initialize(&bus, &policy, budget).expect("initial state");
     let first = Seq::new(seeded.get() - 1).expect("first ask in the commit");
-    assert!(matches!(
-        advance_generation(&reader, &state).expect("initial oversized fact advances"),
-        Published::Pending { through: Some(through), authority } if through == first && authority == seeded
-    ));
+    assert!(step(&reads));
+    assert_pending(&reads, first, seeded);
     let mut extension = write();
     ask(&mut extension, 11, "initial horizon advanced".to_owned());
     let initial = append(&bus, extension);
-    finish(&reader, &state, &policy, &bus, initial);
+    finish(&reads, &policy, &bus, initial);
 
     let mut delta = write();
     ask(&mut delta, 12, "b".repeat(2 * budget.decoded_bytes()));
     let started = append(&bus, delta);
-    assert!(matches!(
-        advance_generation(&reader, &state).expect("live oversized delta advances"),
-        Published::Pending { through: Some(through), authority }
-            if through.get() == initial.get() + 1 && authority == started
-    ));
+    assert!(step(&reads));
+    assert_pending(&reads, Seq::new(initial.get() + 1).unwrap(), started);
     let mut extension = write();
     ask(&mut extension, 13, "live horizon advanced".to_owned());
     let current = append(&bus, extension);
-    finish(&reader, &state, &policy, &bus, current);
-    drop(reader);
+    finish(&reads, &policy, &bus, current);
+    drop(reads);
     bus.shutdown().expect("fixture bus stops");
 }
 
-fn finish(
-    reader: &BusReader,
-    state: &Arc<Mutex<ReadState>>,
-    policy: &consent::Policy,
-    bus: &Bus,
-    authority: Seq,
-) {
+fn step(reads: &CurrentReads) -> bool {
+    publish_step(&reads.reader, &reads.state, &reads.published).unwrap()
+}
+
+fn assert_pending(reads: &CurrentReads, position: Seq, target: Seq) {
+    assert!(matches!(reads.published.generation.lock().unwrap().value,
+        Published::Pending { through: Some(through), authority }
+        if through == position && authority == target));
+}
+
+fn finish(reads: &CurrentReads, policy: &consent::Policy, bus: &Bus, authority: Seq) {
     for _ in 0..3 {
-        match advance_generation(reader, state).expect("replay advances") {
+        let pending = step(reads);
+        let published = reads.published.generation.lock().unwrap();
+        match &published.value {
             Published::Pending {
                 authority: horizon, ..
-            } => assert_eq!(horizon, authority),
+            } => {
+                assert!(pending);
+                assert_eq!(*horizon, authority);
+            }
             Published::Ready(generation) => {
+                assert!(!pending);
                 assert_eq!(generation.cursor(), authority);
                 assert_eq!(generation.consent(), &full_queue(bus, policy));
                 return;
