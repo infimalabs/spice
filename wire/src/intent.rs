@@ -35,6 +35,7 @@ use crate::witness::{Answer, Disposition, Name, TaskHandle};
 mod artifact;
 pub use artifact::{ArtifactEdit, ArtifactEditAnswer, TaskArtifactEdit};
 mod board;
+mod history_cap;
 mod jobs;
 mod replay;
 pub use board::{
@@ -53,6 +54,10 @@ pub use board::{
     TaskRelationTruncation, TaskRelations, TaskRelationsAnswer, TaskStep, TaskTimeline,
     TaskTimelineAnswer, TaskTimelineEntry, TaskTimelineEvent, TaskTranscriptRecovery, TextAnswer,
     Unallocated, is_open_design, released_construction_root,
+};
+pub use history_cap::{
+    HistoryCapAnswer, HistoryCapBasis, HistoryCapBoundary, HistoryCapDecision, HistoryCapEvidence,
+    HistoryCapRead,
 };
 pub use jobs::{
     KeptJob, LaneJobAnswer, LaneJobCatalog, LaneJobPhase, LaneJobRef, LaneJobScope, LaneJobsAnswer,

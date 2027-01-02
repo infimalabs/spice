@@ -426,6 +426,7 @@ impl NativeInvocation<'_> {
                 deliver_display(&app_command::run(leaf, ambient), form)
             }
             ["app"] => deliver_display(&app_command::open(leaf, ambient), form),
+            ["app", "history-cap"] => deliver(&app_command::history_cap(contract, ambient), form),
             ["gate"] => deliver_with_reply_text(
                 &gate_command::run(leaf, live, ambient),
                 form,

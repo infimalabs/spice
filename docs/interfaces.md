@@ -377,6 +377,14 @@ installation, and release roster through bounded journal indexes, independent
 of history length. `spice journal verify` owns whole-journal checks.
 Host probes never enter hook verdicts.
 
+`spice app history-cap [--json]` is an operator read of this resident's last
+Serve history scan cap decision. It reports the applied cap and its previous
+value, with the accepted worker-entry or scan-return reading when there is
+one. Equal caps mean the owner held the width. Initial and pinned caps, and
+re-entry into adaptation, do not imply any measurement. An unavailable
+snapshot is unknown. This answer is not a reading of current pressure and does
+not start scans or write to the journal.
+
 `spice journal compare-writes TRACE DIGEST PAIR [--json]` compares a named
 adaptive/pin pair from an exported writer-accounting JSONL artifact. Use the
 artifact's payload digest and the rows' `matched` ID. It checks completed

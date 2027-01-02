@@ -95,6 +95,7 @@ pub(crate) fn execute_typed<B: Serialize>(
 
 pub(super) fn kind_for(path: &[&str]) -> Option<CommandKind> {
     Some(match path {
+        ["app", "history-cap"] => CommandKind::HistoryCapRead,
         ["board"] => CommandKind::BoardRead,
         ["lane", "list"] => CommandKind::BoardRead,
         ["board", "graph"] => CommandKind::BoardGraph,

@@ -566,6 +566,7 @@ impl CommandKind {
             Self::RackRead
             | Self::GlobalSettingsRead
             | Self::ReplayDiagnosticsRead
+            | Self::HistoryCapRead
             | Self::VendorCatalog
             | Self::BoardHandout
             | Self::RoomConversationText => Law::OPERATOR_READ,

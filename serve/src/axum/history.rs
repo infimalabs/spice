@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use kens::contention::{Demand, Observer, Report};
 use tokio::task::{JoinHandle, spawn_blocking};
+use wire::intent::{HistoryCapBasis, HistoryCapBoundary, HistoryCapDecision, HistoryCapEvidence};
 
 mod policy;
 
@@ -19,6 +20,9 @@ use policy::Adaptive;
 pub use policy::{HistoryPolicy, HistoryWidth};
 
 const HISTORY_DEMAND: usize = 256;
+
+// Names this owner's current blocking-pool decision rule, not an observer scope.
+pub(super) const POLICY_REVISION: u32 = 1;
 
 /// Select history policy without replacing the live queue or interrupting scans.
 #[derive(Clone, Debug)]
@@ -31,12 +35,16 @@ impl HistoryPolicyControl {
             match policy {
                 HistoryPolicy::Adaptive if state.adaptive.is_none() => {
                     state.restart_adaptation();
+                    state.previous_target = Some(state.target);
+                    state.basis = HistoryCapBasis::Reentered;
                     self.0.observing.store(true, Ordering::Release);
                 }
                 HistoryPolicy::Adaptive => {}
                 HistoryPolicy::Pinned(target) => {
                     self.0.observing.store(false, Ordering::Release);
                     state.adaptive = None;
+                    state.previous_target = Some(state.target);
+                    state.basis = HistoryCapBasis::Pinned;
                     state.target = target;
                 }
             }
@@ -56,26 +64,46 @@ impl HistoryLimits {
     }
 
     fn with(policy: HistoryPolicy, demand_limit: usize) -> Self {
-        let control = HistoryPolicyControl(Arc::new(Scheduler {
-            demand_limit,
-            observing: AtomicBool::new(false),
-            state: Mutex::new(State {
-                demand: 0,
-                running: 0,
-                tickets: 0,
-                target: HistoryWidth::MAX,
-                adaptive: None,
-                waiting: VecDeque::new(),
-            }),
-        }));
-        control.set(policy);
+        let (target, adaptive, basis) = match policy {
+            HistoryPolicy::Adaptive => (
+                HistoryWidth::MAX,
+                Some(Adaptive::new()),
+                HistoryCapBasis::Initial,
+            ),
+            HistoryPolicy::Pinned(target) => (target, None, HistoryCapBasis::Pinned),
+        };
         Self {
-            scheduler: control.0,
+            scheduler: Arc::new(Scheduler {
+                demand_limit,
+                observing: AtomicBool::new(adaptive.is_some()),
+                state: Mutex::new(State {
+                    demand: 0,
+                    running: 0,
+                    tickets: 0,
+                    target,
+                    adaptive,
+                    waiting: VecDeque::new(),
+                    previous_target: None,
+                    basis,
+                    scope: 1,
+                    turn: 0,
+                }),
+            }),
         }
     }
 
     pub(super) fn policy_control(&self) -> HistoryPolicyControl {
         HistoryPolicyControl(Arc::clone(&self.scheduler))
+    }
+
+    /// Inspect the same applied cap and evidence without waiting on the owner.
+    pub(super) fn last_decision(&self) -> Option<HistoryCapDecision> {
+        let state = self.scheduler.state.try_lock().ok()?;
+        Some(HistoryCapDecision {
+            cap: state.target.get(),
+            previous_cap: state.previous_target.map(HistoryWidth::get),
+            basis: state.basis,
+        })
     }
 
     /// Admit one request's demand, or refuse if outstanding demand is full.
@@ -182,26 +210,46 @@ struct State {
     target: HistoryWidth,
     adaptive: Option<Adaptive>,
     waiting: VecDeque<Waiter>,
+    previous_target: Option<HistoryWidth>,
+    basis: HistoryCapBasis,
+    scope: u64,
+    turn: u64,
 }
 
 impl State {
     fn restart_adaptation(&mut self) {
         self.adaptive = Some(Adaptive::new());
+        self.scope = self.scope.checked_add(1).expect("history observer scope");
+        self.turn = 0;
     }
 
-    fn apply_width(&mut self, next: Option<HistoryWidth>) {
+    fn observe(&mut self, report: Report, boundary: HistoryCapBoundary) {
+        let Some((reading, next)) = self
+            .adaptive
+            .as_mut()
+            .and_then(|adaptive| adaptive.observe(self.target, report))
+        else {
+            return;
+        };
+        self.turn = self.turn.checked_add(1).expect("history observation turn");
+        self.previous_target = Some(self.target);
+        self.basis = HistoryCapBasis::Observed {
+            scope: self.scope,
+            turn: self.turn,
+            boundary,
+            elapsed: reading.elapsed,
+            evidence: match reading.evidence {
+                kens::contention::Evidence::Quiet => HistoryCapEvidence::Quiet,
+                kens::contention::Evidence::Contended(wait) => {
+                    HistoryCapEvidence::Contended { wait }
+                }
+                kens::contention::Evidence::Unknown => HistoryCapEvidence::Unknown,
+            },
+        };
         if let Some(next) = next {
             self.target = next;
             self.restart_adaptation();
         }
-    }
-
-    fn observe(&mut self, report: Report) {
-        let next = self
-            .adaptive
-            .as_mut()
-            .and_then(|adaptive| adaptive.observe(self.target, report));
-        self.apply_width(next);
     }
 
     fn wake_front(&mut self) -> Option<Waker> {
@@ -340,7 +388,7 @@ impl Drop for ScanSlot {
         self.scheduler.change(|state| {
             state.running -= 1;
             if let Some(report) = self.report.take() {
-                state.observe(report);
+                state.observe(report, HistoryCapBoundary::ScanReturn);
             }
             ((), state.wake_front())
         });
@@ -356,7 +404,7 @@ impl BlockingProbe {
     fn dispatched(self, submitted_by: Option<Instant>, entered: Instant) {
         if let Some(report) = self.demand.dispatch_at(submitted_by, entered) {
             self.scheduler.change(|state| {
-                state.observe(report);
+                state.observe(report, HistoryCapBoundary::WorkerEntry);
                 ((), state.wake_front())
             });
         }

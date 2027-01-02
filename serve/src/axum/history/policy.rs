@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use kens::contention::{Evidence, Observer, Report};
+use kens::contention::{Evidence, Observer, Reading, Report};
 
 /// How this surface selects the next-start cap for tape scans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,18 +58,23 @@ impl Adaptive {
         }
     }
 
-    pub(super) fn observe(&mut self, width: HistoryWidth, report: Report) -> Option<HistoryWidth> {
-        match self.observer.accept(report)?.evidence {
+    pub(super) fn observe(
+        &mut self,
+        width: HistoryWidth,
+        report: Report,
+    ) -> Option<(Reading, Option<HistoryWidth>)> {
+        let reading = self.observer.accept(report)?;
+        let next = match reading.evidence {
             Evidence::Contended(delay) if delay >= DISPATCH_PRESSURE => {
                 self.recovery = 0;
                 width.narrower()
             }
-            Evidence::Quiet => {
-                let target = width.wider()?;
+            Evidence::Quiet if let Some(target) = width.wider() => {
                 self.recovery += 1;
                 (self.recovery >= RECOVERY_TURNS).then_some(target)
             }
             _ => None,
-        }
+        };
+        Some((reading, next))
     }
 }

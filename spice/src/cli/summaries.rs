@@ -55,6 +55,10 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     ("app", "Open the console in a native window"),
     (
+        "app history-cap",
+        "Explain the last Serve history scan cap decision",
+    ),
+    (
         "backup",
         "Write a backup bundle of the journal and task artifacts",
     ),
