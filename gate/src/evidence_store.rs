@@ -710,10 +710,8 @@ impl EvidenceStore {
     /// Read the currently selected receipt for an action.
     pub fn lookup(&self, action: &ActionKey) -> Result<Option<PassReceipt>, EvidenceStoreError> {
         self.with_lock(|layout| {
-            let Some(index) = read_index(layout, action)? else {
-                return Ok(None);
-            };
-            read_receipt(layout, &index.receipt, Some(action)).map(Some)
+            read_index_and_receipt(layout, action)
+                .map(|selected| selected.map(|(_, receipt)| receipt))
         })
     }
 
@@ -723,7 +721,9 @@ impl EvidenceStore {
         expected: &[ReceiptExpectation],
     ) -> Result<Vec<Option<AdmissionAction>>, EvidenceStoreError> {
         admission::validate_receipt_expectations(expected)?;
-        self.with_lock(|layout| lookup_batch_exact(layout, expected))
+        self.with_lock(|layout| {
+            resolve_receipt_expectations(expected, |action| read_index_and_receipt(layout, action))
+        })
     }
 
     /// Publish one immutable reusable-action fingerprint manifest.
@@ -753,7 +753,9 @@ impl EvidenceStore {
             else {
                 return Ok(None);
             };
-            let receipts = lookup_batch_exact_bounded(layout, manifest.actions(), &mut budget)?;
+            let receipts = resolve_receipt_expectations(manifest.actions(), |action| {
+                read_index_and_receipt_bounded(layout, action, &mut budget)
+            })?;
             Ok(Some(ActionFingerprintResolution::new(
                 manifest, receipts, &budget,
             )))
@@ -972,49 +974,16 @@ impl EvidenceStore {
     }
 }
 
-fn lookup_batch_exact(
-    layout: &Layout,
+fn resolve_receipt_expectations(
     expected: &[ReceiptExpectation],
+    mut read_selected: impl FnMut(
+        &ActionKey,
+    ) -> Result<Option<(ActionIndex, PassReceipt)>, EvidenceStoreError>,
 ) -> Result<Vec<Option<AdmissionAction>>, EvidenceStoreError> {
     expected
         .iter()
         .map(|expected| {
-            let Some(index) = read_index(layout, expected.action_key())? else {
-                return Ok(None);
-            };
-            let receipt = read_receipt(layout, &index.receipt, Some(expected.action_key()))?;
-            if receipt.action_spec() != expected.action_spec()
-                || receipt.input_manifest() != expected.input_manifest()
-            {
-                return Err(EvidenceStoreError::new(
-                    "gate-evidence::receipt-authority-mismatch",
-                    format!(
-                        "action {} expected spec={} manifest={} but receipt {} binds spec={} manifest={}",
-                        expected.action(),
-                        expected.action_spec(),
-                        expected.input_manifest(),
-                        index.receipt,
-                        receipt.action_spec(),
-                        receipt.input_manifest(),
-                    ),
-                ));
-            }
-            Ok(Some(AdmissionAction::resolved(expected, index.receipt)))
-        })
-        .collect()
-}
-
-fn lookup_batch_exact_bounded(
-    layout: &Layout,
-    expected: &[ReceiptExpectation],
-    budget: &mut ReadBudget,
-) -> Result<Vec<Option<AdmissionAction>>, EvidenceStoreError> {
-    expected
-        .iter()
-        .map(|expected| {
-            let Some((index, receipt)) =
-                read_index_and_receipt_bounded(layout, expected.action_key(), budget)?
-            else {
+            let Some((index, receipt)) = read_selected(expected.action_key())? else {
                 return Ok(None);
             };
             if receipt.action_spec() != expected.action_spec()
@@ -1427,6 +1396,7 @@ mod invariant_tests {
     }
 
     mod diagnostics;
+    mod receipt_lookup;
 
     #[test]
     fn only_the_current_receipt_schema_is_admitted() {
