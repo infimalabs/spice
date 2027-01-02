@@ -16,9 +16,7 @@ mod topic_inputs;
 pub use topic_inputs::TopicInputs;
 
 pub use review_authors::{AuthorshipFault, ClaimAuthor, FindingAuthors};
-pub(super) use store::{
-    TaskHeadStore, TaskSnapshotState, advance_task_snapshot, invalidate_task_snapshot,
-};
+pub(super) use store::{TaskHeadStore, TaskSnapshotState, advance_task_snapshot};
 
 use allocation::{advance as advance_allocation_index, rebuild as rebuild_allocation_index};
 use review_authors::ReviewAuthors;

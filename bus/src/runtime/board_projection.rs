@@ -98,6 +98,21 @@ impl BoardProjection {
             }
             return;
         }
+        // A queued write can discard the trust read we are about to start.
+        // Use the existing protected budget for that work, not for the
+        // indivisible allocation and publication after the last trust page.
+        if self.phases.is_some()
+            && state.warm_trust_read(Quantum::Half.budget())
+            && requests.any(|request| {
+                matches!(
+                    request,
+                    Request::Commit { .. } | Request::Transaction { .. }
+                )
+            })
+        {
+            let _ = advance_task_snapshot(journal, state, Quantum::Half.budget());
+            return;
+        }
         // Unopposed, unqualified or indivisible operations use the original
         // turn. A pin neither examines the queue for demand nor starts a clock.
         let _ = advance_task_snapshot(journal, state, RETAINED);

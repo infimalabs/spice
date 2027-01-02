@@ -45,7 +45,7 @@ mod runtime {
         AllocationFault, AllocationRead, AllocationWork, AuthorshipFault, ClaimAuthor,
         FindingAuthors, TaskFacts, TaskOrigin, TopicInputs, context_opening,
     };
-    use task_snapshot::{TaskHeadStore, TaskSnapshotState, invalidate_task_snapshot};
+    use task_snapshot::{TaskHeadStore, TaskSnapshotState};
     mod transcript_sessions;
     use transcript_sessions::TranscriptSessionState;
     pub use transcript_sessions::{TranscriptSession, TranscriptSessions};
@@ -1157,6 +1157,7 @@ mod runtime {
         let mut task_snapshot = TaskSnapshotState::default();
         let mut transcript_sessions = TranscriptSessionState::default();
         let mut outbox = OutboxState::default();
+        let adapt_board = matches!(projection, BoardProjectionMode::Adaptive);
         let mut projection = BoardProjection::new(projection);
         while let Some(request) = projection.next_request(&journal, &requests, &mut task_snapshot) {
             match request {
@@ -1177,6 +1178,7 @@ mod runtime {
                     answer_commit(
                         &mut journal,
                         &mut task_snapshot,
+                        adapt_board,
                         &mut subscribers,
                         &broadcasts,
                         *write,
@@ -1334,15 +1336,15 @@ mod runtime {
     fn answer_commit(
         journal: &mut Journal,
         task_snapshot: &mut TaskSnapshotState,
+        adapt_board: bool,
         subscribers: &mut Vec<mpsc::Sender<JournalCommit>>,
         broadcasts: &tokio::sync::broadcast::Sender<JournalCommit>,
         write: JournalWrite,
         answer: SyncSender<CommitOutcome>,
     ) {
-        let outcome = match journal.apply(write) {
+        let outcome = match task_snapshot.apply_commit(journal, write, adapt_board) {
             Ok(applied) => {
                 let commit = JournalCommit::from_applied(applied);
-                invalidate_task_snapshot(task_snapshot);
                 publish_commit(subscribers, broadcasts, commit);
                 CommitOutcome::Committed(commit)
             }
@@ -1361,7 +1363,7 @@ mod runtime {
     ) {
         let TransactionCompletion { commit, respond } = transaction(journal);
         if let Some(commit) = commit {
-            invalidate_task_snapshot(task_snapshot);
+            task_snapshot.invalidate();
             publish_commit(subscribers, broadcasts, commit);
         }
         respond();
