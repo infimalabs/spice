@@ -209,7 +209,7 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
             super::super::refresh::free_active(&bus, epoch, &Actor::Lane(seat.lane), seat, &design);
             assert_eq!(
                 cycle(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &design),
-                GatheringInput
+                ReadyForPass
             );
         }
         clean(&root, bus);
@@ -410,6 +410,76 @@ fn a_completed_termless_pass_allows_delivery_after_selected_work_settles() {
         );
         clean(&root, bus);
     }
+}
+
+#[test]
+fn allocator_resumes_a_partially_arrived_termless_round_after_replay() {
+    let (root, bus, epoch, seats) = fixture("design-resume-final-seat", 3);
+    let [first, departing, replacement] = &seats[..] else {
+        panic!("three lanes");
+    };
+    let operator = Actor::TEST_PRINCIPAL;
+    let design = open_unframed_design(&bus, epoch, "Finish the selected remedy");
+    capture_for(&bus, epoch, first, &design);
+    let plan = save_candidate(&bus, epoch, first, &design, wire::TaskIntent::Plan);
+    add_output(&bus, epoch, &plan, "Deliver the selected remedy");
+    assert_committed(file_as(&bus, epoch, &plan, Actor::Lane(first.lane)));
+    assert_committed(complete_share(&bus, epoch, first, &design));
+    assert_committed(select_outputs(&bus, epoch, &design, &[&plan], 1));
+    let selected = board(&bus, epoch, operator.clone());
+    close_selected_plan(&bus, epoch, at(&selected, &plan));
+    assert_committed(set_target(&bus, epoch, &operator, &design, ("design", 3)));
+
+    capture_for(&bus, epoch, first, &design);
+    let actor = Actor::Lane(departing.lane);
+    let (kind, expected, body) = crate::board_command::direct_join_request(
+        &board(&bus, epoch, actor.clone()),
+        design.clone(),
+    )
+    .unwrap();
+    assert_committed(issue(&bus, epoch, actor.clone(), kind, expected, &body));
+    assert_committed(complete_share(&bus, epoch, first, &design));
+    assert_committed(set_target(&bus, epoch, &operator, &design, ("design", 2)));
+    let staffed = board(&bus, epoch, operator.clone());
+    let partial = &at(&staffed, &design).completion.body;
+    assert_eq!(partial.arrivals.len(), 1);
+    assert_eq!(partial.arrivals[0].actor, Actor::Lane(first.lane));
+    free_active(&bus, epoch, &actor, departing, &design);
+
+    bus.shutdown().expect("fixture bus stops");
+    let journal = journal::Journal::open(root.join("authority.sqlite3")).unwrap();
+    let bus = Bus::start(journal).expect("fixture replays the partial round");
+    let unheld = board(&bus, epoch, operator.clone());
+    let row = at(&unheld, &design);
+    assert_eq!(row.design_cycle.end, Some(DesignPassEnd::Abandoned));
+    assert!(row.design_proposal.is_none());
+    assert_eq!(&row.completion.body, partial);
+    let stamp = design.born().unwrap();
+    assert!(!matches!(
+        next_board(&bus, epoch, Actor::Lane(first.lane)).next,
+        Some(NextWorkState::Candidate { task }) if task.statement.body.born == stamp
+    ));
+    let successor = Actor::Lane(replacement.lane);
+    assert!(matches!(
+        next_board(&bus, epoch, successor.clone()).next,
+        Some(NextWorkState::Candidate { task }) if task.statement.body.born == stamp
+    ));
+    hold(&bus, epoch, replacement, &successor, &design);
+    let held = board(&bus, epoch, operator.clone());
+    assert_eq!(&at(&held, &design).completion.body, partial);
+    assert_committed(complete_share_with_validation(
+        &bus,
+        epoch,
+        replacement,
+        &design,
+        "The selected plan delivered the purpose; no new work is needed.",
+    ));
+    let submitted = board(&bus, epoch, operator);
+    let row = at(&submitted, &design);
+    assert_eq!(cycle(&submitted, &design), AwaitingDecision);
+    assert!(row.design_proposal.as_ref().unwrap().outputs.is_empty());
+    assert_eq!(row.completion.body.target(&wire::Phase::Design).get(), 2);
+    clean(&root, bus);
 }
 
 fn assert_empty_proposal_validation(

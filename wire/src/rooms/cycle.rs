@@ -455,15 +455,15 @@ impl DesignCycleFacts {
     }
 
     /// An outstanding decision or pending released work holds the Design.
-    /// When all released work settles, its last settlement opens research
-    /// without another steep, until a later pass boundary consumes it.
+    /// Steeping gates initial allocation only; later passes start ready
+    /// without waiving submission checks for the current questions.
     #[must_use]
     pub fn cycle(self, working: bool) -> DesignCycle {
         if self.pass.is_some() {
             DesignCycle::AwaitingDecision
         } else if working {
             DesignCycle::WaitingOnSelectedWork
-        } else if self.steeped || self.child_supported || self.fresh_settlement() {
+        } else if self.has_completed_pass() || self.steeped || self.child_supported {
             DesignCycle::ReadyForPass
         } else {
             DesignCycle::GatheringInput
