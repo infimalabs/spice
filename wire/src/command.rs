@@ -152,6 +152,9 @@ pub enum CommandKind {
     /// Inspect the resident’s last published live replay decision.
     ReplayDiagnosticsRead,
 
+    /// Inspect the last history scan cap decision on this Serve surface.
+    HistoryCapRead,
+
     /// Quarantine a changed executable surface digest.
     TrustPend,
     /// Approve the exact executable digest.

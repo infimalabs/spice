@@ -220,6 +220,7 @@ pub const fn answer_bound(kind: CommandKind) -> Duration {
         | CommandKind::ConsentRead
         | CommandKind::ConsentPolicy
         | CommandKind::ReplayDiagnosticsRead
+        | CommandKind::HistoryCapRead
         | CommandKind::ConsentDecide
         | CommandKind::TrustPend
         | CommandKind::TrustGrant
@@ -306,6 +307,7 @@ fn observation_landed(path: &[&str]) -> bool {
     matches!(
         path,
         ["app"]
+            | ["app", "history-cap"]
             | ["demo"]
             | ["watch"]
             | ["retro"]

@@ -29,6 +29,45 @@ use wire::{AppClosed, AppResident, Outcome, Refusal, RefusalDiagnostic, Reply, R
 use crate::command_client::{open_app_result_with, system_browser};
 use crate::{environment_fault, resident};
 
+pub(crate) fn history_cap(
+    contract: &crate::cli::Contract,
+    ambient: &Ambient,
+) -> Outcome<wire::intent::HistoryCapAnswer> {
+    use spice::repository::{Repository, ResolveError};
+    use wire::intent::{CommandAnswer, HistoryCapRead};
+
+    let working = match std::env::current_dir() {
+        Ok(working) => working,
+        Err(error) => {
+            return environment_fault("serve::working-directory-unavailable", error.to_string());
+        }
+    };
+    let repository = match Repository::discover(&working) {
+        Ok(repository) => repository,
+        Err(error) => return environment_fault(ResolveError::REASON, error.to_string()),
+    };
+    match crate::command_client::execute_typed(
+        crate::command_client::Host::new(&repository, ambient),
+        contract,
+        wire::CommandKind::HistoryCapRead,
+        Vec::new(),
+        &HistoryCapRead {},
+    ) {
+        Outcome::Reply(Reply {
+            position,
+            body: CommandAnswer::HistoryCap(answer),
+        }) => Outcome::Reply(Reply {
+            position,
+            body: *answer,
+        }),
+        Outcome::Reply(_) => crate::protocol_fault(
+            "serve::history-cap-reply-shape",
+            "the resident did not return a history cap diagnostic",
+        ),
+        failure => crate::typed_outcome(failure),
+    }
+}
+
 /// The window's title: the product, then the repository it serves, so the
 /// Window menu and Mission Control tell several repositories apart.
 fn title(common: &Path) -> String {

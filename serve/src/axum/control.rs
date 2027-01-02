@@ -81,6 +81,7 @@ pub(super) const fn class(kind: CommandKind) -> Class {
         | CommandKind::ConsentRead
         | CommandKind::ConsentPolicy
         | CommandKind::ReplayDiagnosticsRead
+        | CommandKind::HistoryCapRead
         | CommandKind::ConsentDecide
         | CommandKind::TrustPend
         | CommandKind::TrustGrant

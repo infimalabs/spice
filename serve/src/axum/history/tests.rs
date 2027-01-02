@@ -85,6 +85,14 @@ fn changing_next_start_width_never_releases_slots_or_reorders_demand() {
 #[test]
 fn only_a_witnessed_blocking_wait_reduces_width() {
     let limits = HistoryLimits::new();
+    assert_eq!(
+        limits.last_decision(),
+        Some(HistoryCapDecision {
+            cap: 4,
+            previous_cap: None,
+            basis: HistoryCapBasis::Initial,
+        })
+    );
     let mut requests: Vec<_> = (0..13).map(|_| limits.admit().unwrap()).collect();
     let mut scans: Vec<_> = requests
         .iter_mut()
@@ -96,21 +104,50 @@ fn only_a_witnessed_blocking_wait_reduces_width() {
     scans.pop().unwrap().complete_at(at(1));
     let submitted = at(2);
     before_submission.dispatched(Some(submitted), submitted + Duration::from_millis(1));
+    assert!(matches!(
+        limits.last_decision(),
+        Some(HistoryCapDecision {
+            cap: 4,
+            previous_cap: Some(4),
+            basis: HistoryCapBasis::Observed {
+                boundary: HistoryCapBoundary::WorkerEntry,
+                evidence: HistoryCapEvidence::Unknown,
+                ..
+            },
+        })
+    ));
     scans.push(ready_slot(requests[4].start()));
 
     let worker_won = limits.blocking_probe().unwrap();
     scans.pop().unwrap().complete_at(at(3));
+    let before_entry = limits.last_decision();
     worker_won.dispatched(None, at(4));
+    assert_eq!(limits.last_decision(), before_entry);
     scans.push(ready_slot(requests[5].start()));
 
     let scheduled = limits.blocking_probe().unwrap();
     scans.pop().unwrap().complete_at(at(6));
     scheduled.dispatched(Some(at(5)), at(7));
+    let narrowed = limits.last_decision().unwrap();
+    let HistoryCapBasis::Observed {
+        scope,
+        boundary: HistoryCapBoundary::WorkerEntry,
+        elapsed,
+        evidence: HistoryCapEvidence::Contended { wait },
+        ..
+    } = narrowed.basis
+    else {
+        panic!("narrowing reports the accepted worker-entry evidence");
+    };
+    assert_eq!((narrowed.previous_cap, narrowed.cap), (Some(4), 3));
+    assert_eq!(elapsed, at(7).duration_since(at(5)));
+    assert_eq!(wait, elapsed);
     check_waiting(&mut requests[6]);
     // These scans started at the old width and cannot corroborate recovery.
     for scan in scans {
         scan.complete();
     }
+    assert_eq!(limits.last_decision(), Some(narrowed));
     let first = ready_slot(requests[6].start());
     let second = ready_slot(requests[7].start());
     let third = ready_slot(requests[8].start());
@@ -134,7 +171,20 @@ fn only_a_witnessed_blocking_wait_reduces_width() {
     check_waiting(&mut requests[12]);
     // A cancelled probe releases demand without supplying a sample.
     drop(limits.blocking_probe().unwrap());
+    let before_recovery = limits.last_decision();
+    assert!(before_recovery.is_some_and(|decision| decision.cap == 3));
     fourth.complete();
+    let recovered = limits.last_decision().unwrap();
+    assert_eq!((recovered.previous_cap, recovered.cap), (Some(3), 4));
+    assert!(matches!(
+        recovered.basis,
+        HistoryCapBasis::Observed {
+            scope: recovery_scope,
+            boundary: HistoryCapBoundary::ScanReturn,
+            evidence: HistoryCapEvidence::Quiet,
+            ..
+        } if recovery_scope > scope
+    ));
     let seventh = ready_slot(requests[12].start());
     assert_eq!(
         limits.idle_reads(),
@@ -179,10 +229,38 @@ fn reentry_rejects_a_probe_submitted_before_pinning() {
     let stale = limits.blocking_probe().unwrap();
 
     control.set(HistoryPolicy::Pinned(HistoryWidth::MAX));
+    assert!(matches!(
+        limits.last_decision(),
+        Some(HistoryCapDecision {
+            cap: 4,
+            basis: HistoryCapBasis::Pinned,
+            ..
+        })
+    ));
     assert!(limits.blocking_probe().is_none());
     control.set(HistoryPolicy::Adaptive);
+    let reentered = limits.last_decision();
+    assert!(matches!(
+        reentered,
+        Some(HistoryCapDecision {
+            cap: 4,
+            basis: HistoryCapBasis::Reentered,
+            ..
+        })
+    ));
     scans.pop().unwrap().complete_at(at(1));
     stale.dispatched(Some(at(0)), at(2));
+    assert_eq!(limits.last_decision(), reentered);
     let newest = ready_slot(requests[4].start());
     drop((newest, scans));
+}
+
+#[test]
+fn occupied_history_state_returns_no_snapshot() {
+    let limits = HistoryLimits::new();
+    let initial = limits.last_decision().unwrap();
+    let guard = limits.scheduler.state.lock().unwrap();
+    assert_eq!(limits.last_decision(), None);
+    drop(guard);
+    assert_eq!(limits.last_decision(), Some(initial));
 }

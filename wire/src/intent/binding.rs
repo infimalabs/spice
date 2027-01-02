@@ -22,20 +22,21 @@ use super::{
     BoardAnswer, BoardGraph, BoardHandout, BoardRead, ClaimAnswer, ClaimWin, ConsentAnswer,
     ConsentDecide, ConsentPolicy, ConsentPolicyAnswer, ConsentQueueAnswer, ConsentRead,
     DirectiveAnswer, DirectiveRef, DocLedger, GlobalSettingsAnswer, GlobalSettingsRead,
-    GlobalSettingsSet, InboxAnswer, LaneAnswer, LaneChangeAnswer, LaneEffortRetune, LaneFastRetune,
-    LaneJobAnswer, LaneJobRef, LaneJobsAnswer, LaneJobsRead, LaneRead, LaneRecall, LaneRenewal,
-    LaneRenewalAnswer, LaneRetune, LaneSeat, LaneState, LineArm, LineArmAnswer, QuoteRead,
-    RackAnswer, RackRead, RecallAnswer, RecognitionAnswer, Recognize, ReplayDiagnosticsAnswer,
-    ReplayDiagnosticsRead, RoomContribute, RoomContributeAnswer, RoomContributionRead,
-    RoomContributionReadAnswer, RoomConversationText, RoomConversationTextAnswer, RoomLeave,
-    RoomLeaveAnswer, RoomScore, RoomScoreAnswer, StateAnswer, SteerInbox, SteerLineAnswer,
-    SteerLineControl, SteerSend, TaskAdd, TaskAnswer, TaskClose, TaskConclude, TaskDefer,
-    TaskDelete, TaskDepends, TaskDetail, TaskDetailAnswer, TaskDone, TaskEdit, TaskFile,
-    TaskInvite, TaskInviteAnswer, TaskJoin, TaskListAnswer, TaskMedia, TaskNote, TaskOopsAdd,
-    TaskPlace, TaskPlaceAnswer, TaskRef, TaskRelations, TaskRelationsAnswer, TaskReview,
-    TaskShowAnswer, TaskSweep, TaskTarget, TaskTimeline, TaskTimelineAnswer, TaskWake, TasteAnswer,
-    TeamArrange, TeamConfigure, TextAnswer, TrustAnswer, TrustRef, TrustReportAnswer,
-    TrustReportRead, TrustShowAnswer, UpChange, VendorCatalog, VendorCatalogAnswer,
+    GlobalSettingsSet, HistoryCapAnswer, HistoryCapRead, InboxAnswer, LaneAnswer, LaneChangeAnswer,
+    LaneEffortRetune, LaneFastRetune, LaneJobAnswer, LaneJobRef, LaneJobsAnswer, LaneJobsRead,
+    LaneRead, LaneRecall, LaneRenewal, LaneRenewalAnswer, LaneRetune, LaneSeat, LaneState, LineArm,
+    LineArmAnswer, QuoteRead, RackAnswer, RackRead, RecallAnswer, RecognitionAnswer, Recognize,
+    ReplayDiagnosticsAnswer, ReplayDiagnosticsRead, RoomContribute, RoomContributeAnswer,
+    RoomContributionRead, RoomContributionReadAnswer, RoomConversationText,
+    RoomConversationTextAnswer, RoomLeave, RoomLeaveAnswer, RoomScore, RoomScoreAnswer,
+    StateAnswer, SteerInbox, SteerLineAnswer, SteerLineControl, SteerSend, TaskAdd, TaskAnswer,
+    TaskClose, TaskConclude, TaskDefer, TaskDelete, TaskDepends, TaskDetail, TaskDetailAnswer,
+    TaskDone, TaskEdit, TaskFile, TaskInvite, TaskInviteAnswer, TaskJoin, TaskListAnswer,
+    TaskMedia, TaskNote, TaskOopsAdd, TaskPlace, TaskPlaceAnswer, TaskRef, TaskRelations,
+    TaskRelationsAnswer, TaskReview, TaskShowAnswer, TaskSweep, TaskTarget, TaskTimeline,
+    TaskTimelineAnswer, TaskWake, TasteAnswer, TeamArrange, TeamConfigure, TextAnswer, TrustAnswer,
+    TrustRef, TrustReportAnswer, TrustReportRead, TrustShowAnswer, UpChange, VendorCatalog,
+    VendorCatalogAnswer,
 };
 
 /// Which intent DTO a command kind's body decodes into.
@@ -151,6 +152,8 @@ pub enum BodyShape {
     ConsentPolicy,
     /// [`ReplayDiagnosticsRead`]
     ReplayDiagnosticsRead,
+    /// [`HistoryCapRead`]
+    HistoryCapRead,
     /// [`TrustReportRead`]
     TrustReportRead,
     /// [`TrustRef`]
@@ -254,6 +257,8 @@ pub enum AnswerShape {
     ConsentPolicy,
     /// [`ReplayDiagnosticsAnswer`]
     ReplayDiagnostics,
+    /// [`HistoryCapAnswer`]
+    HistoryCap,
     /// [`RackAnswer`]
     Rack,
     /// [`GlobalSettingsAnswer`]
@@ -354,6 +359,8 @@ pub enum CommandAnswer {
     ConsentPolicy(ConsentPolicyAnswer),
     /// [`AnswerShape::ReplayDiagnostics`]
     ReplayDiagnostics(Box<ReplayDiagnosticsAnswer>),
+    /// [`AnswerShape::HistoryCap`]
+    HistoryCap(Box<HistoryCapAnswer>),
     /// [`AnswerShape::Rack`]
     Rack(Box<RackAnswer>),
     /// [`AnswerShape::GlobalSettings`]
@@ -428,6 +435,7 @@ impl CommandAnswer {
             Self::ConsentQueue(_) => AnswerShape::ConsentQueue,
             Self::ConsentPolicy(_) => AnswerShape::ConsentPolicy,
             Self::ReplayDiagnostics(_) => AnswerShape::ReplayDiagnostics,
+            Self::HistoryCap(_) => AnswerShape::HistoryCap,
             Self::Rack(_) => AnswerShape::Rack,
             Self::GlobalSettings(_) => AnswerShape::GlobalSettings,
             Self::VendorCatalog(_) => AnswerShape::VendorCatalog,
@@ -516,6 +524,7 @@ impl CommandKind {
             Self::OutboxRead => Binding::of(BodyShape::OutboxRead, AnswerShape::Outbox),
             Self::TopicRead => Binding::of(BodyShape::TopicRead, AnswerShape::Topic),
             Self::TopicEdit => Binding::of(BodyShape::TopicEdit, AnswerShape::Topic),
+            Self::HistoryCapRead => Binding::of(BodyShape::HistoryCapRead, AnswerShape::HistoryCap),
             Self::LaneJobsRead => Binding::of(BodyShape::LaneJobs, AnswerShape::LaneJobs),
             Self::LaneJobRead | Self::LaneJobStop => {
                 Binding::of(BodyShape::LaneJob, AnswerShape::LaneJob)
@@ -785,6 +794,8 @@ pub enum Intent {
     GlobalSettingsRead(GlobalSettingsRead),
     /// [`BodyShape::ReplayDiagnosticsRead`]
     ReplayDiagnosticsRead(ReplayDiagnosticsRead),
+    /// [`BodyShape::HistoryCapRead`]
+    HistoryCapRead(HistoryCapRead),
     /// [`BodyShape::GlobalSettingsSet`]
     GlobalSettingsSet(GlobalSettingsSet),
     /// [`BodyShape::VendorCatalog`]
@@ -965,6 +976,7 @@ impl Intent {
             | Self::ConsentRead(_)
             | Self::ConsentPolicy(_)
             | Self::ReplayDiagnosticsRead(_)
+            | Self::HistoryCapRead(_)
             | Self::TrustReportRead(_)
             | Self::TrustRef(_)
             | Self::LaneRead(_)
@@ -1063,6 +1075,7 @@ impl Intent {
             Self::ConsentRead(_) => BodyShape::ConsentRead,
             Self::ConsentPolicy(_) => BodyShape::ConsentPolicy,
             Self::ReplayDiagnosticsRead(_) => BodyShape::ReplayDiagnosticsRead,
+            Self::HistoryCapRead(_) => BodyShape::HistoryCapRead,
             Self::TrustReportRead(_) => BodyShape::TrustReportRead,
             Self::TrustRef(_) => BodyShape::TrustRef,
             Self::LaneRead(_) => BodyShape::LaneRead,
@@ -1099,6 +1112,7 @@ impl BodyShape {
             Self::OutboxRead => Ok(Intent::OutboxRead(crate::decode(bytes)?)),
             Self::TopicRead => Ok(Intent::TopicRead(crate::decode(bytes)?)),
             Self::TopicEdit => Ok(Intent::TopicEdit(crate::decode(bytes)?)),
+            Self::HistoryCapRead => Ok(Intent::HistoryCapRead(crate::decode(bytes)?)),
             _ if self.is_board_body() => self.decode_board_body(bytes),
             _ => self.decode_runtime_body(bytes),
         }

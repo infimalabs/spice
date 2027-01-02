@@ -8,6 +8,14 @@ pub(super) const CONTRACTS: &[Contract] = &[
         Reply,
         "spice::app"
     ),
+    operator!(
+        ["app", "history-cap"],
+        "app history-cap",
+        Read => Direct,
+        [],
+        Reply,
+        "serve::history-cap"
+    ),
     local_direct!(
         ["demo"],
         "demo [--root DIR] [--reuse DIR] [--seed-only] [--preserve] [--open]",

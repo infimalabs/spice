@@ -63,6 +63,11 @@ async fn route_command(
             return CommandRoute::Flow(SessionFlow::Continue);
         }
     };
+    if command.kind() == wire::CommandKind::HistoryCapRead {
+        let outcome = history_cap(state);
+        send_encoded(socket, &CommandResponse::from(&command).bind(outcome)).await;
+        return CommandRoute::Flow(SessionFlow::Continue);
+    }
     let dark = is_dark(&command);
     let response = CommandResponse::from(&command);
     let pending = match enqueue_answering(socket, state, commands, command).await {
@@ -87,6 +92,22 @@ async fn route_command(
         sent,
         dark,
     }))
+}
+
+fn history_cap(state: &SurfaceState) -> wire::Outcome<wire::intent::CommandAnswer> {
+    let last_decision = match state.admission.try_lock() {
+        Ok(admission) if *admission != Admission::Open => return closing_refusal(),
+        Ok(_) => state.history.last_decision(),
+        Err(_) => None,
+    };
+    wire::Outcome::Reply(wire::Reply {
+        position: wire::ReplyPosition::Direct {},
+        body: wire::intent::CommandAnswer::HistoryCap(Box::new(wire::intent::HistoryCapAnswer {
+            resident: state.epoch,
+            policy_revision: history::POLICY_REVISION,
+            last_decision,
+        })),
+    })
 }
 
 /// Reserve a control slot while still answering this session's earlier commands.

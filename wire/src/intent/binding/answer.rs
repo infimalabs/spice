@@ -41,6 +41,7 @@ impl AnswerShape {
             Self::ReplayDiagnostics => {
                 Ok(CommandAnswer::ReplayDiagnostics(Box::new(source.read()?)))
             }
+            Self::HistoryCap => Ok(CommandAnswer::HistoryCap(Box::new(source.read()?))),
             Self::RoomScore
             | Self::RoomPost
             | Self::RoomLeave
