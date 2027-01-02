@@ -111,6 +111,7 @@ fn operator_only_moves_are_admitted_for_the_operator_alone() {
         CommandKind::SteerRecover,
         CommandKind::ConsentDecide,
         CommandKind::ReplayDiagnosticsRead,
+        CommandKind::BoardProjectionRead,
         CommandKind::HistoryCapRead,
         CommandKind::TrustGrant,
         CommandKind::TrustRevoke,

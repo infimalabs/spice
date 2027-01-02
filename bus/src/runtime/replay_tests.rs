@@ -1,5 +1,5 @@
 use super::{
-    BoardProjectionMode, Bus, BusReader, REQUEST_CAPACITY, ReplayPage, Request,
+    BoardProjection, BoardProjectionMode, Bus, BusReader, REQUEST_CAPACITY, ReplayPage, Request,
     TransactionCompletion, run_writer, writer_requests,
 };
 use journal::crossing::{Actor, Producer, Seq, TrustHead, TrustState, body};
@@ -16,11 +16,19 @@ fn writer_attributes_replay_to_waiting_heads_in_dispatch_order() {
         let reader = BusReader {
             requests,
             broadcasts: broadcasts.clone(),
+            projection_diagnostics: None,
         };
         reader.set_replay_observation(true);
         let cold = enqueue_page(&reader);
         let cold_heads = reader.enqueue_app_heads(true).unwrap();
-        scope.spawn(move || run_writer(journal, receiver, broadcasts, BoardProjectionMode::Pinned));
+        scope.spawn(move || {
+            run_writer(
+                journal,
+                receiver,
+                broadcasts,
+                BoardProjection::new(BoardProjectionMode::Pinned),
+            );
+        });
 
         let (first_page, first_turn) = cold.recv().unwrap().unwrap();
         assert_eq!(first_page.rows[0].seq, Seq::FIRST);

@@ -152,6 +152,9 @@ pub enum CommandKind {
     /// Inspect the resident’s last published live replay decision.
     ReplayDiagnosticsRead,
 
+    /// Inspect the resident's last completed Board projection page.
+    BoardProjectionRead,
+
     /// Inspect the last history scan cap decision on this Serve surface.
     HistoryCapRead,
 

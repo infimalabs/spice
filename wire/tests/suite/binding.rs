@@ -164,6 +164,7 @@ const BODIES: &[(CommandKind, &str)] = &[
     (CommandKind::ConsentRead, r#"{}"#),
     (CommandKind::ConsentPolicy, r#"{}"#),
     (CommandKind::ReplayDiagnosticsRead, r#"{}"#),
+    (CommandKind::BoardProjectionRead, r#"{}"#),
     (CommandKind::HistoryCapRead, r#"{}"#),
     (
         CommandKind::TrustPend,

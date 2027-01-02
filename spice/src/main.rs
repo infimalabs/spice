@@ -506,6 +506,10 @@ impl NativeInvocation<'_> {
             ["journal", "replay"] => {
                 deliver(&journal_command::replay::read(contract, ambient), form)
             }
+            ["journal", "board-projection"] => deliver(
+                &journal_command::board_projection::read(contract, ambient),
+                form,
+            ),
             ["journal", "verify"] => deliver(&journal_command::verify(contract, ambient), form),
             ["thread"] => deliver_display(&journal_command::thread(leaf, contract, ambient), form),
             _ => unreachable!("journal dispatch requires a journal contract"),

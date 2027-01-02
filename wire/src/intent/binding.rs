@@ -19,24 +19,24 @@ use answer::AnswerSource;
 
 use super::{ArtifactEditAnswer, TaskArtifactEdit};
 use super::{
-    BoardAnswer, BoardGraph, BoardHandout, BoardRead, ClaimAnswer, ClaimWin, ConsentAnswer,
-    ConsentDecide, ConsentPolicy, ConsentPolicyAnswer, ConsentQueueAnswer, ConsentRead,
-    DirectiveAnswer, DirectiveRef, DocLedger, GlobalSettingsAnswer, GlobalSettingsRead,
-    GlobalSettingsSet, HistoryCapAnswer, HistoryCapRead, InboxAnswer, LaneAnswer, LaneChangeAnswer,
-    LaneEffortRetune, LaneFastRetune, LaneJobAnswer, LaneJobRef, LaneJobsAnswer, LaneJobsRead,
-    LaneRead, LaneRecall, LaneRenewal, LaneRenewalAnswer, LaneRetune, LaneSeat, LaneState, LineArm,
-    LineArmAnswer, QuoteRead, RackAnswer, RackRead, RecallAnswer, RecognitionAnswer, Recognize,
-    ReplayDiagnosticsAnswer, ReplayDiagnosticsRead, RoomContribute, RoomContributeAnswer,
-    RoomContributionRead, RoomContributionReadAnswer, RoomConversationText,
-    RoomConversationTextAnswer, RoomLeave, RoomLeaveAnswer, RoomScore, RoomScoreAnswer,
-    StateAnswer, SteerInbox, SteerLineAnswer, SteerLineControl, SteerSend, TaskAdd, TaskAnswer,
-    TaskClose, TaskConclude, TaskDefer, TaskDelete, TaskDepends, TaskDetail, TaskDetailAnswer,
-    TaskDone, TaskEdit, TaskFile, TaskInvite, TaskInviteAnswer, TaskJoin, TaskListAnswer,
-    TaskMedia, TaskNote, TaskOopsAdd, TaskPlace, TaskPlaceAnswer, TaskRef, TaskRelations,
-    TaskRelationsAnswer, TaskReview, TaskShowAnswer, TaskSweep, TaskTarget, TaskTimeline,
-    TaskTimelineAnswer, TaskWake, TasteAnswer, TeamArrange, TeamConfigure, TextAnswer, TrustAnswer,
-    TrustRef, TrustReportAnswer, TrustReportRead, TrustShowAnswer, UpChange, VendorCatalog,
-    VendorCatalogAnswer,
+    BoardAnswer, BoardGraph, BoardHandout, BoardProjectionAnswer, BoardProjectionRead, BoardRead,
+    ClaimAnswer, ClaimWin, ConsentAnswer, ConsentDecide, ConsentPolicy, ConsentPolicyAnswer,
+    ConsentQueueAnswer, ConsentRead, DirectiveAnswer, DirectiveRef, DocLedger,
+    GlobalSettingsAnswer, GlobalSettingsRead, GlobalSettingsSet, HistoryCapAnswer, HistoryCapRead,
+    InboxAnswer, LaneAnswer, LaneChangeAnswer, LaneEffortRetune, LaneFastRetune, LaneJobAnswer,
+    LaneJobRef, LaneJobsAnswer, LaneJobsRead, LaneRead, LaneRecall, LaneRenewal, LaneRenewalAnswer,
+    LaneRetune, LaneSeat, LaneState, LineArm, LineArmAnswer, QuoteRead, RackAnswer, RackRead,
+    RecallAnswer, RecognitionAnswer, Recognize, ReplayDiagnosticsAnswer, ReplayDiagnosticsRead,
+    RoomContribute, RoomContributeAnswer, RoomContributionRead, RoomContributionReadAnswer,
+    RoomConversationText, RoomConversationTextAnswer, RoomLeave, RoomLeaveAnswer, RoomScore,
+    RoomScoreAnswer, StateAnswer, SteerInbox, SteerLineAnswer, SteerLineControl, SteerSend,
+    TaskAdd, TaskAnswer, TaskClose, TaskConclude, TaskDefer, TaskDelete, TaskDepends, TaskDetail,
+    TaskDetailAnswer, TaskDone, TaskEdit, TaskFile, TaskInvite, TaskInviteAnswer, TaskJoin,
+    TaskListAnswer, TaskMedia, TaskNote, TaskOopsAdd, TaskPlace, TaskPlaceAnswer, TaskRef,
+    TaskRelations, TaskRelationsAnswer, TaskReview, TaskShowAnswer, TaskSweep, TaskTarget,
+    TaskTimeline, TaskTimelineAnswer, TaskWake, TasteAnswer, TeamArrange, TeamConfigure,
+    TextAnswer, TrustAnswer, TrustRef, TrustReportAnswer, TrustReportRead, TrustShowAnswer,
+    UpChange, VendorCatalog, VendorCatalogAnswer,
 };
 
 /// Which intent DTO a command kind's body decodes into.
@@ -152,6 +152,8 @@ pub enum BodyShape {
     ConsentPolicy,
     /// [`ReplayDiagnosticsRead`]
     ReplayDiagnosticsRead,
+    /// [`BoardProjectionRead`]
+    BoardProjectionRead,
     /// [`HistoryCapRead`]
     HistoryCapRead,
     /// [`TrustReportRead`]
@@ -257,6 +259,8 @@ pub enum AnswerShape {
     ConsentPolicy,
     /// [`ReplayDiagnosticsAnswer`]
     ReplayDiagnostics,
+    /// [`BoardProjectionAnswer`]
+    BoardProjection,
     /// [`HistoryCapAnswer`]
     HistoryCap,
     /// [`RackAnswer`]
@@ -359,6 +363,8 @@ pub enum CommandAnswer {
     ConsentPolicy(ConsentPolicyAnswer),
     /// [`AnswerShape::ReplayDiagnostics`]
     ReplayDiagnostics(Box<ReplayDiagnosticsAnswer>),
+    /// [`AnswerShape::BoardProjection`]
+    BoardProjection(Box<BoardProjectionAnswer>),
     /// [`AnswerShape::HistoryCap`]
     HistoryCap(Box<HistoryCapAnswer>),
     /// [`AnswerShape::Rack`]
@@ -435,6 +441,7 @@ impl CommandAnswer {
             Self::ConsentQueue(_) => AnswerShape::ConsentQueue,
             Self::ConsentPolicy(_) => AnswerShape::ConsentPolicy,
             Self::ReplayDiagnostics(_) => AnswerShape::ReplayDiagnostics,
+            Self::BoardProjection(_) => AnswerShape::BoardProjection,
             Self::HistoryCap(_) => AnswerShape::HistoryCap,
             Self::Rack(_) => AnswerShape::Rack,
             Self::GlobalSettings(_) => AnswerShape::GlobalSettings,
@@ -525,6 +532,9 @@ impl CommandKind {
             Self::TopicRead => Binding::of(BodyShape::TopicRead, AnswerShape::Topic),
             Self::TopicEdit => Binding::of(BodyShape::TopicEdit, AnswerShape::Topic),
             Self::HistoryCapRead => Binding::of(BodyShape::HistoryCapRead, AnswerShape::HistoryCap),
+            Self::BoardProjectionRead => {
+                Binding::of(BodyShape::BoardProjectionRead, AnswerShape::BoardProjection)
+            }
             Self::LaneJobsRead => Binding::of(BodyShape::LaneJobs, AnswerShape::LaneJobs),
             Self::LaneJobRead | Self::LaneJobStop => {
                 Binding::of(BodyShape::LaneJob, AnswerShape::LaneJob)
@@ -794,6 +804,8 @@ pub enum Intent {
     GlobalSettingsRead(GlobalSettingsRead),
     /// [`BodyShape::ReplayDiagnosticsRead`]
     ReplayDiagnosticsRead(ReplayDiagnosticsRead),
+    /// [`BodyShape::BoardProjectionRead`]
+    BoardProjectionRead(BoardProjectionRead),
     /// [`BodyShape::HistoryCapRead`]
     HistoryCapRead(HistoryCapRead),
     /// [`BodyShape::GlobalSettingsSet`]
@@ -923,6 +935,9 @@ impl Intent {
             Self::TopicEdit(_) => BodyShape::TopicEdit,
             Self::LaneJobs(_) => BodyShape::LaneJobs,
             Self::LaneJob(_) => BodyShape::LaneJob,
+            Self::ReplayDiagnosticsRead(_)
+            | Self::BoardProjectionRead(_)
+            | Self::HistoryCapRead(_) => self.diagnostic_shape(),
             Self::PrincipalDirectoryRead(_)
             | Self::PrincipalRead(_)
             | Self::PrincipalAdmit(_)
@@ -975,8 +990,6 @@ impl Intent {
             | Self::ConsentDecide(_)
             | Self::ConsentRead(_)
             | Self::ConsentPolicy(_)
-            | Self::ReplayDiagnosticsRead(_)
-            | Self::HistoryCapRead(_)
             | Self::TrustReportRead(_)
             | Self::TrustRef(_)
             | Self::LaneRead(_)
@@ -1063,6 +1076,15 @@ impl Intent {
         }
     }
 
+    const fn diagnostic_shape(&self) -> BodyShape {
+        match self {
+            Self::ReplayDiagnosticsRead(_) => BodyShape::ReplayDiagnosticsRead,
+            Self::BoardProjectionRead(_) => BodyShape::BoardProjectionRead,
+            Self::HistoryCapRead(_) => BodyShape::HistoryCapRead,
+            _ => panic!("diagnostic shape partition is closed"),
+        }
+    }
+
     const fn runtime_shape(&self) -> BodyShape {
         match self {
             Self::SteerSend(_) => BodyShape::SteerSend,
@@ -1074,8 +1096,6 @@ impl Intent {
             Self::ConsentDecide(_) => BodyShape::ConsentDecide,
             Self::ConsentRead(_) => BodyShape::ConsentRead,
             Self::ConsentPolicy(_) => BodyShape::ConsentPolicy,
-            Self::ReplayDiagnosticsRead(_) => BodyShape::ReplayDiagnosticsRead,
-            Self::HistoryCapRead(_) => BodyShape::HistoryCapRead,
             Self::TrustReportRead(_) => BodyShape::TrustReportRead,
             Self::TrustRef(_) => BodyShape::TrustRef,
             Self::LaneRead(_) => BodyShape::LaneRead,
@@ -1113,6 +1133,7 @@ impl BodyShape {
             Self::TopicRead => Ok(Intent::TopicRead(crate::decode(bytes)?)),
             Self::TopicEdit => Ok(Intent::TopicEdit(crate::decode(bytes)?)),
             Self::HistoryCapRead => Ok(Intent::HistoryCapRead(crate::decode(bytes)?)),
+            Self::BoardProjectionRead => Ok(Intent::BoardProjectionRead(crate::decode(bytes)?)),
             _ if self.is_board_body() => self.decode_board_body(bytes),
             _ => self.decode_runtime_body(bytes),
         }

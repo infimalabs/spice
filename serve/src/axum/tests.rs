@@ -1214,5 +1214,6 @@ async fn live_server_keeps_serving_an_admitted_generation_from_memory() {
 }
 
 mod app;
+mod board_projection;
 mod lifecycle;
 mod principals;

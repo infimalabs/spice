@@ -70,6 +70,7 @@ impl CommandKind {
         Self::ConsentPolicy,
         Self::ConsentDecide,
         Self::ReplayDiagnosticsRead,
+        Self::BoardProjectionRead,
         Self::HistoryCapRead,
         Self::TrustPend,
         Self::TrustGrant,
@@ -160,6 +161,7 @@ impl CommandKind {
             | Self::TopicRead
             | Self::TopicEdit
             | Self::ReplayDiagnosticsRead
+            | Self::BoardProjectionRead
             | Self::HistoryCapRead
             | Self::ConsentRead
             | Self::ConsentPolicy
@@ -301,6 +303,7 @@ impl CommandKind {
             Self::ConsentPolicy => "consent::policy",
             Self::ConsentDecide => "consent::decide",
             Self::ReplayDiagnosticsRead => "journal::replay",
+            Self::BoardProjectionRead => "journal::board-projection",
             Self::HistoryCapRead => "serve::history-cap",
             _ => panic!("command spelling partition is closed"),
         }
@@ -374,6 +377,7 @@ impl CommandKind {
                 | Self::ConsentRead
                 | Self::ConsentPolicy
                 | Self::ReplayDiagnosticsRead
+                | Self::BoardProjectionRead
                 | Self::HistoryCapRead
                 | Self::LaneRead
                 | Self::LaneJobsRead

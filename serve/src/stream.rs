@@ -223,6 +223,10 @@ impl Source {
         }
     }
 
+    pub(crate) fn board_projection_status(&self) -> wire::intent::BoardProjectionStatus {
+        self.bus.board_projection_status()
+    }
+
     /// Capture configuration after the surface has admitted the connection probe.
     pub(crate) fn capture_pong(&self, id: wire::CanonicalUuid) -> Result<StreamFrame, Failure> {
         let config_revision = (self.config_revision.capture)().map_err(Failure::Fault)?;

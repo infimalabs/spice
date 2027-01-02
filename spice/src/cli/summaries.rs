@@ -78,6 +78,10 @@ const SUMMARIES: &[(&str, &str)] = &[
         "Inspect the resident’s last published replay page decision",
     ),
     (
+        "journal board-projection",
+        "Inspect the resident's last completed Board projection page",
+    ),
+    (
         "demo",
         "Serve the installed appliance from an isolated demo repository",
     ),

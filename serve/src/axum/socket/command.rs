@@ -63,8 +63,12 @@ async fn route_command(
             return CommandRoute::Flow(SessionFlow::Continue);
         }
     };
-    if command.kind() == wire::CommandKind::HistoryCapRead {
-        let outcome = history_cap(state);
+    let immediate = match command.kind() {
+        wire::CommandKind::HistoryCapRead => Some(history_cap(state)),
+        wire::CommandKind::BoardProjectionRead => Some(board_projection(state)),
+        _ => None,
+    };
+    if let Some(outcome) = immediate {
         send_encoded(socket, &CommandResponse::from(&command).bind(outcome)).await;
         return CommandRoute::Flow(SessionFlow::Continue);
     }
@@ -106,6 +110,26 @@ fn history_cap(state: &SurfaceState) -> wire::Outcome<wire::intent::CommandAnswe
             resident: state.epoch,
             policy_revision: history::POLICY_REVISION,
             last_decision,
+        })),
+    })
+}
+
+fn board_projection(state: &SurfaceState) -> wire::Outcome<wire::intent::CommandAnswer> {
+    use wire::intent::{BoardProjectionAnswer, BoardProjectionStatus, CommandAnswer};
+
+    let projection = match state.admission.try_lock() {
+        Ok(admission) if *admission != Admission::Open => return closing_refusal(),
+        Ok(_) => state.stream.as_ref().map_or(
+            BoardProjectionStatus::PublicationUnavailable,
+            crate::stream::Source::board_projection_status,
+        ),
+        Err(_) => BoardProjectionStatus::PublicationBusy,
+    };
+    wire::Outcome::Reply(wire::Reply {
+        position: wire::ReplyPosition::Direct {},
+        body: CommandAnswer::BoardProjection(Box::new(BoardProjectionAnswer {
+            resident: state.epoch,
+            projection,
         })),
     })
 }
