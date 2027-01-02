@@ -2,12 +2,16 @@
 
 use std::fmt;
 
-use gate::{ActionKey, ExecutionPhase, PassReceipt, PhaseTiming, ReceiptId, ReceiptReader};
+use gate::{
+    ActionKey, CargoTestTiming, ExecutionPhase, PassReceipt, PhaseTiming, ReceiptId, ReceiptReader,
+};
 use kens::evidence::Evidence;
 use serde::{Serialize, Serializer};
 use wire::{CanonicalUuid, Digest, Outcome};
 
 use super::{Failure, current_repository, direct};
+
+mod timing;
 
 pub(crate) fn receipts(matches: &clap::ArgMatches) -> Outcome<ReceiptReport> {
     match inspect(matches) {
@@ -50,31 +54,33 @@ fn invalid(expected: &str, error: impl fmt::Display) -> Failure {
 pub(crate) struct ReceiptReport {
     scope: &'static str,
     requested_run: Option<CanonicalUuid>,
-    executable_overlap_ms: Millis,
+    executable_overlap_us: Measurement,
     receipts: Vec<Row>,
 }
 
 impl ReceiptReport {
     fn read(reader: &ReceiptReader, ids: Vec<ReceiptId>, run: Option<CanonicalUuid>) -> Self {
+        let receipts: Vec<_> = ids
+            .into_iter()
+            .map(|receipt| {
+                let reading = match reader.read(&receipt) {
+                    Ok(Some(record)) => {
+                        Reading::Recorded(Box::new(Recorded::from_receipt(record, run)))
+                    }
+                    Ok(None) => Reading::Missing,
+                    Err(error) => Reading::Unreadable {
+                        reason: error.reason(),
+                        detail: error.detail().to_owned(),
+                    },
+                };
+                Row { receipt, reading }
+            })
+            .collect();
         Self {
             scope: "requested-receipts-only",
             requested_run: run,
-            // Receipt phase totals have no common origin or executable intervals.
-            executable_overlap_ms: Millis(Evidence::Unavailable),
-            receipts: ids
-                .into_iter()
-                .map(|receipt| {
-                    let reading = match reader.read(&receipt) {
-                        Ok(Some(record)) => Reading::Recorded(Recorded::from_receipt(record, run)),
-                        Ok(None) => Reading::Missing,
-                        Err(error) => Reading::Unreadable {
-                            reason: error.reason(),
-                            detail: error.detail().to_owned(),
-                        },
-                    };
-                    Row { receipt, reading }
-                })
-                .collect(),
+            executable_overlap_us: Measurement::observed(timing::overlap(&receipts, run)),
+            receipts,
         }
     }
 }
@@ -89,7 +95,7 @@ struct Row {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 enum Reading {
-    Recorded(Recorded),
+    Recorded(Box<Recorded>),
     Missing,
     Unreadable {
         reason: &'static str,
@@ -107,8 +113,13 @@ struct Recorded {
     appliance_revision: Option<Digest>,
     run_relation: RunRelation,
     action_elapsed_ms: u64,
-    lease_wait_ms: Millis,
+    lease_wait_ms: Measurement,
     phase_timings: Option<Vec<PhaseTiming>>,
+    cargo_test_v1: Option<CargoTestTiming>,
+    #[serde(skip)]
+    target: Option<String>,
+    #[serde(skip)]
+    profile: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -135,13 +146,15 @@ impl Recorded {
     fn from_receipt(receipt: PassReceipt, run: Option<CanonicalUuid>) -> Self {
         let producer = receipt.producer();
         let diagnostics = receipt.diagnostics();
-        Self {
+        let mut recorded = Self {
             action_key: receipt.action().clone(),
             action: producer.action.clone(),
             action_spec: receipt.action_spec().clone(),
             input_manifest: receipt.input_manifest().clone(),
             producer_run: producer.run,
             appliance_revision: producer.appliance_generation.clone(),
+            target: producer.target.clone(),
+            profile: producer.profile.clone(),
             run_relation: match (run, producer.run) {
                 (None, _) => RunRelation::NotCompared,
                 (Some(_), None) => RunRelation::RunUnavailable,
@@ -149,21 +162,27 @@ impl Recorded {
                 (Some(_), Some(_)) => RunRelation::OtherRun,
             },
             action_elapsed_ms: receipt.duration_millis(),
-            lease_wait_ms: Millis::observed(diagnostics.and_then(|d| d.queue_millis)),
-            phase_timings: receipt.into_diagnostics().map(|record| record.phases),
+            lease_wait_ms: Measurement::observed(diagnostics.and_then(|d| d.queue_millis)),
+            phase_timings: None,
+            cargo_test_v1: None,
+        };
+        if let Some(diagnostics) = receipt.into_diagnostics() {
+            recorded.phase_timings = Some(diagnostics.phases);
+            recorded.cargo_test_v1 = diagnostics.cargo_test_v1;
         }
+        recorded
     }
 }
 
-struct Millis(Evidence<u64>);
+struct Measurement(Evidence<u64>);
 
-impl Millis {
+impl Measurement {
     fn observed(value: Option<u64>) -> Self {
         Self(value.map_or(Evidence::Unavailable, Evidence::Exact))
     }
 }
 
-impl Serialize for Millis {
+impl Serialize for Measurement {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0 {
             Evidence::Exact(value) => serializer.serialize_u64(value),
@@ -173,7 +192,7 @@ impl Serialize for Millis {
     }
 }
 
-impl fmt::Display for Millis {
+impl fmt::Display for Measurement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Evidence::Exact(value) => write!(f, "{value}"),
@@ -197,7 +216,11 @@ impl fmt::Display for ReceiptReport {
                 Reading::Recorded(record) => record.fmt(f)?,
             }
         }
-        write!(f, "executable overlap: {}", self.executable_overlap_ms)
+        write!(
+            f,
+            "test launcher overlap (µs): {}",
+            self.executable_overlap_us
+        )
     }
 }
 
@@ -232,6 +255,11 @@ impl fmt::Display for Recorded {
                     write!(f, " {name}={}", timing.millis)?;
                 }
             }
+        }
+        write!(f, "\n  cargo test: ")?;
+        match &self.cargo_test_v1 {
+            Some(timing) => timing::display(timing, f)?,
+            None => write!(f, "prebuild role and launcher coverage unknown")?,
         }
         writeln!(f)
     }
