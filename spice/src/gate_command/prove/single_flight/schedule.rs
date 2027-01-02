@@ -1,8 +1,9 @@
 use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use gate::{CargoGateShardKind, GateId};
+use gate::{CargoGateActivity, CargoGateShardKind, GateId};
 
 const CPUS_PER_ACTION: usize = 3;
 const MAX_PARALLEL_ACTIONS: usize = 2;
@@ -81,6 +82,56 @@ impl Wave {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Direct(usize),
+    Load(Budget),
+    Coalesced(usize),
+}
+
+impl Mode {
+    pub(super) fn shared_prebuild(budget: Budget) -> Self {
+        match budget.limit(None) {
+            1 => Self::Direct(1),
+            width => Self::Coalesced(width),
+        }
+    }
+
+    fn limit(self, prebuild_owned: bool, load: &mut impl FnMut() -> Option<f64>) -> usize {
+        match self {
+            Self::Direct(width) => width,
+            Self::Load(budget) => budget.limit(load()),
+            // This test wave shares one prebuild. A second worker may wait
+            // for it, but cannot start another compiler or release a slot.
+            Self::Coalesced(width) if prebuild_owned => width,
+            Self::Coalesced(_) => 1,
+        }
+    }
+}
+
+enum Event<R> {
+    PrebuildOwned(usize),
+    Completed(usize, thread::Result<R>),
+}
+
+pub(super) struct PrebuildWitness<R> {
+    index: usize,
+    reported: AtomicBool,
+    events: mpsc::Sender<Event<R>>,
+}
+
+impl<R> PrebuildWitness<R> {
+    pub(super) fn observe(&self, activity: &CargoGateActivity<'_>) {
+        if matches!(
+            activity,
+            CargoGateActivity::Prebuild | CargoGateActivity::TestExecutable(_)
+        ) && !self.reported.swap(true, Ordering::Relaxed)
+        {
+            let _ = self.events.send(Event::PrebuildOwned(self.index));
+        }
+    }
+}
+
 /// Execute one dependency-independent wave under a dynamic host bound and
 /// return results in canonical input order.
 ///
@@ -88,9 +139,9 @@ impl Wave {
 /// and the dispatched prefix is returned.
 pub(super) fn execute<A, R>(
     actions: Vec<A>,
-    budget: Budget,
+    mode: Mode,
     mut load: impl FnMut() -> Option<f64>,
-    execute: impl Fn(A) -> R + Sync,
+    execute: impl Fn(A, Option<PrebuildWitness<R>>) -> R + Sync,
     halts: impl Fn(&R) -> bool,
 ) -> Result<Vec<R>, WorkerPanic>
 where
@@ -101,50 +152,84 @@ where
     let mut pending = actions.into_iter().enumerate();
     let mut next = pending.next();
     let mut results = (0..total).map(|_| None).collect::<Vec<_>>();
-    let mut active = 0_usize;
+    let mut active = [None; MAX_PARALLEL_ACTIONS];
     let mut panic = None;
     let mut halted = false;
+    let mut prebuild_owned = false;
 
     thread::scope(|scope| {
-        let (completed, completions) = mpsc::channel();
-        while next.is_some() || active != 0 {
-            let limit = budget.limit(load());
-            while panic.is_none() && !halted && active < limit {
-                let Some((index, action)) = next.take() else {
-                    break;
-                };
-                next = pending.next();
-                let completed = completed.clone();
-                let execute = &execute;
-                scope.spawn(move || {
-                    let outcome =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(action)));
-                    let _ = completed.send((index, outcome));
-                });
-                active += 1;
-            }
-            if active == 0 {
-                break;
-            }
-            let (index, outcome) = completions
-                .recv()
-                .expect("every proof worker reports before its scope ends");
-            active -= 1;
-            match outcome {
-                Ok(result) => {
-                    halted |= halts(&result);
-                    results[index] = Some(result);
-                }
-                Err(payload) => {
-                    let detail = panic_detail(payload.as_ref());
-                    if panic
-                        .as_ref()
-                        .is_none_or(|current: &WorkerPanic| index < current.index)
-                    {
-                        panic = Some(WorkerPanic { index, detail });
+        let (events, mailbox) = mpsc::channel();
+        let mut received = None;
+        loop {
+            // Consume all outstanding results before making another start
+            // decision, including a refusal that follows a phase notification.
+            while let Some(event) = received.take().or_else(|| mailbox.try_recv().ok()) {
+                match event {
+                    Event::PrebuildOwned(index) => {
+                        prebuild_owned |= active.contains(&Some(index));
+                    }
+                    Event::Completed(index, outcome) => {
+                        let slot = active
+                            .iter_mut()
+                            .find(|slot| **slot == Some(index))
+                            .expect("only a dispatched worker completes");
+                        *slot = None;
+                        match outcome {
+                            Ok(result) => {
+                                halted |= halts(&result);
+                                results[index] = Some(result);
+                            }
+                            Err(payload) => {
+                                let detail = panic_detail(payload.as_ref());
+                                if panic
+                                    .as_ref()
+                                    .is_none_or(|current: &WorkerPanic| index < current.index)
+                                {
+                                    panic = Some(WorkerPanic { index, detail });
+                                }
+                            }
+                        }
                     }
                 }
             }
+            if next.is_some() && panic.is_none() && !halted {
+                let limit = mode.limit(prebuild_owned, &mut load);
+                let running = active.iter().flatten().count();
+                for _ in running..limit {
+                    let Some((index, action)) = next.take() else {
+                        break;
+                    };
+                    next = pending.next();
+                    *active
+                        .iter_mut()
+                        .find(|slot| slot.is_none())
+                        .expect("hard proof ceiling") = Some(index);
+                    let events = events.clone();
+                    let can_witness =
+                        next.is_some() && matches!(mode, Mode::Coalesced(_)) && !prebuild_owned;
+                    let execute = &execute;
+                    scope.spawn(move || {
+                        let prebuild = can_witness.then(|| PrebuildWitness {
+                            index,
+                            reported: AtomicBool::new(false),
+                            events: events.clone(),
+                        });
+                        let outcome =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                execute(action, prebuild)
+                            }));
+                        let _ = events.send(Event::Completed(index, outcome));
+                    });
+                }
+            }
+            if active.iter().all(Option::is_none) {
+                break;
+            }
+            received = Some(
+                mailbox
+                    .recv()
+                    .expect("every worker reports before its scope ends"),
+            );
         }
     });
 
@@ -205,6 +290,52 @@ mod tests {
     }
 
     #[test]
+    fn shared_prebuild_owner_can_admit_a_sibling_before_build_completion() {
+        let (started, start) = mpsc::channel();
+        let start = Mutex::new(start);
+        let owner_entered = AtomicBool::new(false);
+        let result = execute(
+            vec![0_u8, 1],
+            Mode::shared_prebuild(Budget::from_capacity(8, 2)),
+            || panic!("shared test prebuild does not sample host load"),
+            |action, release| {
+                if action == 0 {
+                    owner_entered.store(true, Ordering::Release);
+                    release
+                        .expect("first action can witness shared ownership")
+                        .observe(&CargoGateActivity::Prebuild);
+                    start
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(testing::DEADLOCK_GUARD)
+                        .unwrap();
+                } else {
+                    assert!(owner_entered.load(Ordering::Acquire));
+                    started.send(()).unwrap();
+                }
+                action
+            },
+            |_| false,
+        );
+        assert_eq!(result, Ok(vec![0, 1]));
+    }
+
+    #[test]
+    fn waiting_for_a_prebuild_does_not_witness_ownership() {
+        let (events, mailbox) = mpsc::channel();
+        let prebuild = PrebuildWitness::<()> {
+            index: 0,
+            reported: AtomicBool::new(false),
+            events,
+        };
+        prebuild.observe(&CargoGateActivity::AwaitingPrebuild);
+        assert!(matches!(mailbox.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+        let mode = Mode::shared_prebuild(Budget::from_capacity(8, 2));
+        assert_eq!(mode.limit(false, &mut || None), 1);
+    }
+
+    #[test]
     fn independent_actions_overlap_and_results_keep_canonical_order() {
         let released = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_release = Arc::clone(&released);
@@ -212,9 +343,9 @@ mod tests {
         let run = thread::spawn(move || {
             execute(
                 vec![0_u8, 1],
-                Budget::from_capacity(8, 2),
+                Mode::Load(Budget::from_capacity(8, 2)),
                 || Some(0.0),
-                move |action| {
+                move |action, _| {
                     started.send(action).expect("scheduler observes start");
                     let (lock, ready) = &*worker_release;
                     let mut release = lock.lock().expect("release lock");
@@ -246,9 +377,9 @@ mod tests {
         let observed = Arc::clone(&dispatched);
         let result = execute(
             vec![0_u8, 1],
-            Budget::from_capacity(1, 2),
+            Mode::Load(Budget::from_capacity(1, 2)),
             || Some(0.0),
-            move |action| {
+            move |action, _| {
                 observed.lock().expect("dispatch record").push(action);
                 if action == 0 {
                     panic!("first action fails");
@@ -278,9 +409,9 @@ mod tests {
         let observed = Arc::clone(&dispatched);
         let result = execute(
             vec![0_u8, 1, 2],
-            Budget::from_capacity(1, 2),
+            Mode::Load(Budget::from_capacity(1, 2)),
             || Some(0.0),
-            move |action| {
+            move |action, _| {
                 observed.lock().expect("dispatch record").push(action);
                 action
             },
@@ -297,9 +428,9 @@ mod tests {
         let sibling_can_finish = Mutex::new(sibling_can_finish);
         let result = execute(
             vec![0_u8, 1, 2, 3],
-            Budget::from_capacity(8, MAX_PARALLEL_ACTIONS),
+            Mode::Direct(MAX_PARALLEL_ACTIONS),
             || Some(0.0),
-            |action| {
+            |action, _| {
                 if action == 0 {
                     sibling_can_finish
                         .lock()

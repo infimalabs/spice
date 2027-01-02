@@ -22,6 +22,14 @@ pub(super) struct Execution {
     source: SourceExecution,
 }
 
+impl Execution {
+    pub(super) fn shares_compiler_with(&self, other: &Self) -> bool {
+        self.shard.kind() == CargoGateShardKind::Test
+            && other.shard.kind() == CargoGateShardKind::Test
+            && Arc::ptr_eq(&self.prebuild, &other.prebuild)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct SourceExecution {
     pub(super) home: std::sync::Arc<spice::cargo_isolation::PreparedHome>,

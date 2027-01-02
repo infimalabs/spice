@@ -132,6 +132,7 @@ impl ExecutionWork {
         run: wire::CanonicalUuid,
         progress: &Progress,
         captures: &Captures,
+        prebuild: Option<schedule::PrebuildWitness<ExecutionResult>>,
     ) -> ExecutionResult {
         let Self {
             action,
@@ -143,7 +144,14 @@ impl ExecutionWork {
         let cargo = matches!(&action.execution, super::PreparedExecution::Cargo(_));
         let execute = |activity| super::execute(action, captures, run, queued, activity);
         let (result, elapsed) = if cargo {
-            super::cargo::watch(progress, &step, execute)
+            super::cargo::watch(
+                progress,
+                &step,
+                prebuild.map(|witness| {
+                    move |activity: &gate::CargoGateActivity<'_>| witness.observe(activity)
+                }),
+                execute,
+            )
         } else {
             progress.during(&step, || execute(None))
         };
@@ -153,6 +161,24 @@ impl ExecutionWork {
             result: Box::new(result),
             elapsed,
         }
+    }
+}
+
+fn wave_admission(actions: &[(usize, PreparedAction)], budget: schedule::Budget) -> schedule::Mode {
+    let [(_, first), rest @ ..] = actions else {
+        return schedule::Mode::Direct(1);
+    };
+    if rest.is_empty() {
+        return schedule::Mode::Direct(1);
+    }
+    if let super::PreparedExecution::Cargo(first) = &first.execution
+        && rest.iter().all(|(_, action)| {
+            matches!(&action.execution, super::PreparedExecution::Cargo(next) if first.shares_compiler_with(next))
+        })
+    {
+        schedule::Mode::shared_prebuild(budget)
+    } else {
+        schedule::Mode::Load(budget)
     }
 }
 
@@ -171,6 +197,7 @@ fn run_wave(
     progress: &Progress,
     captures: &Captures,
 ) -> Result<Vec<ProveActionReport>, ProveFailure> {
+    let mode = wave_admission(&actions, budget);
     let work = actions
         .into_iter()
         .map(|(index, action)| ExecutionWork {
@@ -181,9 +208,9 @@ fn run_wave(
         .collect();
     let executed = schedule::execute(
         work,
-        budget,
+        mode,
         schedule::host_load,
-        |work| {
+        |work, prebuild| {
             let claimed = claim(store, owner, &work.action.action, &work.action.action_key);
             match claimed {
                 Ok(Claim::Present(report)) => {
@@ -191,7 +218,9 @@ fn run_wave(
                     ExecutionResult::Present(report)
                 }
                 Err(error) => ExecutionResult::ClaimFailed(error),
-                Ok(Claim::Lease(lease)) => work.run_leased(lease, run, progress, captures),
+                Ok(Claim::Lease(lease)) => {
+                    work.run_leased(lease, run, progress, captures, prebuild)
+                }
             }
         },
         ExecutionResult::failed,
