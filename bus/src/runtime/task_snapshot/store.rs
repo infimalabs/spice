@@ -337,6 +337,60 @@ impl TaskSnapshotState {
         }
     }
 
+    fn trust_covered_through(&self) -> Option<journal::crossing::Seq> {
+        match self {
+            Self::Ready(snapshot) if !snapshot.trust.is_empty() => snapshot.cursor,
+            Self::Building(build) => build.trust_covered_through,
+            _ => None,
+        }
+    }
+
+    pub(in crate::runtime) fn warm_trust_read(&self, budget: journal::FactReadBudget) -> bool {
+        matches!(self, Self::Building(build)
+            if matches!(build.stage, SnapshotStage::Trust)
+                && build.trust_covered_through.is_none()
+                && build.prior.as_ref().is_some_and(|prior| prior.trust.len() > budget.rows()))
+    }
+
+    pub(in crate::runtime) fn apply_commit(
+        &mut self,
+        journal: &mut Journal,
+        write: JournalWrite,
+        adaptive: bool,
+    ) -> Result<journal::Applied, journal::CommitError> {
+        if adaptive && let Some(through) = self.trust_covered_through() {
+            let (applied, unchanged) = journal.apply_with_trust_effect(write)?;
+            // A typed commit alone cannot vouch for a gap before its range.
+            let carried = (unchanged
+                && through.get().checked_add(1) == Some(applied.first().get()))
+            .then_some(applied.last());
+            self.restart(carried);
+            return Ok(applied);
+        }
+        let applied = journal.apply(write)?;
+        self.invalidate();
+        Ok(applied)
+    }
+
+    pub(in crate::runtime) fn invalidate(&mut self) {
+        self.restart(None);
+    }
+
+    fn restart(&mut self, trust_covered_through: Option<journal::crossing::Seq>) {
+        let (facts, prior) = match std::mem::take(self) {
+            Self::Ready(snapshot) => (snapshot.facts.clone(), snapshot.cursor.map(|_| snapshot)),
+            Self::Building(build) => (build.facts, build.prior),
+            unchanged @ (Self::Empty | Self::Fault(_)) => {
+                *self = unchanged;
+                return;
+            }
+        };
+        let mut build = TaskSnapshotBuild::new(facts);
+        build.prior = prior;
+        build.trust_covered_through = trust_covered_through;
+        *self = Self::Building(build);
+    }
+
     pub(in crate::runtime) fn current(&self) -> Result<TaskSnapshot, BusReadError> {
         match self {
             Self::Ready(snapshot) => Ok(snapshot.clone()),
@@ -357,6 +411,9 @@ pub(in crate::runtime) struct TaskSnapshotBuild {
     prior: Option<TaskSnapshot>,
     trust: Vec<JournalHead<journal::crossing::TrustHead>>,
     trust_after: Option<journal::crossing::Digest>,
+    /// The prior board's trust rows still cover this cursor. No other part
+    /// of that board gains current publication authority from this witness.
+    trust_covered_through: Option<journal::crossing::Seq>,
     stage: SnapshotStage,
     steps: u64,
 }
@@ -378,25 +435,10 @@ impl TaskSnapshotBuild {
             prior: None,
             trust: Vec::new(),
             trust_after: None,
+            trust_covered_through: None,
             stage: SnapshotStage::Facts,
             steps: 0,
         }
-    }
-}
-
-pub(in crate::runtime) fn invalidate_task_snapshot(state: &mut TaskSnapshotState) {
-    let carried = match state {
-        TaskSnapshotState::Ready(snapshot) => Some((
-            snapshot.facts.clone(),
-            snapshot.cursor.map(|_| snapshot.clone()),
-        )),
-        TaskSnapshotState::Building(build) => Some((build.facts.clone(), build.prior.clone())),
-        TaskSnapshotState::Empty | TaskSnapshotState::Fault(_) => None,
-    };
-    if let Some((facts, prior)) = carried {
-        let mut build = TaskSnapshotBuild::new(facts);
-        build.prior = prior;
-        *state = TaskSnapshotState::Building(build);
     }
 }
 
@@ -421,7 +463,7 @@ pub(in crate::runtime) fn advance_task_snapshot(
     let step = match build.stage {
         SnapshotStage::Facts => advance_facts(journal, build, budget),
         SnapshotStage::Tasks => advance_tasks(journal, build, budget),
-        SnapshotStage::Trust => advance_trust(journal, build),
+        SnapshotStage::Trust => advance_trust(journal, build, budget),
     }
     .map_err(map_read_error);
     match step {
@@ -509,19 +551,21 @@ fn advance_tasks(
 fn advance_trust(
     journal: &Journal,
     mut build: TaskSnapshotBuild,
+    budget: journal::FactReadBudget,
 ) -> Result<BuildStep, journal::ReadError<BusReadError>> {
     journal.read_with(|read| {
-        let page = read
-            .trust_head_page(
-                build.trust_after.as_ref(),
-                journal::FactReadBudget::RETAINED,
-            )
-            .map_err(BusReadError::Head)?;
-        require_cursor(page.witness, build.cursor)?;
-        build.trust.extend(page.rows);
-        build.trust_after = page.continuation;
-        if build.trust_after.is_some() {
-            return Ok(BuildStep::Pending(build));
+        let reuse =
+            build.trust_covered_through.is_some() && build.trust_covered_through == build.cursor;
+        if !reuse {
+            let page = read
+                .trust_head_page(build.trust_after.as_ref(), budget)
+                .map_err(BusReadError::Head)?;
+            require_cursor(page.witness, build.cursor)?;
+            build.trust.extend(page.rows);
+            build.trust_after = page.continuation;
+            if build.trust_after.is_some() {
+                return Ok(BuildStep::Pending(build));
+            }
         }
         let residency = read.residency_head().map_err(BusReadError::Head)?;
         let oops_generation = read.oops_generation().map_err(BusReadError::Head)?;
@@ -566,6 +610,17 @@ fn advance_trust(
             None => TaskHeadStore::from_base(std::mem::take(&mut build.tasks)),
         };
         let described_topics = descriptions(read, &build)?;
+        let trust = if reuse {
+            Arc::clone(
+                &build
+                    .prior
+                    .as_ref()
+                    .expect("covered prior trust frontier")
+                    .trust,
+            )
+        } else {
+            Arc::from(build.trust)
+        };
         Ok(BuildStep::Ready(TaskSnapshot {
             cursor: build.cursor,
             task_projection_cursor,
@@ -578,7 +633,7 @@ fn advance_trust(
             dependency_standing: allocation.standing,
             dependency_references: allocation.references,
             allocation_faults: allocation.faults,
-            trust: Arc::from(build.trust),
+            trust,
             residency,
             oops_generation,
             materialization_steps: build.steps,

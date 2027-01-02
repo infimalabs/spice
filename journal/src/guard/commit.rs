@@ -48,7 +48,27 @@ impl Journal {
 
     /// Evaluate guards and apply every proposed effect in one immediate SQLite
     /// transaction.
-    pub fn apply(&mut self, mut write: JournalWrite) -> Result<Applied, CommitError> {
+    pub fn apply(&mut self, write: JournalWrite) -> Result<Applied, CommitError> {
+        self.apply_guarded(write, None)
+    }
+
+    /// Commit and report whether the live trust frontier is proven unchanged.
+    /// `false` means a trust head or task requirement moved, even if the
+    /// resulting frontier happens to be equal.
+    pub fn apply_with_trust_effect(
+        &mut self,
+        write: JournalWrite,
+    ) -> Result<(Applied, bool), CommitError> {
+        let mut unchanged = true;
+        let applied = self.apply_guarded(write, Some(&mut unchanged))?;
+        Ok((applied, unchanged))
+    }
+
+    fn apply_guarded(
+        &mut self,
+        mut write: JournalWrite,
+        trust_unchanged: Option<&mut bool>,
+    ) -> Result<Applied, CommitError> {
         if write.facts.is_empty() {
             return Err(CommitError::Refused(GuardRefusal::new(
                 "a mutating journal transaction must append at least one fact",
@@ -74,7 +94,7 @@ impl Journal {
         let topic_mutation = apply_topic_moves(&transaction, proposed(), &assigned)?;
         let heads = std::mem::take(&mut write.heads);
         let (task_topic_mutation, changed_heads) =
-            apply_heads(&transaction, &write, heads, &assigned)?;
+            apply_heads(&transaction, &write, heads, &assigned, trust_unchanged)?;
         crate::release_notes::apply(&transaction, proposed(), &assigned).map_err(|error| {
             match error {
                 crate::release_notes::ProjectionWriteError::Sqlite(error) => sqlite_fault(error),
@@ -777,6 +797,7 @@ fn reconcile_task_liveness(
     transaction: &Transaction<'_>,
     stamp: &str,
     seq: wire::Seq,
+    trust_unchanged: &mut Option<&mut bool>,
 ) -> Result<bool, CommitError> {
     let (bytes, workflow_body, owner): (Vec<u8>, Vec<u8>, Option<String>) = transaction
         .query_row(
@@ -805,8 +826,12 @@ fn reconcile_task_liveness(
             crate::topic::UNPLACED_PAST_FIRST_PHASE
         ))));
     }
-    crate::active_trust::reconcile(transaction, stamp, owner.as_deref(), &head, &workflow)
-        .map_err(sqlite_fault)?;
+    let changed =
+        crate::active_trust::reconcile(transaction, stamp, owner.as_deref(), &head, &workflow)
+            .map_err(sqlite_fault)?;
+    if let Some(unchanged) = trust_unchanged.as_deref_mut() {
+        *unchanged &= !changed;
+    }
     if pending == head.topic.nodes.is_some() {
         return Ok(false);
     }
@@ -846,6 +871,7 @@ fn apply_heads(
     write: &JournalWrite,
     heads: Vec<HeadUpdate>,
     assigned: &[wire::Seq],
+    mut trust_unchanged: Option<&mut bool>,
 ) -> Result<(bool, proposals::Changes), CommitError> {
     let (facts, origin, at) = (&write.facts, &write.origin, write.at);
     let mut ledger = super::generation::Ledger::new(&write.actor, facts, assigned);
@@ -936,10 +962,14 @@ fn apply_heads(
                 .or_insert((row.seq, false));
         }
         apply_head_row(transaction, &row)?;
+        if let Some(unchanged) = trust_unchanged.as_deref_mut() {
+            *unchanged &= row.trust_rank.is_none();
+        }
     }
     ledger.finish(transaction)?;
     for (stamp, (seq, _)) in &topic_liveness {
-        task_topic_mutation |= reconcile_task_liveness(transaction, stamp, *seq)?;
+        task_topic_mutation |=
+            reconcile_task_liveness(transaction, stamp, *seq, &mut trust_unchanged)?;
     }
     Ok((task_topic_mutation, topic_liveness))
 }

@@ -113,7 +113,7 @@ fn one_writer_commits_then_broadcasts_monotone_cursors() {
 }
 
 #[test]
-fn trust_only_commits_refresh_immutable_task_snapshots_at_the_commit_cursor() {
+fn trust_frontier_is_carried_only_across_proven_unrelated_commits() {
     let bus = Bus::start(Journal::in_memory().expect("in-memory authority"))
         .expect("dedicated writer starts");
     let digest: Digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -125,24 +125,12 @@ fn trust_only_commits_refresh_immutable_task_snapshots_at_the_commit_cursor() {
         instant("2030-04-12T18:44:09.271Z"),
         Producer::CommandDoor,
     );
-    let fact = pended
-        .fact(
-            body::TrustPended {
-                surface: "spice".to_owned(),
-                digest: digest.clone(),
-                worktree: Some("/producer/worktree".to_owned()),
-                previous: None,
-                documents: None,
-            },
-            FactCause::Root,
-        )
-        .expect("trust pend fact builds");
-    let head_digest = digest.clone();
-    pended.trust_head(fact, move |_| TrustHead {
-        digest: head_digest,
-        state: TrustState::Pended,
-        worktree: Some("/producer/worktree".to_owned()),
-    });
+    pend_trust(&mut pended, digest.clone(), "spice");
+    pend_trust(
+        &mut pended,
+        format!("{:064x}", 1).parse().unwrap(),
+        "unrelated surface",
+    );
     let task = journal::crossing::TaskStamp::for_micros(999).expect("trust task stamp");
     let task_phase = phase("todo");
     let added = pended
@@ -160,7 +148,7 @@ fn trust_only_commits_refresh_immutable_task_snapshots_at_the_commit_cursor() {
         );
         head
     });
-    pended.workflow_head(task, added, move |_| WorkflowHead {
+    pended.workflow_head(task.clone(), added, move |_| WorkflowHead {
         flow: vec![Phase::Draft, task_phase],
         phase: task_phase,
         status: WorkflowStatus::pending(),
@@ -168,22 +156,35 @@ fn trust_only_commits_refresh_immutable_task_snapshots_at_the_commit_cursor() {
         submitted: false,
         generation: 0,
     });
-    append_trust_fleet(&mut pended);
     let first = committed(bus.commit(pended).expect("trust pend commits"));
     let before = bus.task_snapshot().expect("pended snapshot reads");
     assert_eq!(before.cursor(), first.cursor().position());
-    assert_eq!(
-        before.trust().len(),
-        1,
-        "retained exact-digest authority does not grow the live task snapshot"
-    );
+    assert_eq!(before.trust().len(), 1);
     let before_target = trust_head(&before, &digest);
-    assert_eq!(before_target.body().state, TrustState::Pended);
-    assert_eq!(before.facts().latest_trust_digest("spice"), Some(&digest));
     let requirements = EnvironmentRequirements::one(
         journal::crossing::EnvironmentRequirement::trust_grant(digest.clone()),
     );
     assert!(!requirements.are_satisfied_by(&before.environment()));
+
+    let unrelated = committed(
+        bus.commit(unrelated_fact(before.cursor().unwrap()))
+            .unwrap(),
+    );
+    let reused = bus.task_snapshot().unwrap();
+    assert_eq!(reused.cursor(), unrelated.cursor().position());
+    assert!(std::ptr::eq(before.trust(), reused.trust()));
+
+    let uncertain = unrelated_fact(reused.cursor().unwrap());
+    let unknown = bus
+        .transact(move |journal| {
+            let receipt = journal.apply(uncertain).unwrap();
+            bus::JournalTransaction::committed(receipt.last(), receipt.first(), receipt.last())
+        })
+        .unwrap();
+    let rebuilt = bus.task_snapshot().unwrap();
+    assert_eq!(rebuilt.cursor(), Some(unknown));
+    assert_eq!(rebuilt.trust(), reused.trust());
+    assert!(!std::ptr::eq(rebuilt.trust(), reused.trust()));
 
     let mut granted = JournalWrite::new(
         Actor::TEST_PRINCIPAL,
@@ -224,6 +225,11 @@ fn trust_only_commits_refresh_immutable_task_snapshots_at_the_commit_cursor() {
         TrustState::Pended,
         "the earlier snapshot remains immutable"
     );
+    let completed = delete_trusting_task(task, task_phase, after.cursor().unwrap());
+    let closed = committed(bus.commit(completed).unwrap());
+    let settled = bus.task_snapshot().unwrap();
+    assert_eq!(settled.cursor(), closed.cursor().position());
+    assert!(settled.trust().is_empty());
     bus.shutdown().expect("writer shuts down");
 }
 
@@ -769,27 +775,76 @@ fn command_receipts_refuse_body_and_answer_shapes_from_another_binding() {
         .expect_err("task::add must refuse another answer shape");
 }
 
-fn append_trust_fleet(write: &mut JournalWrite) {
-    for index in 1..300_u16 {
-        let digest: Digest = format!("{index:064x}").parse().expect("fleet digest");
-        let fact = write
-            .fact(
-                body::TrustPended {
-                    surface: format!("fleet-{index}"),
-                    digest: digest.clone(),
-                    worktree: Some("/producer/worktree".to_owned()),
-                    previous: None,
-                    documents: None,
-                },
-                FactCause::Root,
-            )
-            .expect("fleet trust fact builds");
-        write.trust_head(fact, move |_| TrustHead {
-            digest,
-            state: TrustState::Pended,
-            worktree: Some("/producer/worktree".to_owned()),
-        });
-    }
+fn pend_trust(write: &mut JournalWrite, digest: Digest, surface: &str) {
+    let fact = write
+        .fact(
+            body::TrustPended {
+                surface: surface.to_owned(),
+                digest: digest.clone(),
+                worktree: Some("/producer/worktree".to_owned()),
+                previous: None,
+                documents: None,
+            },
+            FactCause::Root,
+        )
+        .expect("trust pend fact builds");
+    write.trust_head(fact, move |_| TrustHead {
+        digest,
+        state: TrustState::Pended,
+        worktree: Some("/producer/worktree".to_owned()),
+    });
+}
+
+fn unrelated_fact(after: Seq) -> JournalWrite {
+    let mut write = JournalWrite::new(
+        Actor::TEST_PRINCIPAL,
+        "repo:genesis".parse().unwrap(),
+        instant("2030-04-12T18:44:09.271Z"),
+        Producer::ResidentRecognition,
+    );
+    write
+        .fact(
+            body::JournalBacked {
+                bundle: "unrelated to trust".to_owned(),
+                manifest: Vec::new(),
+            },
+            FactCause::Existing(after),
+        )
+        .unwrap();
+    write
+}
+
+fn delete_trusting_task(
+    task: journal::crossing::TaskStamp,
+    phase: Phase,
+    after: Seq,
+) -> JournalWrite {
+    let at = instant("2030-04-12T18:44:11.271Z");
+    let mut write = JournalWrite::new(
+        Actor::TEST_PRINCIPAL,
+        "repo:genesis".parse().unwrap(),
+        at,
+        Producer::CommandDoor,
+    );
+    let fact = write
+        .fact(
+            body::TaskDeleted {
+                task: task.clone(),
+                reason: "No longer needed.".to_owned(),
+                claimed: None,
+            },
+            FactCause::Existing(after),
+        )
+        .unwrap();
+    write.workflow_head(task, fact, move |_| WorkflowHead {
+        flow: vec![Phase::Draft, phase],
+        phase,
+        status: WorkflowStatus::deleted(at),
+        deferral: None,
+        submitted: false,
+        generation: 0,
+    });
+    write
 }
 
 fn trust_head<'a>(

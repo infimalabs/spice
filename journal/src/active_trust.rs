@@ -29,6 +29,7 @@ fn required<'head>(
 
 /// Move one task's ownership from its `stored` digest to the one its current
 /// heads require.
+/// Returns whether this task's contribution to the live frontier changed.
 ///
 /// Work is three keyed statements at most, independent of how many tasks or
 /// trust heads exist.
@@ -38,10 +39,10 @@ pub(crate) fn reconcile(
     stored: Option<&str>,
     task: &wire::TaskHead,
     workflow: &wire::WorkflowHead,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let required = required(task, workflow);
     if stored == required {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(digest) = required {
         connection.execute(
@@ -66,7 +67,7 @@ pub(crate) fn reconcile(
             [digest],
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Every task owner and every frontier count must agree with current heads.
