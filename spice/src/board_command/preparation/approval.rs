@@ -284,10 +284,9 @@ pub(in crate::board_command) fn next_duty(
     }))
 }
 
-/// All vacant independent candidates when no occupied independent peer can
-/// take the proposal at intake. Lifecycle, not approval, ranks these seats
-/// after applying current launch gates and backoff.
-pub(crate) fn vacant_peers(snapshot: &bus::TaskSnapshot) -> BTreeSet<CanonicalUuid> {
+/// Wake an independent peer first, otherwise an eligible author. Lifecycle
+/// applies its normal launch gates and backoff; no seat is reserved here.
+pub(crate) fn vacant_deciders(snapshot: &bus::TaskSnapshot) -> BTreeSet<CanonicalUuid> {
     let Some(residency) = snapshot.residency() else {
         return BTreeSet::new();
     };
@@ -296,12 +295,15 @@ pub(crate) fn vacant_peers(snapshot: &bus::TaskSnapshot) -> BTreeSet<CanonicalUu
         let Some(ProposalApproval::Team { team, authors }) = proposal.approval.as_ref() else {
             continue;
         };
-        let peers = || {
-            independent(residency.body(), *team, authors)
-                .filter(|row| !snapshot.facts().lane_held(row.lane))
-        };
-        if !peers().any(|row| row.occupant.is_some()) {
-            candidates.extend(peers().map(|row| row.lane));
+        let eligible = residency
+            .body()
+            .lanes
+            .iter()
+            .filter(|row| team_member(row, *team) && !snapshot.facts().lane_held(row.lane));
+        let has_peer = eligible.clone().any(|row| !authors.contains(&row.lane));
+        let preferred = eligible.filter(|row| !has_peer || !authors.contains(&row.lane));
+        if !preferred.clone().any(|row| row.occupant.is_some()) {
+            candidates.extend(preferred.map(|row| row.lane));
         }
     }
     candidates
@@ -342,18 +344,6 @@ pub(in crate::board_command) fn admit(
         |lane| snapshot.facts().lane_held(lane),
     )
     .ok_or_else(denied)?;
-    if matches!(route, Route::Peer | Route::LastResort)
-        && matches!(
-            request.decision.outcome,
-            DecisionOutcome::Concluded { .. } | DecisionOutcome::Collapsed { .. }
-        )
-    {
-        return Err(refusal(
-            "preparation::finish-authority",
-            Some(target.to_string()),
-            "resolve or return the proposal; Finish requires explicit Design settlement",
-        ));
-    }
     let occupant = match command.actor() {
         Actor::Lane(lane) => residency
             .body()

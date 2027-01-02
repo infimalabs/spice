@@ -61,11 +61,12 @@ the remaining seats without changing the target or repeating completed shares.
 
 ## Finishing a Design
 
-The operator finishes a root Design. A completed pass that offers no output
-opens in its usual Work row. It shows the pass fact, accepted decisions and
-comments, released output commits and final reviews, and Drafts finishing
-withdraws. Choose **Finish: delivered** or **Finish: premise failed**. A
-comment is optional for Finish. **Return to the room** requires feedback.
+A root Design's outputless pass can finish through its recorded decision
+route: the owner or an admitted team lane.
+Its Work row shows the pass fact, decisions and comments, released output
+commits and final reviews, and Drafts finishing withdraws. Choose
+**Finish: delivered** or **Finish: premise failed**. A comment is optional
+for Finish. **Return to the room** requires feedback.
 
 A termless Design needs a substantive filed candidate for its first pass.
 After a completed pass, a lane can submit a follow-up that offers no work by

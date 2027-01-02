@@ -316,20 +316,21 @@ owns each rule summarized here.
      supplies pass readiness unless another filed candidate lacks acceptance.
      In that case, edit or withdraw the named candidate before submitting.
      Submission witnesses exact statement and workflow revisions; filing never
-     releases a candidate. Adding questions restores steeping and coverage;
-     child terms never count as charges.
+     releases a candidate. Revised questions must be covered at submission;
+     they do not delay allocation after a completed pass. Child terms never
+     count as charges.
   3. **Awaiting decision**: `task decide` resolves the exact completed pass.
      An operator-created Design belongs to its creating operator. A team
      Design goes to an independent team peer at normal task intake, without
      a room message, claim, or round change. A contributing lane can decide
-     only when no independent peer can take it. Task intake names the admitted
-     route and includes the exact proposal basis for `task decide`. The operator
-     can explicitly take over a team decision; it never becomes their assigned work.
-     Acceptance releases outputs; rejection closes them. Return reopens
-     research while the charges steep the Design.
+     only when no independent peer can take it. A vacant independent peer
+     can be started immediately. If no independent or occupied team lane can
+     decide, the resident can start a vacant author through the same wake.
+     Task intake includes the exact basis and commands for its admitted
+     route. Operator takeover is explicit, never assigned.
+     Acceptance releases outputs; rejection closes them. Return reopens research.
   4. **Waiting on selected work**: the accepted work runs in the Design's
-     lifecycle wait set. Once it settles, the next pass is ready while the
-     Design's charges, including those recorded during the wait, steep it.
+     lifecycle wait set. Once it settles, the next pass is ready.
 
   A deferred Design keeps its cycle and history, but no lane may possess it
   until it wakes.
@@ -341,9 +342,10 @@ owns each rule summarized here.
   An earlier offer with execution or descendants must return to research;
   recorded decisions and released work keep their standing.
 
-  At a root, resolve or return an outstanding offer before finishing. An
-  outputless pass can finish as delivered or failed:
-  `spice task finish HANDLE --outcome delivered|failed [--note TEXT]`. Only
+  At a root, resolve or return a nonempty offer before finishing. The
+  admitted decision-maker finishes an exact outputless pass as delivered or
+  failed through `task decide`. Standalone `spice task finish HANDLE
+  --outcome delivered|failed [--note TEXT]` remains operator-only. Only
   the final holder may finish an accepted nested Design, using
   `spice task done --finish delivered|failed [--validation TEXT]`. Return any
   retained nested offer before attempting Finish. Close and Delete remain

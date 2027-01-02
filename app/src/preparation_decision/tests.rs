@@ -246,21 +246,24 @@ fn an_undecided_output_refuses_preview_until_every_offered_output_is_marked() {
 
 #[test]
 fn either_outputless_finish_accepts_an_optional_note() {
-    let tasks = vec![design()];
-    for (choice, expected) in [
+    let mut tasks = vec![design()];
+    for (duty, choice, expected) in [
         (
+            ProposalDuty::Peer,
             DesignOutcome::Delivered,
             DecisionOutcome::Concluded {
                 note: Some("reviewed the evidence".to_owned()),
             },
         ),
         (
+            ProposalDuty::LastResort,
             DesignOutcome::Failed,
             DecisionOutcome::Collapsed {
                 reason: "reviewed the evidence".to_owned(),
             },
         ),
     ] {
+        tasks[0].design_decision_duty = Some(duty);
         let mut draft = DecisionDraft::new(stamp(1), pass());
         preview(&mut draft, &tasks, Choice::Finish(choice));
         let without_note = match choice {
@@ -276,6 +279,18 @@ fn either_outputless_finish_accepts_an_optional_note() {
         assert!(submission.request.decision.basis.outputs.is_empty());
         assert_eq!(submission.request.decision.outcome, expected);
     }
+}
+
+#[test]
+fn operator_recovery_can_return_but_cannot_finish_the_teams_pass() {
+    let mut tasks = vec![design()];
+    tasks[0].design_decision_duty = Some(ProposalDuty::TakeoverWithoutPeer);
+    let mut draft = DecisionDraft::new(stamp(1), pass());
+    preview(&mut draft, &tasks, Choice::Finish(DesignOutcome::Delivered));
+    assert_eq!(refusal(&draft), "preparation::finish-authority");
+    draft.set_comment("Revisit the evidence.".to_owned());
+    preview(&mut draft, &tasks, Choice::Return);
+    assert!(submitted(&draft).request.takeover);
 }
 
 #[test]

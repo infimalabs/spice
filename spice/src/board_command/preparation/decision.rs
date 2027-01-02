@@ -409,6 +409,7 @@ fn commit_decision(
                     decided,
                     at,
                 },
+                route,
             ) {
                 Ok(closed) => closed,
                 Err(outcome) => return outcome,

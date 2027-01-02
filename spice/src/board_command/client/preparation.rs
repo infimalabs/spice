@@ -51,10 +51,23 @@ pub(super) fn decision_duty_reply(
         guidance.push_str(&format!(
             "\nOr set a verdict for each output:\nspice task decide{flag} '{template}'",
         ));
-    } else {
+    } else if duty.can_finish() {
         guidance = format!(
             "Read the finishing validation with `spice task show {task} --full`; check it names pass {source}.\n{guidance}"
         );
+        for (label, outcome) in [
+            (
+                "Finish as delivered",
+                serde_json::json!({"kind": "concluded"}),
+            ),
+            (
+                "Finish as premise failed",
+                serde_json::json!({"kind": "collapsed", "reason": ""}),
+            ),
+        ] {
+            template["outcome"] = outcome;
+            guidance.push_str(&format!("\n{label}:\nspice task decide{flag} '{template}'"));
+        }
     }
     Outcome::Reply(Reply {
         position: ReplyPosition::Snapshot(cursor),
