@@ -431,11 +431,27 @@ pub(super) fn read_index(
     layout: &Layout,
     action: &ActionKey,
 ) -> Result<Option<ActionIndex>, EvidenceStoreError> {
+    read_index_and_receipt(layout, action).map(|selected| selected.map(|(index, _)| index))
+}
+
+pub(super) fn read_index_and_receipt(
+    layout: &Layout,
+    action: &ActionKey,
+) -> Result<Option<(ActionIndex, PassReceipt)>, EvidenceStoreError> {
     let path = layout.index_path(action);
     let Some(bytes) = read_optional_regular(&path, METADATA_LIMIT)? else {
         return Ok(None);
     };
-    let index: ActionIndex = decode_canonical(&bytes, "gate-evidence::index-invalid")?;
+    let index = decode_action_index(&bytes, action)?;
+    let receipt = read_receipt(layout, &index.receipt, Some(action))?;
+    Ok(Some((index, receipt)))
+}
+
+fn decode_action_index(
+    bytes: &[u8],
+    action: &ActionKey,
+) -> Result<ActionIndex, EvidenceStoreError> {
+    let index: ActionIndex = decode_canonical(bytes, "gate-evidence::index-invalid")?;
     if index.version != ACTION_INDEX_VERSION {
         return Err(EvidenceStoreError::new(
             "gate-evidence::index-version-unsupported",
@@ -451,8 +467,7 @@ pub(super) fn read_index(
             format!("index path names {action}, body names {}", index.action),
         ));
     }
-    read_receipt(layout, &index.receipt, Some(action))?;
-    Ok(Some(index))
+    Ok(index)
 }
 
 pub(super) fn read_index_and_receipt_bounded(
@@ -464,22 +479,7 @@ pub(super) fn read_index_and_receipt_bounded(
     let Some(bytes) = budget.read_optional(&path, METADATA_LIMIT)? else {
         return Ok(None);
     };
-    let index: ActionIndex = decode_canonical(&bytes, "gate-evidence::index-invalid")?;
-    if index.version != ACTION_INDEX_VERSION {
-        return Err(EvidenceStoreError::new(
-            "gate-evidence::index-version-unsupported",
-            format!(
-                "index version {} is not {ACTION_INDEX_VERSION}",
-                index.version
-            ),
-        ));
-    }
-    if &index.action != action {
-        return Err(EvidenceStoreError::new(
-            "gate-evidence::index-action-mismatch",
-            format!("index path names {action}, body names {}", index.action),
-        ));
-    }
+    let index = decode_action_index(&bytes, action)?;
     let receipt = read_receipt_bounded(layout, &index.receipt, action, budget)?;
     Ok(Some((index, receipt)))
 }
