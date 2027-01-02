@@ -25,6 +25,8 @@ mod sources;
 pub(crate) mod unread;
 
 pub(crate) use newest::{NewestRows, newest_rows};
+#[cfg(test)]
+pub(crate) use sources::VIEWS as ROOM_SOURCE_VIEWS;
 use sources::preceding_fact;
 pub(crate) use sources::{RoomSources, SourceOwners};
 
@@ -320,14 +322,10 @@ fn history(
         eprintln!("{notice}");
     }
     let mut sources = RoomSources::new(Some(owners), &anchor);
-    let rows = recorded
-        .rows
-        .into_iter()
-        .map(|row| {
-            let key = row.publication.to_string();
-            (row.project(owners.tape, &mut sources), key)
-        })
-        .collect();
+    let rows = recorded.rows.into_iter().map(|row| {
+        let key = row.publication.to_string();
+        (row.project(owners.tape, &mut sources), key)
+    });
     let body = match page.admit(rows, recorded.population)? {
         Paged::Shown(page) => RoomHistory::Shown {
             room: recorded.room,

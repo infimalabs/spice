@@ -10,6 +10,10 @@ use std::path::Path;
 use wire::rooms::{RoomSource, RoomSourceUnavailable, RoomSourceView};
 use wire::{Digest, Seq, SequenceCode, TaskStamp};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static VIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 /// The authorities outside the journal that own cited bytes.
 #[derive(Clone, Copy)]
 pub(crate) struct SourceOwners<'a> {
@@ -98,6 +102,8 @@ impl<'a> RoomSources<'a> {
 
     /// `source` as a link a record at `before` can still follow, or why not.
     pub(crate) fn view(&mut self, source: RoomSource, before: Seq) -> RoomSourceView {
+        #[cfg(test)]
+        VIEWS.with(|views| views.set(views.get() + 1));
         match self.check(&source, before) {
             Ok(()) => RoomSourceView::Available { source },
             Err(unavailable) => RoomSourceView::Unavailable {

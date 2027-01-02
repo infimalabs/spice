@@ -147,3 +147,31 @@ fn bounds_beyond_the_surface_maximum_are_refused() {
         );
     }
 }
+
+#[test]
+fn a_bounded_page_projects_its_frontier_but_not_its_suffix() {
+    let projected = std::cell::Cell::new(0);
+    for (flag, value, expected) in [("--limit", "2", 2), ("--max-bytes", "1", 0)] {
+        projected.set(0);
+        let page = page(&words(&["session", "turns", "fixture.jsonl", flag, value])).unwrap();
+        let rows = (0..10).map(|index| {
+            projected.set(projected.get() + 1);
+            (
+                row("2026-01-01T00:00:01Z", &index.to_string()),
+                index.to_string(),
+            )
+        });
+        let Paged::Shown(answer) = page.admit(rows, 10).unwrap() else {
+            panic!("expected shown rows");
+        };
+        assert_eq!(answer.rows.len(), expected);
+        let omitted = answer.omission.unwrap();
+        assert_eq!(omitted.population, 10);
+        assert_eq!(omitted.withheld, 10 - expected);
+        assert_eq!(
+            omitted.next_bytes,
+            wire::encoded_len(&row("2026-01-01T00:00:01Z", &expected.to_string())).unwrap()
+        );
+        assert_eq!(projected.get(), expected + 1);
+    }
+}

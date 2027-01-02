@@ -64,31 +64,9 @@ pub(super) fn build(
     let tape = retained_tape(&root, source)?;
     let (extents, boundary_index) = retained_boundary(&tape, member, offset)?;
 
-    let before = withheld(
-        dialect,
-        records_before(&tape, &extents, boundary_index, offset)?,
-    );
-    let after = withheld(
-        dialect,
-        records_after(&tape, &extents, boundary_index, offset)?,
-    );
-    let rows = nearest_first(before, after, &page);
-    let resumed = match page.after() {
-        Some(cursor) => rows
-            .iter()
-            .position(|(_, key)| key == cursor)
-            .ok_or_else(|| {
-                refusal(
-                    "session::cursor-invalid",
-                    Some(cursor.to_owned()),
-                    "pass the --after cursor exactly as a continuation named it",
-                )
-            })?,
-        None => 0,
-    };
-    let population = rows.len() - resumed;
-    let rows = rows.into_iter().skip(resumed).collect();
-    let page = match page.admit(rows, population)? {
+    let before = records_before(&tape, &extents, boundary_index, offset)?;
+    let after = records_after(&tape, &extents, boundary_index, offset)?;
+    let page = match context_page(page, &before, &after, |record| withheld(dialect, record))? {
         crate::read_page::Paged::Shown(page) => page,
         crate::read_page::Paged::Exported(export) => return Ok(Report::Exported { export }),
     };
@@ -112,45 +90,70 @@ const WITHHELD_RECORD: &str = "[record withheld: not a structured vendor record]
 /// The reply lands in a model's context, and a provider refuses a request
 /// that carries another session's reasoning, so every reasoning payload is
 /// withheld and a record that cannot be shown free of it is withheld whole.
-fn withheld(dialect: listen::Dialect, records: Vec<String>) -> Vec<String> {
-    records
-        .into_iter()
-        .map(|record| {
-            listen::withhold_reasoning(dialect, &record)
-                .unwrap_or_else(|| WITHHELD_RECORD.to_owned())
-        })
-        .collect()
+fn withheld(dialect: listen::Dialect, record: &str) -> String {
+    listen::withhold_reasoning(dialect, record).unwrap_or_else(|| WITHHELD_RECORD.to_owned())
 }
 
-/// Records nearest the boundary first, the one before ahead of the one after
-/// at each distance, each keyed `SIDE-DISTANCE`.
-fn nearest_first(
-    before: Vec<String>,
-    after: Vec<String>,
-    page: &crate::read_page::Page,
-) -> Vec<(ContextRecord, String)> {
-    let mut before = before.into_iter().rev();
-    let mut after = after.into_iter();
-    let mut rows = Vec::new();
-    for distance in 1.. {
-        let sides = [("before", before.next()), ("after", after.next())];
-        if sides.iter().all(|(_, text)| text.is_none()) {
-            break;
-        }
-        for (side, text) in sides {
-            if let Some(text) = text {
-                rows.push((
-                    ContextRecord {
-                        side,
-                        distance,
-                        text: page.clip(&text),
-                    },
-                    format!("{side}-{distance}"),
-                ));
-            }
-        }
+/// Build the page only after both raw windows have been validated.
+fn context_page(
+    page: crate::read_page::Page,
+    before: &[String],
+    after: &[String],
+    mut redact: impl FnMut(&str) -> String,
+) -> Result<crate::read_page::Paged<ContextRecord>, Refusal> {
+    let resumed = match page.after() {
+        Some(cursor) => resume_at(cursor, before.len(), after.len()).ok_or_else(|| {
+            refusal(
+                "session::cursor-invalid",
+                Some(cursor.to_owned()),
+                "pass the --after cursor exactly as a continuation named it",
+            )
+        })?,
+        None => 0,
+    };
+    let max_text = page.limits().text;
+    let rows = (0..before.len().max(after.len()))
+        .flat_map(|index| {
+            [
+                before
+                    .iter()
+                    .rev()
+                    .nth(index)
+                    .map(|text| ("before", index + 1, text)),
+                after.get(index).map(|text| ("after", index + 1, text)),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .skip(resumed)
+        .map(|(side, distance, text)| {
+            let text = crate::read_page::clip(&redact(text), max_text);
+            (
+                ContextRecord {
+                    side,
+                    distance,
+                    text,
+                },
+                format!("{side}-{distance}"),
+            )
+        });
+    page.admit(rows, before.len() + after.len() - resumed)
+}
+
+/// The record counts on each side can differ; distance never changes sides.
+fn resume_at(cursor: &str, before: usize, after: usize) -> Option<usize> {
+    let (side, raw_distance) = cursor.split_once('-')?;
+    let distance = raw_distance.parse::<usize>().ok()?;
+    let index = distance.checked_sub(1)?;
+    if distance.to_string() != raw_distance {
+        return None;
     }
-    rows
+    let nearer = before.min(index) + after.min(index);
+    match side {
+        "before" if index < before => Some(nearer),
+        "after" if index < after => Some(nearer + usize::from(index < before)),
+        _ => None,
+    }
 }
 
 fn retained_tape(
@@ -590,33 +593,146 @@ mod tests {
         )
     }
 
-    fn context_matches(session: &str) -> ArgMatches {
+    fn context_matches(session: &str, options: &[&str]) -> ArgMatches {
         crate::cli::command()
-            .try_get_matches_from([
-                "spice",
-                "session",
-                "context",
-                session,
-                "--lane",
-                "47f8b187-f5ec-4644-a2bd-11e077408d0e",
-                "--vendor",
-                "omp",
-                "--stream",
-                wire::body::TASK_CREATION_CONTEXT_STREAM,
-                "--source",
-                OTHER_SESSION,
-                "--member",
-                "1",
-                "--offset",
-                "0",
-            ])
+            .try_get_matches_from(
+                [
+                    "spice",
+                    "session",
+                    "context",
+                    session,
+                    "--lane",
+                    "47f8b187-f5ec-4644-a2bd-11e077408d0e",
+                    "--vendor",
+                    "omp",
+                    "--stream",
+                    wire::body::TASK_CREATION_CONTEXT_STREAM,
+                    "--source",
+                    OTHER_SESSION,
+                    "--member",
+                    "1",
+                    "--offset",
+                    "0",
+                ]
+                .into_iter()
+                .chain(options.iter().copied()),
+            )
             .expect("context syntax parses")
+    }
+
+    #[test]
+    fn retained_context_projects_only_from_the_cursor_through_the_priced_record() {
+        use crate::read_page::Paged;
+
+        let scratch = Scratch::new();
+        let tape = tape::Tape::open(&scratch.0).unwrap();
+        let before =
+            "{\"marker\":3}\n{\"marker\":2}\n{\"type\":\"thinking\",\"thinking\":\"hidden\"}\n";
+        let after = "malformed\n{\"marker\":4}\n";
+        tape.tee(format!("{before}{after}").as_bytes()).unwrap();
+        let projections = std::cell::Cell::new(0);
+        let run = |options: &[&str]| {
+            let tape = retained_tape(&scratch.0, source(&tape)).unwrap();
+            let offset = before.len() as u64;
+            let (extents, index) = retained_boundary(&tape, 1, offset).unwrap();
+            let before = records_before(&tape, &extents, index, offset).unwrap();
+            let after = records_after(&tape, &extents, index, offset).unwrap();
+            let matches = context_matches(OTHER_SESSION, options);
+            let page = crate::read_page::Page::from_matches(
+                crate::cli::selected_matches(&matches),
+                &["session", "context"],
+            )
+            .unwrap();
+            context_page(page, &before, &after, |row| {
+                projections.set(projections.get() + 1);
+                withheld(listen::Dialect::Omp, row)
+            })
+        };
+        let shown = |options: &[&str]| match run(options).unwrap() {
+            Paged::Shown(page) => page,
+            Paged::Exported(_) => panic!("expected shown context"),
+        };
+        let full = shown(&[]);
+        assert_eq!(projections.replace(0), 5);
+        assert_eq!(
+            full.rows
+                .iter()
+                .map(|row| (row.side, row.distance))
+                .collect::<Vec<_>>(),
+            [
+                ("before", 1),
+                ("after", 1),
+                ("before", 2),
+                ("after", 2),
+                ("before", 3)
+            ]
+        );
+        let encoded = serde_json::to_string(&full).unwrap();
+        assert!(encoded.contains(listen::WITHHELD_REASONING) && !encoded.contains("hidden"));
+        assert!(encoded.contains(WITHHELD_RECORD));
+
+        let priced = shown(&["--max-bytes", "1"]);
+        assert_eq!(projections.replace(0), 1);
+        let omitted = priced.omission.unwrap();
+        assert!(priced.rows.is_empty());
+        assert_eq!(omitted.population, 5);
+        assert_eq!(
+            omitted.next_bytes,
+            wire::encoded_len(&full.rows[0]).unwrap()
+        );
+        let from_continuation = omitted
+            .continuation
+            .arguments()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let matches = crate::cli::command()
+            .try_get_matches_from(std::iter::once("spice").chain(from_continuation))
+            .unwrap();
+        let leaf = crate::cli::selected_matches(&matches);
+        let limit = leaf.get_one::<String>("max-bytes").unwrap();
+        let after = leaf.get_one::<String>("after").unwrap();
+        assert_eq!(
+            shown(&["--max-bytes", limit, "--after", after]).rows,
+            full.rows[..1]
+        );
+        assert_eq!(projections.replace(0), 2);
+
+        let resumed = shown(&["--after", "after-1", "--limit", "2"]);
+        assert_eq!(resumed.rows, full.rows[1..3]);
+        assert_eq!(resumed.omission.unwrap().population, 4);
+        assert_eq!(projections.replace(0), 3);
+        for wrong in ["after-3", "before-03", "before-0"] {
+            assert_eq!(
+                run(&["--after", wrong]).err().unwrap().reason(),
+                "session::cursor-invalid"
+            );
+        }
+        assert_eq!(projections.get(), 0);
+
+        let output = scratch.0.join("context-export.json");
+        let Paged::Exported(export) =
+            run(&["--after", "before-3", "--export", output.to_str().unwrap()]).unwrap()
+        else {
+            panic!("expected exact export");
+        };
+        let expected = wire::encode(&wire::output::Bounded::<_, wire::SpiceCommand> {
+            rows: full.rows[4..].to_vec(),
+            omission: None,
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(output).unwrap(), expected);
+        assert_eq!(
+            export.digest,
+            wire::Digest::compute(wire::Domain::CliExport, &expected)
+        );
+        assert_eq!(projections.get(), 1);
     }
 
     #[test]
     fn a_live_session_never_reads_its_own_context() {
         let environment = live_environment(LIVE_SESSION);
-        let matches = context_matches(LIVE_SESSION);
+        let matches = context_matches(LIVE_SESSION, &[]);
         let leaf = crate::cli::selected_matches(&matches);
         let refused = build(leaf, &["session", "context"], &environment)
             .expect_err("the caller's own session refuses");
