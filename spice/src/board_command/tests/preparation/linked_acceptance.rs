@@ -1,5 +1,11 @@
 //! Which direct candidates supply acceptance to a Design without questions.
 
+use wire::rooms::{DesignCycle::*, DesignPassEnd};
+
+use super::super::{
+    completion_target::set_target, draft_filing::file_as, room::design_standing::win_named,
+};
+use super::conclude::{conclude, done_conclusion};
 use super::*;
 
 fn open_unframed_design(bus: &Bus, epoch: CanonicalUuid, name: &str) -> TaskHandle {
@@ -130,8 +136,6 @@ fn cycle(view: &BoardAnswer, design: &TaskHandle) -> wire::rooms::DesignCycle {
 
 #[test]
 fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() {
-    use super::super::draft_filing::file_as;
-    use wire::rooms::DesignCycle::*;
     for intent in [wire::TaskIntent::Plan, wire::TaskIntent::Design] {
         let (root, bus, epoch, seats) = fixture("design-filed-acceptance", 1);
         let seat = &seats[0];
@@ -143,6 +147,13 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
             .then(|| add_output(&bus, epoch, &child, "Prepare the implementation"));
         let saved = board(&bus, epoch, lane.clone());
         assert_eq!(cycle(&saved, &design), GatheringInput);
+        post_observation(
+            &bus,
+            epoch,
+            Actor::Lane(seat.lane),
+            &design,
+            "The discussion alone is not an initial candidate.",
+        );
         refused(
             complete_share(&bus, epoch, seat, &design),
             "task::term-missing",
@@ -188,7 +199,7 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
             capture_for(&bus, epoch, seat, &design);
             refused(
                 complete_share(&bus, epoch, seat, &design),
-                "task::term-missing",
+                "preparation::pass-empty",
             );
             super::super::refresh::free_active(&bus, epoch, &Actor::Lane(seat.lane), seat, &design);
             assert_eq!(
@@ -196,6 +207,123 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
                 GatheringInput
             );
         }
+        clean(&root, bus);
+    }
+}
+
+#[test]
+fn a_completed_termless_pass_allows_delivery_after_selected_work_settles() {
+    for route in ["empty pass", "recaptured pass", "direct finish"] {
+        let (root, bus, epoch, seats) = fixture("design-delivered-without-new-output", 2);
+        let [first, last] = &seats[..] else {
+            panic!("two participants")
+        };
+        let actor = Actor::Lane(last.lane);
+        let design = open_unframed_design(&bus, epoch, "Complete the selected remedy");
+        capture_for(&bus, epoch, first, &design);
+        let plan = save_candidate(&bus, epoch, first, &design, wire::TaskIntent::Plan);
+        add_output(&bus, epoch, &plan, "Deliver the selected remedy");
+        assert_committed(file_as(&bus, epoch, &plan, Actor::Lane(first.lane)));
+        assert_committed(complete_share(&bus, epoch, first, &design));
+        assert_committed(select_outputs(&bus, epoch, &design, &[&plan], 1));
+
+        let selected = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert_eq!(cycle(&selected, &design), WaitingOnSelectedWork);
+        refused(
+            win_named(&bus, epoch, first, &design, "capture"),
+            "claim::design-held",
+        );
+        close_selected_plan(&bus, epoch, at(&selected, &plan));
+        assert_committed(set_target(
+            &bus,
+            epoch,
+            &Actor::TEST_PRINCIPAL,
+            &design,
+            ("design", 2),
+        ));
+
+        capture_for(&bus, epoch, first, &design);
+        let (kind, expected, body) = crate::board_command::direct_join_request(
+            &board(&bus, epoch, actor.clone()),
+            design.clone(),
+        )
+        .unwrap();
+        assert_committed(issue(&bus, epoch, actor.clone(), kind, expected, &body));
+        post_observation(
+            &bus,
+            epoch,
+            Actor::Lane(first.lane),
+            &design,
+            "My share is delivered; the finishing lane still owes its own rationale.",
+        );
+        assert_committed(complete_share(&bus, epoch, first, &design));
+        refused(
+            conclude(
+                &bus,
+                epoch,
+                Actor::TEST_PRINCIPAL,
+                &design,
+                done_conclusion(),
+            ),
+            "task::conclude-claimed",
+        );
+        if route != "empty pass" {
+            free_active(&bus, epoch, &actor, last, &design);
+            let after_release = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+            let row = at(&after_release, &design);
+            assert_eq!(row.design_cycle.end, Some(DesignPassEnd::Abandoned));
+            assert!(
+                row.design_proposal.is_none(),
+                "release does not submit a proposal"
+            );
+            if route == "recaptured pass" {
+                capture_for(&bus, epoch, last, &design);
+            }
+        }
+        if route != "direct finish" {
+            refused(
+                complete_share(&bus, epoch, last, &design),
+                "preparation::pass-empty",
+            );
+            post_observation(
+                &bus,
+                epoch,
+                actor,
+                &design,
+                &format!("{plan} delivered the remedy. No further work is needed."),
+            );
+            assert_committed(complete_share(&bus, epoch, last, &design));
+            let submitted = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+            assert_eq!(cycle(&submitted, &design), AwaitingDecision);
+            assert!(
+                at(&submitted, &design)
+                    .design_proposal
+                    .as_ref()
+                    .unwrap()
+                    .outputs
+                    .is_empty()
+            );
+            assert_committed(decide(
+                &bus,
+                epoch,
+                &design,
+                2,
+                DecisionOutcome::finish(done_conclusion()),
+            ));
+        } else {
+            assert_committed(conclude(
+                &bus,
+                epoch,
+                Actor::TEST_PRINCIPAL,
+                &design,
+                done_conclusion(),
+            ));
+        }
+        let completed = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+        assert!(
+            at(&completed, &design).workflow.body.concluded_positively(),
+            "{route}"
+        );
         clean(&root, bus);
     }
 }

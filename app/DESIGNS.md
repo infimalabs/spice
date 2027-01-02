@@ -58,6 +58,12 @@ comments, released output commits and final reviews, and Drafts finishing
 withdraws. Choose **Finish: delivered** or **Finish: premise failed**. A
 comment is optional for Finish. **Return to the room** requires feedback.
 
+A termless Design needs a substantive filed candidate for its first pass.
+After a completed pass, a lane can submit a follow-up that offers no work by
+posting why in the room. Releasing a later claim does not erase the completed
+pass. An operator can use `spice task finish` on an unheld root Design when no
+current proposal needs its own decision.
+
 The board's recent-finished window remains capped at 20. Every accepted output
 of the mounted Design hydrates through the existing bounded targeted
 task-detail queue, even while a board row supplies immediate standing. An

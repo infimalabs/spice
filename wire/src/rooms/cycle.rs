@@ -47,7 +47,7 @@ pub fn design_candidate_guidance(
         );
     }
     supporting.map_or_else(
-        || "File a direct Plan or nested Design with substantive acceptance before submitting a pass.".to_owned(),
+        || "File a direct Plan or nested Design with substantive acceptance before the first pass. After a completed pass, another pass may offer no work if its finishing lane posts why.".to_owned(),
         |child| format!(
             "Filed candidate {child} supplies acceptance. Submit the pass for its existing decision; filing alone does not release the child."
         ),
@@ -416,6 +416,9 @@ pub struct DesignCycleFacts {
     /// How the latest claim release ended its pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<DesignPassEnd>,
+    /// Latest validated pass completion, retained after decision, retirement, or release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_completed: Option<Seq>,
     /// Latest terminal event for work this Design released, even when other
     /// released work is still pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,6 +441,14 @@ impl DesignCycleFacts {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether a validated pass has already satisfied initial preparation.
+    #[must_use]
+    pub const fn has_completed_pass(self) -> bool {
+        self.last_completed.is_some()
+            || self.decision.is_some()
+            || matches!(self.end, Some(DesignPassEnd::Completed))
     }
 
     fn fresh_settlement(self) -> bool {
@@ -523,6 +534,7 @@ impl DesignCycleFold {
         };
         self.facts.opened = arrival.opened;
         self.facts.pass = Some(row.seq);
+        self.facts.last_completed = Some(row.seq);
         self.proposal.clone_from(&completed.proposal);
         self.boundary(row.seq);
         self.facts.end = Some(DesignPassEnd::Completed);

@@ -254,8 +254,8 @@ pub(super) fn prepare_pass(
     let actor = command.actor();
     let heads = task_heads(&snapshot, controller)?;
     let statement = heads.statement().body();
-    let needs_child = term::termless_design(statement.intent, &statement.term);
-    if !needs_child {
+    let termless = term::termless_design(statement.intent, &statement.term);
+    if !termless {
         require_question_coverage(&snapshot, controller)?;
     }
     let mut offered = Vec::new();
@@ -289,8 +289,11 @@ pub(super) fn prepare_pass(
             term::CandidateAcceptance::Omitted => {}
         }
     }
-    if needs_child {
+    if termless {
         require_statement_workflow_witnesses(command, heads)?;
+    }
+    if termless && (!offered.is_empty() || !snapshot.facts().design(statement).has_completed_pass())
+    {
         let term::Term::Child(child) = term::project_term(
             &statement.term,
             controller,
@@ -300,7 +303,7 @@ pub(super) fn prepare_pass(
             return Err(refusal(
                 "task::term-missing",
                 Some(statement.handle(heads.workflow().body().phase).to_string()),
-                "file a direct Plan or nested Design with substantive acceptance before submitting this pass",
+                "file a direct Plan or nested Design with substantive acceptance before submitting the first pass",
             ));
         };
         require_statement_workflow_witnesses(command, child)?;

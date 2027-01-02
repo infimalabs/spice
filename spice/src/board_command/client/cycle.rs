@@ -41,6 +41,16 @@ pub(super) fn design_cycle(
             presentation.actor = wire::rooms::DesignCycleActor::Lane;
             presentation.action = if task.design_incomplete_candidate.is_some() {
                 "an editor repairs or withdraws the incomplete filed candidate".to_owned()
+            } else if task.design_cycle.has_completed_pass() {
+                let handle = &task.statement.body.handle;
+                if task.design_availability() == wire::rooms::DesignAvailability::Claimed {
+                    "the holding lane files qualifying work or posts why the pass offers none"
+                        .to_owned()
+                } else {
+                    format!(
+                        "a lane claims {handle} with `spice task capture {handle}` to prepare more work or explain why the pass offers none"
+                    )
+                }
             } else if task.design_availability() == wire::rooms::DesignAvailability::Claimed {
                 "the holding lane prepares and files a qualifying child".to_owned()
             } else {
