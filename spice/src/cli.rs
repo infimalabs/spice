@@ -514,9 +514,9 @@ const TASK_CAPTURE_HELP: &str = "\
 Existing task: `spice task capture HANDLE [--steal]` claims the named task,
 adopting loose commits or dirty work when present. The task keeps its origin.
 
-New task: omit HANDLE and use `spice task capture --title TITLE --topic TOPIC`
-with work to adopt. --title, --pitch, --topic, --origin, --description and
---term are creation-only fields and cannot accompany an existing HANDLE.
+New task: omit HANDLE and use `spice task capture --title TITLE` with work to
+adopt. --title, --pitch, --origin, --description and --term are creation-only
+fields and cannot accompany an existing HANDLE. The system places new work.
 
 An interrupted adoption resumes against its sealed target. Use
 `spice task capture --restore` without HANDLE, task fields or --steal to restore it.
