@@ -105,6 +105,7 @@ pub(super) fn begin_import(
             effort: context.row.effort.as_deref(),
         },
         Arc::clone(&runtime.capture),
+        None,
     )
     .map_err(typed_outcome)?;
     Ok(ImportLaunch {

@@ -8,6 +8,8 @@ use wire::rooms::{ProposalApproval, ProposalDecisionRoute as Route, ProposalDuty
 
 use super::*;
 
+pub(crate) mod wake;
+
 pub(super) fn freeze(
     snapshot: &bus::TaskSnapshot,
     design: &journal::TaskHeads,
@@ -284,31 +286,6 @@ pub(in crate::board_command) fn next_duty(
     }))
 }
 
-/// Wake an independent peer first, otherwise an eligible author. Lifecycle
-/// applies its normal launch gates and backoff; no seat is reserved here.
-pub(crate) fn vacant_deciders(snapshot: &bus::TaskSnapshot) -> BTreeSet<CanonicalUuid> {
-    let Some(residency) = snapshot.residency() else {
-        return BTreeSet::new();
-    };
-    let mut candidates = BTreeSet::new();
-    for (_, _, proposal) in pending(snapshot) {
-        let Some(ProposalApproval::Team { team, authors }) = proposal.approval.as_ref() else {
-            continue;
-        };
-        let eligible = residency
-            .body()
-            .lanes
-            .iter()
-            .filter(|row| team_member(row, *team) && !snapshot.facts().lane_held(row.lane));
-        let has_peer = eligible.clone().any(|row| !authors.contains(&row.lane));
-        let preferred = eligible.filter(|row| !has_peer || !authors.contains(&row.lane));
-        if !preferred.clone().any(|row| row.occupant.is_some()) {
-            candidates.extend(preferred.map(|row| row.lane));
-        }
-    }
-    candidates
-}
-
 pub(in crate::board_command) struct AdmittedDecision {
     pub(in crate::board_command) route: Route,
     occupant: Option<CanonicalUuid>,
@@ -370,13 +347,7 @@ pub(in crate::board_command) fn guard_resolution(
     let actor = actor.clone();
     let takeover = request.takeover;
     write.guard(JournalGuard::new(move |read| {
-        let rows = read.facts_at(&[pass], journal::FactReadBudget::RETAINED)?;
-        let completed = rows
-            .first()
-            .and_then(|row| row.fact.read::<body::TaskRoundCompleted>())
-            .filter(|round| round.task == task && round.phase == wire::Phase::Design)
-            .ok_or_else(|| GuardError::refused("preparation::pass-moved"))?;
-        let approval = recorded_approval(read, pass, completed.proposal)?;
+        let approval = pass_approval(read, &task, pass)?;
         let residency = read
             .residency_head()?
             .ok_or_else(|| GuardError::refused("preparation::residency-moved"))?;
@@ -415,6 +386,20 @@ pub(in crate::board_command) fn guard_resolution(
         }
         Ok(())
     }));
+}
+
+fn pass_approval(
+    read: &journal::JournalRead<'_>,
+    task: &wire::TaskStamp,
+    pass: Seq,
+) -> Result<ProposalApproval, GuardError> {
+    let rows = read.facts_at(&[pass], journal::FactReadBudget::RETAINED)?;
+    let completed = rows
+        .first()
+        .and_then(|row| row.fact.read::<body::TaskRoundCompleted>())
+        .filter(|round| &round.task == task && round.phase == wire::Phase::Design)
+        .ok_or_else(|| GuardError::refused("preparation::pass-moved"))?;
+    recorded_approval(read, pass, completed.proposal)
 }
 
 fn recorded_approval(

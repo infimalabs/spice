@@ -76,6 +76,7 @@ pub(in crate::resident) fn begin_wake(
             effort: row.effort.as_deref(),
         },
         Arc::clone(&runtime.capture),
+        None,
     )
     .map_err(typed_outcome)?;
     Ok(WakeLaunch {
@@ -233,6 +234,8 @@ pub(in crate::resident) struct WakeRequest<'a> {
     pub(in crate::resident) reserved: Option<&'a crate::board_command::AutomaticClaim>,
     /// Whether the lane was woken to deliver its pending steering.
     pub(in crate::resident) inbox: bool,
+    pub(in crate::resident) design_decision:
+        Option<crate::board_command::design_approval::wake::DesignDecisionWake>,
 }
 
 struct WakeAdmission {
@@ -310,6 +313,7 @@ pub(in crate::resident) fn begin_automatic_wake(
             effort: admitted.row.effort.as_deref(),
         },
         Arc::clone(&runtime.capture),
+        request.design_decision.clone(),
     ) {
         Ok(launch) => launch,
         Err(outcome) => return Ok(BeginAutomaticWake::Unstarted(outcome)),

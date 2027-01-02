@@ -475,7 +475,7 @@ fn submit_empty_team_pass(
             Some(NextWorkState::DesignDecision { task, duty: ProposalDuty::LastResort, .. })
                 if task == design
         ));
-        assert!(design_approval::vacant_deciders(&bus.task_snapshot().unwrap()).is_empty());
+        assert!(design_approval::wake::vacant_deciders(&bus.task_snapshot().unwrap()).is_empty());
         reseat(bus, epoch, |residency| {
             for row in &mut residency.lanes {
                 vacate(row);
@@ -602,6 +602,47 @@ fn an_empty_team_pass_wakes_and_finishes_under_its_frozen_route() {
                     .read::<body::TaskConcluded>()
                     .is_some_and(|conclusion| conclusion.task == design.born().unwrap())
         }));
+        clean(&root, bus);
+    }
+}
+
+#[test]
+fn a_design_wake_tells_only_its_seated_occupant_about_the_pending_pass() {
+    use design_approval::wake::DesignDecisionWake;
+
+    for participant_count in [2, 3] {
+        let (root, bus, epoch, seats) = fixture("design-decision-first-turn", 3);
+        let selected = &seats[2];
+        let lane = selected.lane;
+        let design = submit_empty_team_pass(&bus, epoch, &seats, &seats[..participant_count]);
+        let wake = DesignDecisionWake::select(&bus.task_snapshot().unwrap(), lane)
+            .expect("a peer or last-resort lane wakes for this pass");
+        let read_notice = |occupant| {
+            let wake = wake.clone();
+            bus.read(move |read| wake.notice(read, lane, occupant))
+                .unwrap()
+        };
+        assert!(read_notice(selected.occupant).is_none(), "not seated yet");
+        reseat(&bus, epoch, |residency| {
+            let row = &mut residency.lanes[2];
+            row.occupant = Some(selected.occupant);
+            row.disposition = "occupied".to_owned();
+        });
+        let actor = Actor::Lane(lane);
+        let Some(NextWorkState::DesignDecision { pass, .. }) =
+            next_board(&bus, epoch, actor.clone()).next
+        else {
+            panic!("intake must offer this exact decision");
+        };
+        let notice = read_notice(selected.occupant).expect("the pass is still open");
+        let displayed_pass = wire::SequenceCode::new(pass.get());
+        assert!(notice.contains(&format!("`{design}`")), "{notice}");
+        assert!(notice.contains(&format!("`{displayed_pass}`")), "{notice}");
+        assert!(notice.contains("`spice task next`"), "{notice}");
+        assert!(read_notice(seats[0].occupant).is_none(), "another occupant");
+
+        assert_committed(return_pass(&bus, epoch, &design, actor, false));
+        assert!(read_notice(selected.occupant).is_none(), "the pass moved");
         clean(&root, bus);
     }
 }

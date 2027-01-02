@@ -676,6 +676,7 @@ impl Runtime {
                         decision: Some(snapshot),
                         reserved: None,
                         inbox: true,
+                        design_decision: None,
                     },
                 );
                 match wake {
@@ -711,8 +712,7 @@ impl Runtime {
                 Some(snapshot),
                 unlaunched_claim(snapshot, lane),
             ),
-            // Loose work is the lane's own implicit task: a fresh occupant
-            // launches under no claim, and its briefing names the work.
+            // Neither loose work nor a Design decision acquires a task claim.
             Trigger::LooseWorktree | Trigger::DesignDecision => begin_work(
                 resident,
                 seats,

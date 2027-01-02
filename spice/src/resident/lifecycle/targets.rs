@@ -40,7 +40,7 @@ pub(super) fn project_targets<'a>(
     };
     let matcher = RetainedMatch::open(profiles, projected_residency, projection.entries())
         .map_err(super::typed_outcome)?;
-    let decision_lanes = crate::board_command::design_approval::vacant_deciders(snapshot);
+    let decision_lanes = crate::board_command::design_approval::wake::vacant_deciders(snapshot);
     let mut targets = Vec::new();
     for row in &projected_residency.lanes {
         if row.occupant.is_some() || row.disposition == "occupied" || !holds.seats(row.lane) {
