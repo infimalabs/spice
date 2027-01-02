@@ -220,6 +220,16 @@ pub(super) const CONTRACTS: &[Contract] = &[
         "gate::prove"
     ),
     row!(
+        ["gate", "receipts"],
+        "gate receipts RECEIPT... [--run RUN]",
+        Local,
+        None,
+        [],
+        [Daemonless, Offline],
+        Reply,
+        "gate::receipts"
+    ),
+    row!(
         ["gate", "camp"],
         "gate camp [--verbose]",
         Local,

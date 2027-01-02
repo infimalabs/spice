@@ -39,6 +39,7 @@ pub use fingerprint::{
     ActionFingerprintAuthority, ActionFingerprintAuthorityFields, ActionFingerprintManifest,
     ActionFingerprintManifestFields, ActionFingerprintResolution,
 };
+pub use layout::ReceiptReader;
 pub use stats::ReceiptStats;
 
 /// Current on-disk evidence-store schema.
@@ -94,6 +95,14 @@ impl ReceiptId {
 impl fmt::Display for ReceiptId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
+    }
+}
+
+impl std::str::FromStr for ReceiptId {
+    type Err = <Digest as std::str::FromStr>::Err;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(Self)
     }
 }
 
@@ -209,6 +218,12 @@ impl PassReceipt {
         &self.typed_result
     }
 
+    /// Wall time of the action, excluding its lease wait.
+    #[must_use]
+    pub const fn duration_millis(&self) -> u64 {
+        self.duration_millis
+    }
+
     /// Who produced this receipt.
     #[must_use]
     pub const fn producer(&self) -> &ProducerRecord {
@@ -219,6 +234,12 @@ impl PassReceipt {
     #[must_use]
     pub const fn diagnostics(&self) -> Option<&ExecutionDiagnostics> {
         self.diagnostics.as_ref()
+    }
+
+    /// Take diagnostics from an inspected receipt without copying them.
+    #[must_use]
+    pub fn into_diagnostics(self) -> Option<ExecutionDiagnostics> {
+        self.diagnostics
     }
 
     /// Canonical receipt envelope bytes.

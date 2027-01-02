@@ -436,6 +436,7 @@ impl NativeInvocation<'_> {
                 form,
                 gate_command::ProveReport::text,
             ),
+            ["gate", "receipts"] => deliver_display(&gate_command::receipts(leaf), form),
             ["gate", "camp"] => deliver_with_reply_text(
                 &gate_command::camp(leaf, live),
                 form,

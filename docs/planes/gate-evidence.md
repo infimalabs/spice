@@ -38,6 +38,16 @@ shard that ran Cargo records its compile time and artifact counts. Two receipts
 that differ only in diagnostics prove the same thing, and a receipt without
 diagnostics still decodes and reuses.
 
+Use `spice gate receipts RECEIPT... [--run RUN]` to inspect the receipt IDs
+from `spice gate prove --json`. The report covers only the supplied IDs, even
+when every one is readable. `--run` distinguishes receipts produced in that
+run from historical receipts, including reused results; it does not make
+those receipts observations of the named run. Recorded zero differs from
+missing timing; unlisted phases were not observed in that receipt. Phase
+durations do not establish executable overlap; without compatible intervals
+the report shows unknown. This read opens no proof or publication path and
+never copies the raw capture into its output.
+
 A packaged toolchain arm's action specification carries the commands its
 declaration states, so changing what an arm runs changes its key. The app arm
 runs WASM clippy and a development `trunk build` without `--release`; optimized

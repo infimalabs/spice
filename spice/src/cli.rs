@@ -317,6 +317,7 @@ fn observation_landed(path: &[&str]) -> bool {
             | ["rtk", "gain"]
             | ["gate"]
             | ["gate", "prove"]
+            | ["gate", "receipts"]
             | ["gate", "camp"]
             | ["gate", "latches"]
             | ["gate", "commit-msg"]

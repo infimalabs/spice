@@ -124,14 +124,10 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn initialize(common_git: &Path) -> Result<Self, EvidenceStoreError> {
-        let state = wire::state_root(common_git);
-        create_directory(&state)?;
-        let cache = state.join(CACHE_DIRECTORY);
-        create_directory(&cache)?;
-        let store = cache.join(STORE_DIRECTORY);
-        create_directory(&store)?;
-        let root = store.join(format!("v{EVIDENCE_STORE_VERSION}"));
-        create_directory(&root)?;
+        let [state, cache, store, root] = store_directories(common_git);
+        for path in [&state, &cache, &store, &root] {
+            create_directory(path)?;
+        }
         let locks = wire::state_locks(&state);
         create_directory(
             locks
@@ -259,6 +255,66 @@ impl Layout {
     }
     pub(super) fn fingerprint_object_path(&self, manifest: &Digest) -> PathBuf {
         sharded(&self.fingerprint_objects, manifest.as_str())
+    }
+}
+
+fn store_directories(common_git: &Path) -> [PathBuf; 4] {
+    let state = wire::state_root(common_git);
+    let cache = state.join(CACHE_DIRECTORY);
+    let store = cache.join(STORE_DIRECTORY);
+    let root = store.join(format!("v{EVIDENCE_STORE_VERSION}"));
+    [state, cache, store, root]
+}
+
+/// Inspect immutable receipt objects without opening the mutable store.
+///
+/// This reader neither locks nor initializes the store. Garbage collection can
+/// remove a requested object; absence is not evidence that it never existed.
+pub struct ReceiptReader {
+    objects: Option<PathBuf>,
+}
+
+impl ReceiptReader {
+    /// Use the receipt objects already present in this Git common directory.
+    pub fn open(common_git: &Path) -> Result<Self, EvidenceStoreError> {
+        let directories = store_directories(common_git);
+        let root = directories.last().expect("store directory");
+        let objects = root.join("objects");
+        for path in directories.iter().chain(std::iter::once(&objects)) {
+            if !directory_present(path)? {
+                return Ok(Self { objects: None });
+            }
+        }
+        validate_marker(&root.join(MARKER_FILE))?;
+        Ok(Self {
+            objects: Some(objects),
+        })
+    }
+
+    /// Read and validate exactly the requested object, not an action pointer.
+    pub fn read(&self, id: &ReceiptId) -> Result<Option<PassReceipt>, EvidenceStoreError> {
+        let Some(objects) = &self.objects else {
+            return Ok(None);
+        };
+        let path = sharded(objects, id.as_str());
+        if !directory_present(path.parent().expect("receipt shard"))? {
+            return Ok(None);
+        }
+        read_optional_regular(&path, RECORD_LIMIT)?
+            .map(|bytes| decode_receipt(&bytes, id, None))
+            .transpose()
+    }
+}
+
+fn directory_present(path: &Path) -> Result<bool, EvidenceStoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(true),
+        Ok(_) => Err(EvidenceStoreError::new(
+            "gate-evidence::directory-type-invalid",
+            format!("{} is not a directory", path.display()),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(EvidenceStoreError::io("inspect directory", path, error)),
     }
 }
 
@@ -436,21 +492,7 @@ fn read_receipt_bounded(
 ) -> Result<PassReceipt, EvidenceStoreError> {
     let path = layout.object_path(id);
     let bytes = budget.read_regular(&path, RECORD_LIMIT)?;
-    let observed = ReceiptId(Digest::compute(Domain::GatePassReceipt, &bytes));
-    if &observed != id {
-        return Err(EvidenceStoreError::new(
-            "gate-evidence::receipt-digest-mismatch",
-            format!("object path names {id}, bytes identify {observed}"),
-        ));
-    }
-    let receipt = PassReceipt::decode(&bytes)?;
-    if receipt.action() != action {
-        return Err(EvidenceStoreError::new(
-            "gate-evidence::receipt-action-mismatch",
-            format!("index names {action}, receipt names {}", receipt.action()),
-        ));
-    }
-    Ok(receipt)
+    decode_receipt(&bytes, id, Some(action))
 }
 
 pub(super) fn read_receipt(
@@ -460,14 +502,22 @@ pub(super) fn read_receipt(
 ) -> Result<PassReceipt, EvidenceStoreError> {
     let path = layout.object_path(id);
     let bytes = read_regular(&path, RECORD_LIMIT)?;
-    let observed = ReceiptId(Digest::compute(Domain::GatePassReceipt, &bytes));
+    decode_receipt(&bytes, id, action)
+}
+
+fn decode_receipt(
+    bytes: &[u8],
+    id: &ReceiptId,
+    action: Option<&ActionKey>,
+) -> Result<PassReceipt, EvidenceStoreError> {
+    let observed = ReceiptId(Digest::compute(Domain::GatePassReceipt, bytes));
     if &observed != id {
         return Err(EvidenceStoreError::new(
             "gate-evidence::receipt-digest-mismatch",
             format!("object path names {id}, bytes identify {observed}"),
         ));
     }
-    let receipt = PassReceipt::decode(&bytes)?;
+    let receipt = PassReceipt::decode(bytes)?;
     if let Some(action) = action
         && receipt.action() != action
     {
@@ -749,4 +799,44 @@ fn sync_directory(path: &Path) -> Result<(), EvidenceStoreError> {
     sill::authority::Directory::open(path)
         .and_then(|directory| directory.sync())
         .map_err(|error| EvidenceStoreError::io("sync directory", path, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::derive_action_key;
+    use super::super::invariant_fixture::{Fixture, receipt};
+    use super::*;
+
+    #[test]
+    fn exact_receipt_read_is_independent_of_action_pointers() {
+        let fixture = Fixture::new("exact-read");
+        let action = derive_action_key(b"action");
+        let earlier = receipt(&action, b"earlier");
+        let id = earlier.id().unwrap();
+
+        let reader = ReceiptReader::open(fixture.root()).unwrap();
+        assert!(reader.read(&id).unwrap().is_none());
+        assert!(!wire::state_root(fixture.root()).exists());
+
+        let store = fixture.store();
+        store.publish(&earlier).unwrap();
+        let later = receipt(&action, b"later");
+        let later_id = later.id().unwrap();
+        let layout = &store.layout;
+        let later_bytes = later.encode().unwrap();
+        publish_immutable(&layout.object_path(&later_id), &later_bytes).unwrap();
+        publish_json(
+            &layout.index_path(&action),
+            &ActionIndex::new(action, later_id),
+        )
+        .unwrap();
+
+        let reader = ReceiptReader::open(fixture.root()).unwrap();
+        assert_eq!(reader.read(&id).unwrap(), Some(earlier));
+        fs::write(layout.object_path(&id), later_bytes).unwrap();
+        assert_eq!(
+            reader.read(&id).unwrap_err().reason(),
+            "gate-evidence::receipt-digest-mismatch"
+        );
+    }
 }

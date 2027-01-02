@@ -118,7 +118,7 @@ pub use evidence_store::{
     AdmissionLiveCheck, AdmissionTransactionId, CollectionReport as EvidenceCollectionReport,
     EvidenceLease, EvidenceStore, EvidenceStoreError, LeaseAcquisition, PassReceipt,
     PassReceiptFields, ProducerRecord as EvidenceProducerRecord,
-    Publication as EvidencePublication, ReceiptExpectation, ReceiptId, ReceiptStats,
+    Publication as EvidencePublication, ReceiptExpectation, ReceiptId, ReceiptReader, ReceiptStats,
     derive_action_key,
 };
 #[cfg(not(target_arch = "wasm32"))]
