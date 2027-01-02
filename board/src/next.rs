@@ -118,8 +118,8 @@ impl SelectionIndex {
 ///
 /// Full-board and live-frontier allocation both derive it from the same
 /// indexed [`wire::rooms::DesignCycleFacts`] and resolved work: a completed,
-/// undecided pass holds it for the operator, and live work it released holds it
-/// unless later input arrives.
+/// undecided pass holds it for its decision, and pending work it released
+/// holds it until it settles.
 #[must_use]
 pub fn design_cycle(entry: &Entry, resolved: &ResolvedTasks) -> Option<DesignCycle> {
     let statement = entry.statement();

@@ -294,11 +294,12 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
     assert_eq!(design_row.completion, before);
     assert!(design_row.active_claims().next().is_none());
     assert_eq!(design_row.workflow.body.phase, wire::Phase::Design);
-    assert!(
-        view.tasks
-            .iter()
-            .any(|task| task.statement.body.born == accepted && task.workflow.body.is_activated())
-    );
+    let accepted_row = view
+        .tasks
+        .iter()
+        .find(|task| task.statement.body.born == accepted)
+        .expect("accepted Plan is visible");
+    assert!(accepted_row.workflow.body.is_activated());
     assert!(view.tasks.iter().any(
         |task| task.statement.body.born == rejected && !task.workflow.body.status.is_pending()
     ));
@@ -312,6 +313,11 @@ fn team_approval_reaches_a_new_peer_without_a_claim_and_excludes_its_author() {
     assert_eq!(
         refusal_reason(&return_pass(&bus, epoch, &design, peer, false)),
         "preparation::pass-open"
+    );
+    close_selected_plan(&bus, epoch, accepted_row);
+    assert_eq!(
+        open_design_cycle(&bus, epoch, &design.born().unwrap()),
+        Some(wire::rooms::DesignCycle::ReadyForPass)
     );
     clean(&root, bus);
 }

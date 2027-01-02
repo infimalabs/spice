@@ -162,11 +162,9 @@ fn a_first_pass_waits_for_steeped_maturity() {
     assert_eq!(wait_of(&deferred, "FIRST-design"), None);
 }
 
-/// Cycle evidence after selected work settled at seq 20, past the pass, and
-/// charges since the pass steeped the Design again.
+/// Cycle evidence after selected work settled at seq 20, past the pass.
 fn settled_since() -> DesignCycleFacts {
     DesignCycleFacts {
-        steeped: true,
         settled: Some(seq(20)),
         ..passed()
     }

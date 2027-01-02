@@ -177,6 +177,24 @@ fn a_filed_plan_or_nested_design_supports_a_pass_but_filing_never_releases_it() 
                     .flow
                     .contains(&wire::Phase::Review)
             );
+            close_selected_plan(&bus, epoch, at(&released, &child));
+            let ready = board(&bus, epoch, Actor::TEST_PRINCIPAL);
+            assert_eq!(cycle(&ready, &design), ReadyForPass);
+            assert!(matches!(
+                next_board(&bus, epoch, Actor::Lane(seat.lane)).next,
+                Some(NextWorkState::Candidate { task })
+                    if task.statement.body.born == design.born().unwrap()
+            ));
+            capture_for(&bus, epoch, seat, &design);
+            refused(
+                complete_share(&bus, epoch, seat, &design),
+                "task::term-missing",
+            );
+            super::super::refresh::free_active(&bus, epoch, &Actor::Lane(seat.lane), seat, &design);
+            assert_eq!(
+                cycle(&board(&bus, epoch, Actor::TEST_PRINCIPAL), &design),
+                GatheringInput
+            );
         }
         clean(&root, bus);
     }
