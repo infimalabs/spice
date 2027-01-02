@@ -1,60 +1,162 @@
-use std::{collections::HashSet, fmt};
+use std::{collections::HashSet, fmt, num::NonZeroU64};
 
 use gate::{
     CargoExecutableEnd, CargoExecutableObservation, CargoPrebuildObservation, CargoTestTiming,
 };
-use wire::CanonicalUuid;
+use serde::Serialize;
+use wire::{CanonicalUuid, Digest};
 
-use super::{Reading, Row};
+use super::{ActionKey, Reading, ReceiptId, Recorded, Row};
 
-pub(super) fn overlap(rows: &[Row], run: Option<CanonicalUuid>) -> Option<u64> {
-    let run = run?;
-    let mut receipts = HashSet::new();
-    let mut actions = HashSet::new();
-    let mut action_keys = HashSet::new();
-    let mut basis = None;
-    let mut owner_end = None;
-    let mut first_non_owner_ready = None;
-    let mut endpoints = Vec::new();
-    for row in rows {
-        if !receipts.insert(&row.receipt) {
-            continue;
+#[derive(Default)]
+pub(super) struct Overlap {
+    pub(super) exact: Option<u64>,
+    pub(super) witness: Option<Witness>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Witness {
+    producer_run: CanonicalUuid,
+    appliance_revision: Option<Digest>,
+    target: Option<String>,
+    profile: Option<String>,
+    duration_us: NonZeroU64,
+    receipt_ids: Vec<ReceiptId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Basis<'a> {
+    revision: &'a Option<Digest>,
+    target: &'a Option<String>,
+    profile: &'a Option<String>,
+}
+
+impl<'a> From<&'a Recorded> for Basis<'a> {
+    fn from(record: &'a Recorded) -> Self {
+        Self {
+            revision: &record.appliance_revision,
+            target: &record.target,
+            profile: &record.profile,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Inputs<'a> {
+    receipts: HashSet<&'a ReceiptId>,
+    actions: HashSet<&'a str>,
+    action_keys: HashSet<&'a ActionKey>,
+    basis: Option<Basis<'a>>,
+    owner_end: Option<u64>,
+    first_non_owner_ready: Option<u64>,
+    endpoints: Vec<Endpoint>,
+    launchers: Vec<Launcher<'a>>,
+}
+
+impl<'a> Inputs<'a> {
+    // None is a contradiction in the named run, not a missing observation.
+    fn include(&mut self, row: &'a Row, run: CanonicalUuid) -> Option<bool> {
+        if !self.receipts.insert(&row.receipt) {
+            return Some(true);
         }
         let Reading::Recorded(record) = &row.reading else {
-            return None;
+            return Some(false);
         };
-        if record.producer_run != Some(run)
-            || !actions.insert(record.action.as_deref()?)
-            || !action_keys.insert(&record.action_key)
-        {
-            return None;
+        if record.producer_run != Some(run) {
+            return Some(false);
         }
+        let Some(timing) = &record.cargo_test_v1 else {
+            return Some(false);
+        };
+        let Some(ready) = ready_at(timing.prebuild) else {
+            return Some(false);
+        };
+        self.admit_action(record)?;
+        self.admit_ready(timing.prebuild, ready)?;
+        let first = self.endpoints.len();
+        if collect_endpoints(timing, ready, self.launchers.len(), &mut self.endpoints).is_none() {
+            self.endpoints.truncate(first);
+            return Some(false);
+        }
+        self.launchers.push(Launcher {
+            receipt: &row.receipt,
+            overlap_at_start: 0,
+            witnessed: false,
+        });
+        Some(true)
+    }
+
+    fn admit_action(&mut self, record: &'a Recorded) -> Option<()> {
+        let basis = Basis::from(record);
         // The versioned capture uses one shared Cargo clock per producer run.
-        // A conflicting appliance binding cannot establish that clock.
-        let source = (&record.appliance_revision, &record.target, &record.profile);
-        if basis.replace(source).is_some_and(|basis| basis != source) {
-            return None;
-        }
-        let timing = record.cargo_test_v1.as_ref()?;
-        let ready = ready_at(timing.prebuild)?;
-        if matches!(timing.prebuild, CargoPrebuildObservation::Owner { .. }) {
-            if owner_end.replace(ready).is_some() {
+        let consistent = *self.basis.get_or_insert(basis) == basis;
+        (consistent
+            && self.actions.insert(record.action.as_deref()?)
+            && self.action_keys.insert(&record.action_key))
+        .then_some(())
+    }
+
+    fn admit_ready(&mut self, prebuild: CargoPrebuildObservation, ready: u64) -> Option<()> {
+        if matches!(prebuild, CargoPrebuildObservation::Owner { .. }) {
+            if self.owner_end.replace(ready).is_some() {
                 return None;
             }
         } else {
-            first_non_owner_ready =
-                Some(first_non_owner_ready.map_or(ready, |at: u64| at.min(ready)));
+            self.first_non_owner_ready =
+                Some(self.first_non_owner_ready.map_or(ready, |at| at.min(ready)));
         }
-        collect_endpoints(timing, ready, &mut endpoints)?;
+        match self.owner_end.zip(self.first_non_owner_ready) {
+            Some((end, at)) if end > at => None,
+            _ => Some(()),
+        }
     }
-    if actions.len() < 2
-        || owner_end
-            .zip(first_non_owner_ready)
-            .is_some_and(|(end, at)| end > at)
-    {
-        return None;
+
+    fn witness(self, run: CanonicalUuid, duration: u64) -> Option<Witness> {
+        let duration_us = NonZeroU64::new(duration)?;
+        let basis = self.basis?;
+        Some(Witness {
+            producer_run: run,
+            appliance_revision: basis.revision.clone(),
+            target: basis.target.clone(),
+            profile: basis.profile.clone(),
+            duration_us,
+            receipt_ids: self
+                .launchers
+                .into_iter()
+                .filter(|launcher| launcher.witnessed)
+                .map(|launcher| launcher.receipt.clone())
+                .collect(),
+        })
     }
-    Some(covered_twice(&mut endpoints))
+}
+
+pub(super) fn overlap(rows: &[Row], run: Option<CanonicalUuid>) -> Overlap {
+    let Some(run) = run else {
+        return Overlap::default();
+    };
+    let mut input = Inputs::default();
+    let mut complete = true;
+    for row in rows {
+        let Some(included) = input.include(row, run) else {
+            return Overlap::default();
+        };
+        complete &= included;
+    }
+    if input.launchers.len() < 2 {
+        return Overlap::default();
+    }
+    let duration = covered_twice(&mut input.endpoints, &mut input.launchers);
+    if complete {
+        Overlap {
+            exact: Some(duration),
+            witness: None,
+        }
+    } else {
+        Overlap {
+            exact: None,
+            witness: input.witness(run, duration),
+        }
+    }
 }
 
 fn ready_at(prebuild: CargoPrebuildObservation) -> Option<u64> {
@@ -75,7 +177,8 @@ fn ready_at(prebuild: CargoPrebuildObservation) -> Option<u64> {
 fn collect_endpoints(
     timing: &CargoTestTiming,
     mut through: u64,
-    endpoints: &mut Vec<(u64, bool)>,
+    launcher: usize,
+    endpoints: &mut Vec<Endpoint>,
 ) -> Option<()> {
     if timing.truncated || timing.available_executables != Some(timing.executables.len()) {
         return None;
@@ -93,30 +196,71 @@ fn collect_endpoints(
         }
         through = interval.end_us;
         if interval.start_us < through {
-            endpoints.push((interval.start_us, true));
-            endpoints.push((through, false));
+            endpoints.push((interval.start_us, true, launcher));
+            endpoints.push((through, false, launcher));
         }
     }
     Some(())
 }
 
-fn covered_twice(endpoints: &mut [(u64, bool)]) -> u64 {
+type Endpoint = (u64, bool, usize);
+
+struct Launcher<'a> {
+    receipt: &'a ReceiptId,
+    overlap_at_start: u64,
+    witnessed: bool,
+}
+
+fn covered_twice(endpoints: &mut [Endpoint], launchers: &mut [Launcher<'_>]) -> u64 {
     // Calls from one action are serial. Ends sort before starts at equal offsets;
     // skipped zero-length calls cannot create a false active action.
     endpoints.sort_unstable();
     let (mut through, mut active, mut overlap) = (0, 0, 0);
-    for &(at, start) in &*endpoints {
+    for &(at, start, launcher) in &*endpoints {
         if active >= 2 {
             overlap += at - through;
         }
         if start {
+            launchers[launcher].overlap_at_start = overlap;
             active += 1;
         } else {
+            // An increase during this call proves that its receipt contributed.
+            let launcher = &mut launchers[launcher];
+            launcher.witnessed |= overlap > launcher.overlap_at_start;
             active -= 1;
         }
         through = at;
     }
     overlap
+}
+
+impl fmt::Display for Witness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "observed test launcher overlap (µs): at least {}",
+            self.duration_us
+        )?;
+        write!(
+            f,
+            "\n  producer run: {}; appliance revision: ",
+            self.producer_run
+        )?;
+        match &self.appliance_revision {
+            Some(revision) => write!(f, "{revision}")?,
+            None => f.write_str("unknown")?,
+        }
+        write!(
+            f,
+            "; target: {}; profile: {}\n  receipts:",
+            self.target.as_deref().unwrap_or("unknown"),
+            self.profile.as_deref().unwrap_or("unknown"),
+        )?;
+        for receipt in &self.receipt_ids {
+            write!(f, " {receipt}")?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn display(timing: &CargoTestTiming, f: &mut fmt::Formatter<'_>) -> fmt::Result {

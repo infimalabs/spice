@@ -55,6 +55,8 @@ pub(crate) struct ReceiptReport {
     scope: &'static str,
     requested_run: Option<CanonicalUuid>,
     executable_overlap_us: Measurement,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    executable_overlap_witness: Option<timing::Witness>,
     receipts: Vec<Row>,
 }
 
@@ -76,10 +78,12 @@ impl ReceiptReport {
                 Row { receipt, reading }
             })
             .collect();
+        let overlap = timing::overlap(&receipts, run);
         Self {
             scope: "requested-receipts-only",
             requested_run: run,
-            executable_overlap_us: Measurement::observed(timing::overlap(&receipts, run)),
+            executable_overlap_us: Measurement::observed(overlap.exact),
+            executable_overlap_witness: overlap.witness,
             receipts,
         }
     }
@@ -220,7 +224,11 @@ impl fmt::Display for ReceiptReport {
             f,
             "test launcher overlap (µs): {}",
             self.executable_overlap_us
-        )
+        )?;
+        if let Some(witness) = &self.executable_overlap_witness {
+            write!(f, "\n{witness}")?;
+        }
+        Ok(())
     }
 }
 

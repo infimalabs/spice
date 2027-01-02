@@ -61,24 +61,28 @@ fn overlap_counts_elapsed_microseconds_not_pairs_or_duplicate_receipts() {
     let a = || row("a", run(), Some(timing(&[(10, 28), (31, 35)])));
     let b = row("b", run(), Some(timing(&[(15, 23), (28, 32)])));
     let c = row("c", run(), Some(timing(&[(20, 31)])));
-    assert_eq!(overlap(&[a(), b, a(), c], Some(run())), Some(17));
+    assert_eq!(overlap(&[a(), b, a(), c], Some(run())).exact, Some(17));
 
     let adjacent = row("adjacent", run(), Some(timing(&[(28, 31), (35, 35)])));
-    assert_eq!(overlap(&[a(), adjacent], Some(run())), Some(0));
-    assert_eq!(overlap(&[a(), a()], Some(run())), None);
+    assert_eq!(overlap(&[a(), adjacent], Some(run())).exact, Some(0));
+    assert_eq!(overlap(&[a(), a()], Some(run())).exact, None);
 }
 
 #[test]
 fn incomplete_or_inconsistent_evidence_cannot_report_zero() {
     let a = || row("a", run(), Some(timing(&[(10, 20)])));
     let b = || row("b", run(), Some(timing(&[(21, 30)])));
-    assert_eq!(overlap(&[a(), b()], None), None);
-    assert_eq!(overlap(&[a(), row("b", run(), None)], Some(run())), None);
+    assert_eq!(overlap(&[a(), b()], None).exact, None);
+    assert_eq!(
+        overlap(&[a(), row("b", run(), None)], Some(run())).exact,
+        None
+    );
     assert_eq!(
         overlap(
             &[a(), row("a", run(), Some(timing(&[(21, 30)])))],
             Some(run())
-        ),
+        )
+        .exact,
         None
     );
 
@@ -110,6 +114,52 @@ fn incomplete_or_inconsistent_evidence_cannot_report_zero() {
         row("b", run(), Some(timing(&[(21, 30), (29, 36)]))),
         row("b", run(), Some(timing(&[(30, 29)]))),
     ] {
-        assert_eq!(overlap(&[a(), unavailable], Some(run())), None);
+        let measured = overlap(&[a(), unavailable], Some(run()));
+        assert!(measured.exact.is_none() && measured.witness.is_none());
+    }
+}
+
+#[test]
+fn missing_receipt_preserves_only_the_positive_same_run_witness() {
+    let missing = || {
+        let mut row = row("missing", run(), None);
+        row.reading = Reading::Missing;
+        row
+    };
+    let a = || row("a", run(), Some(timing(&[(10, 28), (31, 35)])));
+    let b = || row("b", run(), Some(timing(&[(15, 23), (28, 32)])));
+    let c = row("c", run(), Some(timing(&[(20, 31)])));
+    let unrelated = row("d", run(), Some(timing(&[(36, 39)])));
+    let expected = [a().receipt, b().receipt, c.receipt.clone()];
+    let report = overlap(&[missing(), a(), b(), a(), c, unrelated], Some(run()));
+    assert_eq!(report.exact, None);
+    let witness = report.witness.unwrap();
+    assert_eq!(witness.producer_run, run());
+    assert_eq!(witness.duration_us.get(), 17);
+    assert_eq!(witness.receipt_ids, expected);
+
+    let serial = row("serial", run(), Some(timing(&[(36, 39)])));
+    let report = overlap(&[a(), serial, missing()], Some(run()));
+    assert!(report.exact.is_none() && report.witness.is_none());
+
+    let malformed = row("broken", run(), Some(timing(&[(15, 25), (24, 26)])));
+    let serial = row("serial", run(), Some(timing(&[(36, 39)])));
+    let report = overlap(&[a(), malformed, serial], Some(run()));
+    assert!(report.exact.is_none() && report.witness.is_none());
+}
+
+#[test]
+fn conflicting_records_cannot_support_a_partial_witness() {
+    let a = || row("a", run(), Some(timing(&[(10, 28)])));
+    let b = || row("b", run(), Some(timing(&[(15, 23)])));
+    let repeated_action = row("a", run(), Some(timing(&[(11, 28)])));
+    let mut clock_conflict = row("c", run(), Some(timing(&[(16, 22)])));
+    let Reading::Recorded(record) = &mut clock_conflict.reading else {
+        unreachable!()
+    };
+    record.profile = Some("other profile".to_owned());
+    for incompatible in [repeated_action, clock_conflict] {
+        let report = overlap(&[a(), b(), incompatible], Some(run()));
+        assert!(report.exact.is_none() && report.witness.is_none());
     }
 }

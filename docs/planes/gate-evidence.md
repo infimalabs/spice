@@ -49,8 +49,11 @@ coverage for each receipt. With `--run`, `executable_overlap_us` measures
 time covered by at least two distinct requested actions' launcher calls if
 all requested receipts supply complete, consistent intervals from that run.
 Repeated IDs count once. Different-run, missing or incomplete observations,
-and duration-only receipts leave overlap unknown. This is neither CPU time
-nor evidence about unrequested actions. The read opens no proof or
+and duration-only receipts leave the exact result unknown. In that case,
+`executable_overlap_witness` can report a positive lower bound from compatible
+receipts that already show overlap. It names the run, timing basis, and exact
+receipts that contributed. No witness does not mean zero. Neither result is
+CPU time or evidence about unrequested actions. The read opens no proof or
 publication path and never copies the raw capture into its output.
 
 A packaged toolchain arm's action specification carries the commands its
