@@ -129,7 +129,6 @@ fn a_retained_offer_of_execution_or_descendants_can_return_but_cannot_resolve() 
             };
             let guidance = task.design_research.unwrap();
             assert_eq!(guidance.lines().next().unwrap(), "Design offer: none.");
-            post_observation(&bus, epoch, lane, &design, "No new output is needed.");
         } else {
             let parent_handle = &at(&after, &parent).statement.body.handle;
             assert!(preview.contains(parent_handle.as_str()), "{preview}");

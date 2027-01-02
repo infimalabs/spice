@@ -145,94 +145,46 @@ pub(super) fn require_question_coverage(
     ))
 }
 
-/// A negative regime admits no offered outputs. An empty pass needs the
-/// finishing lane's own post since the last pass boundary explaining why: in
-/// the positive regime, what already delivered the purpose; otherwise, that
-/// or a failed premise. Without it the pass reads as an unstated collapse, or
-/// in the positive regime as work the lanes agree on but never build.
-fn require_pass_outcome(
+/// An entirely negative regime admits no offered outputs.
+fn refuse_negative_offer(
     snapshot: &bus::TaskSnapshot,
-    controller: &TaskStamp,
-    actor: &wire::Actor,
+    heads: &journal::TaskHeads,
     offered: &[&journal::TaskHeads],
 ) -> Result<(), Outcome<CommandAnswer>> {
-    let heads = task_heads(snapshot, controller)?;
+    if offered.is_empty() {
+        return Ok(());
+    }
     let statement = heads.statement().body();
-    let handle = statement.handle(heads.workflow().body().phase);
     let quiet = wire::rooms::DesignItems::default();
     let nets = snapshot
         .facts()
-        .design_items(controller)
+        .design_items(&statement.born)
         .unwrap_or(&quiet)
         .nets(&statement.term);
-    let regime = nets.regime();
-    let named = |outputs: &[&journal::TaskHeads]| {
-        outputs
-            .iter()
-            .map(|output| {
-                output
-                    .statement()
-                    .body()
-                    .handle(output.workflow().body().phase)
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    match regime {
-        wire::rooms::DesignRegime::Negative if !offered.is_empty() => {
-            return Err(refusal(
-                "preparation::pass-negative-offered",
-                Some(named(offered)),
-                format!(
-                    "every term of {handle} nets negative ({}), so no work should exist: \
-                     withdraw each offered output with `spice task delete OUTPUT REASON`, then \
-                     post that its premise failed with `spice room post {handle} TEXT`",
-                    nets.deciding()
-                ),
-            ));
-        }
-        _ => {}
-    }
-    if !offered.is_empty() {
+    if nets.regime() != wire::rooms::DesignRegime::Negative {
         return Ok(());
     }
-    let horizon = snapshot.facts().design(statement).horizon;
-    if snapshot
-        .facts()
-        .room_stated_after(actor, controller, horizon)
-    {
-        return Ok(());
-    }
-    let why = match regime {
-        wire::rooms::DesignRegime::Negative => format!(
-            "every term of {handle} nets negative ({}): say that its premise failed (name the \
-             evidence) with `spice room post {handle} TEXT`",
-            nets.deciding()
-        ),
-        wire::rooms::DesignRegime::Positive => format!(
-            "every term of {handle} nets positive ({}), so work should exist: construct the \
-             Plans or Designs the evidence supports with `spice task add TITLE --intent \
-             plan|design --pitch TEXT --term TEXT`, \
-             say what already delivered its purpose (selected work or research findings) with \
-             `spice room post {handle} TEXT`, or charge against the terms that do not hold with \
-             `spice room contribute {handle} --charge=C --question HEX TEXT`",
-            nets.deciding()
-        ),
-        wire::rooms::DesignRegime::Contested | wire::rooms::DesignRegime::Split => format!(
-            "{handle} is {} ({}): construct the outputs this pass's evidence supports under the \
-             held Design with `spice task add TITLE --intent plan|design --pitch TEXT --term \
-             TEXT`, or say why it \
-             needs none with `spice room post {handle} TEXT`: its purpose is already delivered \
-             (name what delivered it) or its premise failed (name the evidence)",
-            regime.as_str(),
-            nets.deciding()
-        ),
-    };
+    let handle = statement.handle(heads.workflow().body().phase);
+    let outputs = offered
+        .iter()
+        .map(|output| {
+            output
+                .statement()
+                .body()
+                .handle(output.workflow().body().phase)
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     Err(refusal(
-        "preparation::pass-empty",
-        Some(handle.to_string()),
-        why,
+        "preparation::pass-negative-offered",
+        Some(outputs),
+        format!(
+            "every term of {handle} nets negative ({}), so no work should be offered: \
+             withdraw each offered output with `spice task delete OUTPUT REASON`, then \
+             explain the empty offer in `spice task done --validation TEXT`",
+            nets.deciding()
+        ),
     ))
 }
 
@@ -308,7 +260,7 @@ pub(super) fn prepare_pass(
         };
         require_statement_workflow_witnesses(command, child)?;
     }
-    require_pass_outcome(&snapshot, controller, actor, &offered)?;
+    refuse_negative_offer(&snapshot, heads, &offered)?;
     let room = controller.clone();
     let head = bus
         .read(move |read| read.room_publication_head(&room))

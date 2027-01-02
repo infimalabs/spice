@@ -51,6 +51,10 @@ pub(super) fn decision_duty_reply(
         guidance.push_str(&format!(
             "\nOr set a verdict for each output:\nspice task decide{flag} '{template}'",
         ));
+    } else {
+        guidance = format!(
+            "Read the finishing validation with `spice task show {task} --full`; check it names pass {source}.\n{guidance}"
+        );
     }
     Outcome::Reply(Reply {
         position: ReplyPosition::Snapshot(cursor),

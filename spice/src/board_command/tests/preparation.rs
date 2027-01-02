@@ -175,6 +175,22 @@ pub(super) fn complete_share(
     seat: &Seat,
     controller: &TaskHandle,
 ) -> Outcome<CommandAnswer> {
+    complete_share_with_validation(
+        bus,
+        epoch,
+        seat,
+        controller,
+        "every question is investigated",
+    )
+}
+
+fn complete_share_with_validation(
+    bus: &Bus,
+    epoch: CanonicalUuid,
+    seat: &Seat,
+    controller: &TaskHandle,
+    validation: &str,
+) -> Outcome<CommandAnswer> {
     let lane = Actor::Lane(seat.lane);
     let held = board(bus, epoch, lane.clone());
     issue(
@@ -193,7 +209,7 @@ pub(super) fn complete_share(
         &TaskDone {
             design_outcome: None,
             operation: Some(completion_operation()),
-            ..finished(controller, "every question is investigated")
+            ..finished(controller, validation)
         },
     )
 }
@@ -240,8 +256,7 @@ pub(super) fn cover_questions(bus: &Bus, epoch: CanonicalUuid, seat: &Seat, desi
     }
 }
 
-/// Post `text` in `design`'s room as `actor`: the observation an empty pass
-/// owes when it constructs no output.
+/// Post `text` in `design`'s room as `actor`.
 pub(super) fn post_observation(
     bus: &Bus,
     epoch: CanonicalUuid,

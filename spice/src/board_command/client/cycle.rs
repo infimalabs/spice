@@ -44,7 +44,7 @@ pub(super) fn design_cycle(
             } else if task.design_cycle.has_completed_pass() {
                 let handle = &task.statement.body.handle;
                 if task.design_availability() == wire::rooms::DesignAvailability::Claimed {
-                    "the holding lane files qualifying work or posts why the pass offers none"
+                    "the holding lane files qualifying work or explains the empty offer in `spice task done --validation TEXT`"
                         .to_owned()
                 } else {
                     format!(

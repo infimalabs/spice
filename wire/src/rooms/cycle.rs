@@ -47,7 +47,7 @@ pub fn design_candidate_guidance(
         );
     }
     supporting.map_or_else(
-        || "File a direct Plan or nested Design with substantive acceptance before the first pass. After a completed pass, another pass may offer no work if its finishing lane posts why.".to_owned(),
+        || "File a direct Plan or nested Design with substantive acceptance before the first pass. After a completed pass, explain an empty offer in `spice task done --validation TEXT`.".to_owned(),
         |child| format!(
             "Filed candidate {child} supplies acceptance. Submit the pass for its existing decision; filing alone does not release the child."
         ),
@@ -427,8 +427,7 @@ pub struct DesignCycleFacts {
     /// decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass: Option<Seq>,
-    /// The horizon that pass opened from: the latest boundary before its
-    /// round completed, after which its finishing lane's room post counts.
+    /// The horizon before the completed pass, used to scope its room context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<Seq>,
     /// Position of the operator's latest decision of one of its passes.

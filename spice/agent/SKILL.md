@@ -100,10 +100,10 @@ this occupant reuse one submission; successors are separate.
   AC. A Plan needs executable child work; its own AC never suffices.
   Taste holds only the statement. Design participants charge every proposition
   honestly, not toward a regime. Term nets (+ less - lanes) bound outputs:
-  all positive, some or post what delivered it; all negative, none; no terms,
-  a zero or >64-lane term, Plans/Designs; mixed, judgment; every empty pass
-  `room post`s why. Low agreement, high cancellation favor Plans/Designs/
-  research; high agreement narrows tied scope, never to ordinary work, and
+  all positive, work should exist; all negative, none; no terms, a zero or
+  >64-lane term, Plans/Designs; mixed, judgment. Explain an eligible empty
+  offer in the final `task done --validation` note. Low agreement, high
+  cancellation favor Plans/Designs/research; high agreement narrows tied scope,
   backs mixed concrete work. The operator selects
   outputs with `task decide`; rejection closes their controlled subtree. Only
   the operator concludes a Design; stop checkpoints.

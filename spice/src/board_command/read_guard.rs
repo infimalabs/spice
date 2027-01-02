@@ -15,7 +15,7 @@ mod lane_selection;
 mod offers;
 pub(super) use offers::AskingOffer;
 mod task_detail;
-pub(super) use task_detail::{read_task_detail, recorded_note};
+pub(super) use task_detail::{pass_finish, read_task_detail, recorded_note};
 mod task_relations;
 pub(super) use task_relations::read_task_relations;
 mod task_timeline;
