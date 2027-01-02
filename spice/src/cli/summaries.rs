@@ -119,6 +119,10 @@ const SUMMARIES: &[(&str, &str)] = &[
     ),
     ("gate prove", "Prove the staged change's gate actions"),
     (
+        "gate receipts",
+        "Explain costs from exact retained proof receipts",
+    ),
+    (
         "gate reference-transaction",
         "Guard reference updates (Git reference-transaction hook)",
     ),

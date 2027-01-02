@@ -21,6 +21,7 @@ mod latches;
 pub(crate) mod output;
 mod pre_commit;
 mod prove;
+mod receipts;
 mod reference_transaction;
 mod selection;
 mod verify_claim;
@@ -29,6 +30,7 @@ pub(crate) use battery::BatteryRun;
 pub(crate) use camp::{CampAnswer, camp};
 pub(crate) use latches::{LatchDebtView, LatchesAnswer, catalogue, latches};
 pub(crate) use prove::{ProveReport, prove};
+pub(crate) use receipts::receipts;
 
 /// Whether a gate refusal reports only that no proof covers the staged tree
 /// yet. Its detail names each `spice gate prove` command that supplies the
